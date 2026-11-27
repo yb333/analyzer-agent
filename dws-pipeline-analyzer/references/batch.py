@@ -1,10 +1,12 @@
 """批量分析生成交付件工具。
 
 对多个规则组批量执行 analyzer + view_generator，生成交付件。
-支持分批处理（每批默认 50 个规则组）和 AI 增强可选。
+支持分批处理（每批默认 20 个规则组）、多文件目录（每个 xlsx 可含多个规则组）
+和 AI 增强可选。
 
 使用:
     python run.py batch --input execution_tasks.xlsx --output docs/
+    python run.py batch --input {多个xlsx的文件夹} --output docs/
     python run.py batch --input execution_tasks.xlsx --output docs/ --batch-size 30 --no-ai
 """
 
@@ -31,7 +33,8 @@ class BatchResult:
 
 
 def run_batch(excel_path: str, output_dir: str, batch_size: int = 20,
-              no_ai: bool = False, ddl_dir: str = "") -> list:
+              no_ai: bool = False, ddl_dir: str = "",
+              skip_group_codes=None) -> list:
     """批量分析多个规则组，生成交付件。
 
     Args:
@@ -40,6 +43,8 @@ def run_batch(excel_path: str, output_dir: str, batch_size: int = 20,
         batch_size: 每批处理的规则组数量（默认 20）
         no_ai: 是否跳过 AI 增强
         ddl_dir: DDL 文件目录（可选）
+        skip_group_codes: 跳过的规则组编码集合（多文件形态下，先前文件已产出
+            的重复组——同英文名+同编码 = 同一资产被重复导出，跳过防覆盖）
 
     Returns: [BatchResult, ...]
 
@@ -90,6 +95,16 @@ def run_batch(excel_path: str, output_dir: str, batch_size: int = 20,
 
     # 按规则组编码分组，并处理同名（英文名相同）不同码的规则组（实时/离线区等）
     groups = _group_rules_by_code(all_rules, global_group_en)
+
+    # 多文件形态：跳过先前文件已产出的重复组（同英文名+同编码；子进程切片
+    # 前必须同样过滤，父子两侧的组序列才能对齐）
+    if skip_group_codes:
+        dupes = [g for g in groups if g["rule_group_code"] in skip_group_codes]
+        groups = [g for g in groups if g["rule_group_code"] not in skip_group_codes]
+        if dupes:
+            names = ", ".join(f"{g['rule_group_en']}({g['rule_group_code']})" for g in dupes)
+            print(f"跳过重复组 {len(dupes)} 个（已由先前文件产出）: {names}")
+
     total = len(groups)
     results = []
 
@@ -120,7 +135,7 @@ def run_batch(excel_path: str, output_dir: str, batch_size: int = 20,
 
         batch_results = _run_batch_in_subprocess(
             excel_path, output_dir, no_ai, ddl_dir,
-            batch_start, batch_end, log_dir, batch_num)
+            batch_start, batch_end, log_dir, batch_num, skip_group_codes)
         results.extend(batch_results)
 
         # 逐组详细状态：始终写日志文件。stdout 绝不打印逐组内容（与规则组数成正比，
@@ -211,7 +226,8 @@ def _group_rules_by_code(all_rules, global_group_en):
 
 
 def _run_batch_in_subprocess(excel_path, output_dir, no_ai, ddl_dir,
-                             batch_start, batch_end, log_dir=None, batch_num=None):
+                             batch_start, batch_end, log_dir=None, batch_num=None,
+                             skip_group_codes=None):
     """在子进程里执行一批规则组，返回 BatchResult 列表。
 
     子进程通过命令行参数接收批次范围，逐组调用 _process_group，
@@ -255,6 +271,10 @@ def _run_batch_in_subprocess(excel_path, output_dir, no_ai, ddl_dir,
     env["DWS_BATCH_START"] = str(batch_start)
     env["DWS_BATCH_END"] = str(batch_end)
     env["DWS_BATCH_RESULT"] = result_path
+    # 跳过组编码（JSON 数组）：子进程重读 excel 重新分组后须先同样过滤再切片，
+    # 否则父（过滤后）子（未过滤）两侧组序列错位
+    env["DWS_BATCH_SKIP_CODES"] = (json.dumps(sorted(skip_group_codes))
+                                   if skip_group_codes else "")
 
     try:
         proc = subprocess.run(
@@ -278,11 +298,11 @@ def _run_batch_in_subprocess(excel_path, output_dir, no_ai, ddl_dir,
 
     # 降级：子进程不可用或结果读取失败，回退到进程内执行（保证功能可用）
     return _run_batch_inprocess(excel_path, output_dir, no_ai, ddl_dir,
-                                batch_start, batch_end)
+                                batch_start, batch_end, skip_group_codes)
 
 
 def _run_batch_inprocess(excel_path, output_dir, no_ai, ddl_dir,
-                         batch_start, batch_end):
+                         batch_start, batch_end, skip_group_codes=None):
     """进程内执行一批（降级路径 + 测试入口）。"""
     from analyzer import read_excel
 
@@ -291,6 +311,8 @@ def _run_batch_inprocess(excel_path, output_dir, no_ai, ddl_dir,
     global_group_en = (raw.get("rule_group_en") or "").strip()
 
     groups = _group_rules_by_code(all_rules, global_group_en)
+    if skip_group_codes:
+        groups = [g for g in groups if g["rule_group_code"] not in skip_group_codes]
     batch_groups = groups[batch_start:batch_end]
     # 逐组隔离：单个组处理异常绝不拖垮同批其它组。
     # 历史 bug：用列表推导 [_process_group(g,...) for g in batch_groups]，
@@ -444,12 +466,64 @@ def _run_child_batch():
     batch_start = int(os.environ["DWS_BATCH_START"])
     batch_end = int(os.environ["DWS_BATCH_END"])
     result_path = os.environ["DWS_BATCH_RESULT"]
+    skip_group_codes = set(json.loads(os.environ.get("DWS_BATCH_SKIP_CODES") or "[]"))
 
     results = _run_batch_inprocess(
-        excel_path, output_dir, no_ai, ddl_dir, batch_start, batch_end)
+        excel_path, output_dir, no_ai, ddl_dir, batch_start, batch_end,
+        skip_group_codes or None)
 
     with open(result_path, "w", encoding="utf-8") as f:
         json.dump([asdict(r) for r in results], f, ensure_ascii=False)
+
+
+def _run_batch_multi_file(input_dir, output_dir, batch_size, no_ai, ddl_dir):
+    """多文件批量：目录下多个 xlsx（每个含多个规则组）→ 逐文件 run_batch。
+
+    - 逐文件独立跑（子进程分批/日志/stdout 纪律全部原样复用，每文件一套批次）
+    - 跨文件重复组（同英文名+同编码 = 同一资产被重复导出）跳过防覆盖，披露
+    - stdout 保持文件级进度（与组数无关）：文件 i/N + 各文件批次进度
+    """
+    from analyzer import read_excel
+
+    xlsx_files = [f for f in sorted(input_dir.glob("*.xlsx"))
+                  if not f.name.startswith("~$")]  # office 打开时的锁文件
+    others = [p.name for p in input_dir.iterdir()
+              if p.is_file() and (p.suffix.lower() != ".xlsx" or p.name.startswith("~$"))]
+    if others:
+        print(f"[分拣] 忽略非 xlsx 文件: {', '.join(others)}")
+    if not xlsx_files:
+        print(f"错误: 目录中无 xlsx 文件: {input_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"=== 多文件批量分析 ===")
+    print(f"输入目录: {input_dir}（{len(xlsx_files)} 个 xlsx）")
+    print(f"输出目录: {output_dir}")
+
+    all_results = []
+    produced = {}  # {(rule_group_en, rule_group_code): 文件名}——跨文件重复组判定
+    for i, f in enumerate(xlsx_files, 1):
+        print(f"\n===== 文件 {i}/{len(xlsx_files)}: {f.name} =====")
+        # 预扫（只读 sheet 层，轻量）：确定本文件组身份 → 算跳过集
+        raw = read_excel(str(f))
+        file_groups = _group_rules_by_code(
+            raw["rules"], (raw.get("rule_group_en") or "").strip())
+        del raw
+        skip_codes = set()
+        for g in file_groups:
+            key = (g["rule_group_en"], g["rule_group_code"])
+            if key in produced:
+                skip_codes.add(g["rule_group_code"])
+                print(f"  [跳过重复组] {g['rule_group_en']} ({g['rule_group_code']})"
+                      f"——已由 {produced[key]} 产出")
+            else:
+                produced[key] = f.name
+        all_results.extend(
+            run_batch(str(f), output_dir, batch_size, no_ai, ddl_dir,
+                      skip_group_codes=skip_codes or None))
+
+    ok = sum(1 for r in all_results if r.success)
+    print(f"\n=== 多文件批量完成: {len(xlsx_files)} 个文件，{ok}/{len(all_results)} 组成功 ===")
+    return all_results
 
 
 def main():
@@ -464,15 +538,18 @@ def main():
 
     import argparse
     parser = argparse.ArgumentParser(
-        description="批量分析生成交付件（支持多个规则组 + 分批处理）",
+        description="批量分析生成交付件（支持多个规则组 + 多文件目录 + 分批处理）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""示例:
   python run.py batch --input execution_tasks.xlsx --output docs/
+  python run.py batch --input {多个xlsx的文件夹} --output docs/
   python run.py batch --input execution_tasks.xlsx --output docs/ --batch-size 30
   python run.py batch --input execution_tasks.xlsx --output docs/ --no-ai
 """,
     )
-    parser.add_argument("--input", required=True, help="execution_tasks.xlsx 文件路径（含多个规则组）")
+    parser.add_argument("--input", required=True,
+                        help="execution_tasks.xlsx 文件路径（含多个规则组），"
+                             "或含多个 xlsx 的目录（每个文件可含多个规则组）")
     parser.add_argument("--output", required=True, help="输出基础目录")
     parser.add_argument("--batch-size", type=int, default=20,
                         help="每批处理的规则组数量（默认 20）。单批内解析 AST+knowledge "
@@ -484,8 +561,13 @@ def main():
 
     input_path = Path(args.input)
     if not input_path.exists():
-        print(f"错误: 文件不存在: {input_path}", file=sys.stderr)
+        print(f"错误: 路径不存在: {input_path}", file=sys.stderr)
         sys.exit(1)
+
+    if input_path.is_dir():
+        _run_batch_multi_file(input_path, args.output, args.batch_size,
+                              args.no_ai, args.ddl_dir)
+        return
 
     run_batch(str(input_path), args.output, args.batch_size, args.no_ai,
               args.ddl_dir)

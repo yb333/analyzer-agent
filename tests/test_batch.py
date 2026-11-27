@@ -370,3 +370,78 @@ class TestBatchAnalysis:
         # 至少一个应成功
         success = [r for r in results if r.success]
         assert len(success) >= 1, f"至少一个应成功，实际 {results}"
+
+
+# ═══════════════════════════════════════════════════════════════
+# 多文件目录形态（v1.31）：--input 目录 → 逐 xlsx 批量，跨文件重复组跳过
+# ═══════════════════════════════════════════════════════════════
+
+def _make_grouped_xlsx(path, groups):
+    """按 (code, en) 清单构造多规则组 Excel（每组 1 条规则）。"""
+    rules = []
+    for i, (code, en) in enumerate(groups):
+        rules.append({"rule_code": f"R{i+1:04d}", "rule_type": 1, "exec_sequence": 1,
+                      "target_schema": "dws", "target_table": f"tbl_{code.lower()}",
+                      "delete_mode": "1",
+                      "query_sql": f"SELECT a.id FROM ods.src_{i} a WHERE a.del='N'",
+                      "rule_name": "源头", "rule_group_code": code, "rule_group_en": en})
+    build_xlsx(str(path), rules=rules)
+    return path
+
+
+class TestMultiFileDir:
+    """目录输入：多个 xlsx（每个含多个规则组）→ 多资产输出。"""
+
+    def _make_dir(self, tmp_path):
+        d = tmp_path / "batch_input"
+        d.mkdir()
+        _make_grouped_xlsx(d / "f1.xlsx", [("GR001", "DWB_A_F"), ("GR002", "DWB_B_F")])
+        # GR002 与 f1 完全同身份（同码同名）= 重复导出；GR003 是新资产
+        _make_grouped_xlsx(d / "f2.xlsx", [("GR002", "DWB_B_F"), ("GR003", "DWB_C_F")])
+        (d / "readme.txt").write_text("非 xlsx 应被忽略", encoding="utf-8")
+        return d
+
+    def test_multi_file_all_assets_output(self, tmp_path):
+        """2 文件 4 组（1 组重复）→ 3 个资产目录，重复组只跑一次。"""
+        from batch import _run_batch_multi_file
+        out = str(tmp_path / "output")
+        results = _run_batch_multi_file(self._make_dir(tmp_path), out,
+                                        batch_size=50, no_ai=True, ddl_dir="")
+        codes = sorted(r.rule_group_code for r in results)
+        assert codes == ["GR001", "GR002", "GR003"], f"重复组 GR002 应只跑一次: {codes}"
+        for r in results:
+            assert r.success, f"{r.rule_group_en} 应成功: {r.error}"
+        produced_dirs = {p.name for p in Path(out).iterdir() if p.is_dir() and p.name != "batch_logs"}
+        assert produced_dirs == {"DWB_A_F", "DWB_B_F", "DWB_C_F"}, produced_dirs
+
+    def test_multi_file_subprocess_slicing_aligned_with_skip(self, tmp_path):
+        """batch_size=1 强制子进程分批：跳过过滤后父子两侧组序列对齐（切片不错位）。"""
+        from batch import _run_batch_multi_file
+        out = str(tmp_path / "output")
+        results = _run_batch_multi_file(self._make_dir(tmp_path), out,
+                                        batch_size=1, no_ai=True, ddl_dir="")
+        codes = sorted(r.rule_group_code for r in results)
+        assert codes == ["GR001", "GR002", "GR003"], codes
+        assert all(r.success for r in results)
+
+    def test_same_code_different_en_both_processed(self, tmp_path):
+        """同码不同名（跨文件）≠ 重复资产：两组都产出（目录名不同不互覆盖）。"""
+        from batch import _run_batch_multi_file
+        d = tmp_path / "batch_input"
+        d.mkdir()
+        _make_grouped_xlsx(d / "f1.xlsx", [("GR001", "DWB_A_F")])
+        _make_grouped_xlsx(d / "f2.xlsx", [("GR001", "DWB_A_L")])
+        out = str(tmp_path / "output")
+        results = _run_batch_multi_file(d, out, batch_size=50, no_ai=True, ddl_dir="")
+        assert sorted(r.rule_group_code for r in results) == ["GR001", "GR001"]
+        produced_dirs = {p.name for p in Path(out).iterdir() if p.is_dir() and p.name != "batch_logs"}
+        assert produced_dirs == {"DWB_A_F", "DWB_A_L"}, produced_dirs
+
+    def test_empty_dir_exits(self, tmp_path):
+        """无 xlsx 的目录 → 报错退出（exit 1）。"""
+        from batch import _run_batch_multi_file
+        d = tmp_path / "empty"
+        d.mkdir()
+        with pytest.raises(SystemExit) as ei:
+            _run_batch_multi_file(d, str(tmp_path / "out"), 20, True, "")
+        assert ei.value.code == 1
