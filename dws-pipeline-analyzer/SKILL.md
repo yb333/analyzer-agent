@@ -173,21 +173,25 @@ python {skill_dir}/run.py facts --dir {制品目录} --output {ts_draft.json 绝
 
 回答"这个资产**是什么**"（上面的 /analyze 回答的是"怎么加工的"）：用本体的词汇——对象、
 事件或观测、属性、关系、枚举、约束——出一份带证据的说明书初稿 `asset_manual.md`。
-分工：工具出证据、模型出语义、人出裁决。**数据验证是必经环节**：剖析脚本由工具写好，
-模型经库访问能力执行后如实转录；没查过数据的卡只能停在草稿。
+给人看，也给本体/语义消费。
+
+**模型是分析师，工具只出事实、判主张、守形式。** 确定性的动作、能完全准确反映现状的交给脚本；
+怎么归族、每列是什么角色、一行是什么、查什么数据，都由模型判断。
 
 ```bash
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/                 # 取证+概要+剖析脚本+卡模板
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage schema          # 卡的结构说明
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage inspect --family G01
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage profile [--scope "data_date = '2026-12-18'"]
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage merge           # 回填数据证据
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage validate        # 形式校验
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage render          # 出说明书
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/                 # 取证：概要 + 可选画像脚本 + 空卡骨架
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage fields --from 表名 --expressions   # 按来源/转换/用法筛着看列
+python {skill_dir}/run.py semantic --stage checks           # 数据检查的记录约定（模型自己写 SQL，工具按别名判主张）
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage log --check unique --fields F001,F128 --purpose "…" --sql "…" --result-file r.txt
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage validate # 本体卡的形式校验
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage render   # 出 asset_manual.md
 ```
 
+**数据验证必须做，由模型决定查什么**：模型整理到有疑问的地方，自己写 SQL、经库访问能力执行，
+把每次检查记一笔；工具从原始数字判断主张成不成立并留证。没查过数据的卡只能停在草稿。
+
 完整流程、硬规则与常见退回原因见 `{skill_dir}/references/semantic_workflow.md`（动手前先读）。
-退出码：0 成功 / 1 制品问题或形式校验不过 / 2 参数错误。
+退出码：0 成功 / 1 制品问题或形式校验不过 / 2 参数错误（含检查记录不合约）。
 本入口不依赖斜杠命令：移植时把技能目录整体放到目标平台的技能目录（如 `.agents/skills/`、
 `.dsh/skills/`）即可。
 

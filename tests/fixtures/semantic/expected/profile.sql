@@ -1,13 +1,13 @@
 -- profile 脚本：dws.dwb_cust_asset_d
--- 方言：dws｜范围：全表｜生成时间：2026-12-18 18:03:20
--- 逐条执行（每条都是单条 SELECT，只读聚合）；结果按语句编号转录到结果文件
--- 转录要求：columns 填结果列名，rows 填原始行（每行一个列表），不要加工、不要推算
+-- 方言：dws｜范围：全表｜生成时间：<T>
+-- 可选的基础画像：只有行数与各列的非空数/去重数/最小最大，不含任何判断
+-- 跑不跑由你决定；跑完把每条语句的结果记成一笔检查（S001 记 row_count，其余记 profile）
 
--- [S001] 范围内的总行数
+-- [S001] 范围内的总行数（记为 row_count）
 SELECT COUNT(*) AS row_cnt
 FROM dws.dwb_cust_asset_d;
 
--- [S002] 列画像：cust_id … dep_txn_m1
+-- [S002] 列画像：cust_id … dep_txn_m1（记为 profile）
 SELECT
   COUNT(cust_id) AS F001_notnull,
   COUNT(DISTINCT cust_id) AS F001_distinct,
@@ -91,7 +91,7 @@ SELECT
   MAX(dep_txn_m1) AS F020_max
 FROM dws.dwb_cust_asset_d;
 
--- [S003] 列画像：dep_txn_m3 … wea_avg_m1
+-- [S003] 列画像：dep_txn_m3 … wea_avg_m1（记为 profile）
 SELECT
   COUNT(dep_txn_m3) AS F021_notnull,
   COUNT(DISTINCT dep_txn_m3) AS F021_distinct,
@@ -175,7 +175,7 @@ SELECT
   MAX(wea_avg_m1) AS F040_max
 FROM dws.dwb_cust_asset_d;
 
--- [S004] 列画像：wea_avg_m3 … loa_bal_m1
+-- [S004] 列画像：wea_avg_m3 … loa_bal_m1（记为 profile）
 SELECT
   COUNT(wea_avg_m3) AS F041_notnull,
   COUNT(DISTINCT wea_avg_m3) AS F041_distinct,
@@ -259,7 +259,7 @@ SELECT
   MAX(loa_bal_m1) AS F060_max
 FROM dws.dwb_cust_asset_d;
 
--- [S005] 列画像：loa_bal_m3 … ins_cnt_m1
+-- [S005] 列画像：loa_bal_m3 … ins_cnt_m1（记为 profile）
 SELECT
   COUNT(loa_bal_m3) AS F061_notnull,
   COUNT(DISTINCT loa_bal_m3) AS F061_distinct,
@@ -343,7 +343,7 @@ SELECT
   MAX(ins_cnt_m1) AS F080_max
 FROM dws.dwb_cust_asset_d;
 
--- [S006] 列画像：ins_cnt_m3 … bon_txn_m1
+-- [S006] 列画像：ins_cnt_m3 … bon_txn_m1（记为 profile）
 SELECT
   COUNT(ins_cnt_m3) AS F081_notnull,
   COUNT(DISTINCT ins_cnt_m3) AS F081_distinct,
@@ -427,7 +427,7 @@ SELECT
   MAX(bon_txn_m1) AS F100_max
 FROM dws.dwb_cust_asset_d;
 
--- [S007] 列画像：bon_txn_m3 … is_risk_cust
+-- [S007] 列画像：bon_txn_m3 … is_risk_cust（记为 profile）
 SELECT
   COUNT(bon_txn_m3) AS F101_notnull,
   COUNT(DISTINCT bon_txn_m3) AS F101_distinct,
@@ -511,7 +511,7 @@ SELECT
   MAX(is_risk_cust) AS F120_max
 FROM dws.dwb_cust_asset_d;
 
--- [S008] 列画像：first_txn_date … del_flag
+-- [S008] 列画像：first_txn_date … del_flag（记为 profile）
 SELECT
   COUNT(first_txn_date) AS F121_notnull,
   COUNT(DISTINCT first_txn_date) AS F121_distinct,
@@ -562,144 +562,3 @@ SELECT
   MIN(del_flag) AS F132_min,
   MAX(del_flag) AS F132_max
 FROM dws.dwb_cust_asset_d;
-
--- [K001] 粒度检查：(cust_id, data_date) 是否唯一（key_cnt 应等于 row_cnt）
-SELECT COUNT(*) AS key_cnt
-FROM (SELECT DISTINCT cust_id, data_date
-FROM dws.dwb_cust_asset_d) k;
-
--- [K002] 粒度检查：(cert_no, data_date) 是否唯一（key_cnt 应等于 row_cnt）
-SELECT COUNT(*) AS key_cnt
-FROM (SELECT DISTINCT cert_no, data_date
-FROM dws.dwb_cust_asset_d) k;
-
--- [K003] 粒度检查：(region_id) 是否唯一（key_cnt 应等于 row_cnt）
-SELECT COUNT(*) AS key_cnt
-FROM (SELECT DISTINCT region_id
-FROM dws.dwb_cust_asset_d) k;
-
--- [T001] 分类取值：cust_type（客户类型）出现最多的 10 个值
-SELECT cust_type AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY cust_type
-ORDER BY n DESC
-LIMIT 10;
-
--- [T002] 分类取值：cust_type_name（客户类型名称）出现最多的 10 个值
-SELECT cust_type_name AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY cust_type_name
-ORDER BY n DESC
-LIMIT 10;
-
--- [T003] 分类取值：region_lvl（区域层级）出现最多的 10 个值
-SELECT region_lvl AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY region_lvl
-ORDER BY n DESC
-LIMIT 10;
-
--- [T004] 分类取值：is_hold_dep（是否持有存款）出现最多的 10 个值
-SELECT is_hold_dep AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_dep
-ORDER BY n DESC
-LIMIT 10;
-
--- [T005] 分类取值：is_hold_wea（是否持有理财）出现最多的 10 个值
-SELECT is_hold_wea AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_wea
-ORDER BY n DESC
-LIMIT 10;
-
--- [T006] 分类取值：is_hold_fnd（是否持有基金）出现最多的 10 个值
-SELECT is_hold_fnd AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_fnd
-ORDER BY n DESC
-LIMIT 10;
-
--- [T007] 分类取值：is_hold_loa（是否持有贷款）出现最多的 10 个值
-SELECT is_hold_loa AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_loa
-ORDER BY n DESC
-LIMIT 10;
-
--- [T008] 分类取值：is_hold_ins（是否持有保险）出现最多的 10 个值
-SELECT is_hold_ins AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_ins
-ORDER BY n DESC
-LIMIT 10;
-
--- [T009] 分类取值：is_hold_bon（是否持有债券）出现最多的 10 个值
-SELECT is_hold_bon AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_bon
-ORDER BY n DESC
-LIMIT 10;
-
--- [T010] 分类取值：is_hold_dep_12m（近12月是否持有存款）出现最多的 10 个值
-SELECT is_hold_dep_12m AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_dep_12m
-ORDER BY n DESC
-LIMIT 10;
-
--- [T011] 分类取值：is_hold_wea_12m（近12月是否持有理财）出现最多的 10 个值
-SELECT is_hold_wea_12m AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_wea_12m
-ORDER BY n DESC
-LIMIT 10;
-
--- [T012] 分类取值：is_hold_fnd_12m（近12月是否持有基金）出现最多的 10 个值
-SELECT is_hold_fnd_12m AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_fnd_12m
-ORDER BY n DESC
-LIMIT 10;
-
--- [T013] 分类取值：is_hold_loa_12m（近12月是否持有贷款）出现最多的 10 个值
-SELECT is_hold_loa_12m AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_loa_12m
-ORDER BY n DESC
-LIMIT 10;
-
--- [T014] 分类取值：is_hold_ins_12m（近12月是否持有保险）出现最多的 10 个值
-SELECT is_hold_ins_12m AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_ins_12m
-ORDER BY n DESC
-LIMIT 10;
-
--- [T015] 分类取值：is_hold_bon_12m（近12月是否持有债券）出现最多的 10 个值
-SELECT is_hold_bon_12m AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_hold_bon_12m
-ORDER BY n DESC
-LIMIT 10;
-
--- [T016] 分类取值：cust_lvl（客户等级）出现最多的 10 个值
-SELECT cust_lvl AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY cust_lvl
-ORDER BY n DESC
-LIMIT 10;
-
--- [T017] 分类取值：is_risk_cust（是否风险客户）出现最多的 10 个值
-SELECT is_risk_cust AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY is_risk_cust
-ORDER BY n DESC
-LIMIT 10;
-
--- [T018] 分类取值：del_flag（删除标志）出现最多的 10 个值
-SELECT del_flag AS v, COUNT(*) AS n
-FROM dws.dwb_cust_asset_d
-GROUP BY del_flag
-ORDER BY n DESC
-LIMIT 10;

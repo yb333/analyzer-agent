@@ -1,37 +1,22 @@
-# 数据验证报告
+# 数据检查报告
 
-- 范围：全表｜执行时间：2026-12-18 10:00:00｜行数：400
-- 必验项：全字段剖析 齐｜粒度 齐 → **已验证**
+- 已记录检查 10 笔｜行数：400
+- 必验门：行数 有｜所声明粒度键的唯一性 成立 → **已验证**
 
-## 粒度
-- (cust_id, data_date)［依据 dq_unique、pk］：去重后 400 行 / 总 400 行 → 成立（唯一）
-- (cert_no, data_date)［依据 dq_unique、unique］：去重后 400 行 / 总 400 行 → 成立（唯一）
-- (region_id)［依据 window_partition］：去重后 7 行 / 总 400 行 → 不成立（有重复）
+## 检查记录
+| 编号 | 检查 | 字段 | 目的 | 结论 |
+|---|---|---|---|---|
+| C001 | 行数 | — | 范围内的总行数（基础画像脚本 S001） | 行数 400 |
+| C002 | 基础画像 | — | 全列基础画像（基础画像脚本 S002 起，共 7 条） | 记了 528 个列指标 |
+| C003 | 唯一性 | cust_id, data_date | 每个客户每个日期一行吗（粒度） | 成立（400 个不同键 = 行数 400） |
+| C004 | 唯一性 | cert_no, data_date | 同一日期下证件号唯一吗（质量规则 DQ_0002 的声明） | 成立（400 个不同键 = 行数 400） |
+| C005 | 实际取值 | cust_type_name | 客户类型名称的实际取值（核对逻辑里的 个人/企业/未知） | 实际取值：企业、个人 |
+| C006 | 实际取值 | cust_lvl | 客户等级是按阈值分的，看实际取值有哪些 | 实际取值：A、D、C、B |
+| C007 | 非空 | cust_name | 客户名称真的非空吗（质量规则 DQ_0003 的声明） | 成立 |
+| C008 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | 不成立（null_cnt=36） |
+| C009 | 引用完整性 | region_id | 每个区域编码都能在区域维表里找到吗 | 成立 |
+| C010 | 留证 | — | 留证：各区域等级分布（给待裁决里「等级是否与区域相关」作材料） | 不判（留证） |
 
-## 属性形态（按数据）
-- 常量列（取值只有一个）：region_lvl, etl_cycle, etl_time, data_src, del_flag
-- 二值列（像标志）：cust_type, cust_type_name, is_hold_dep, is_hold_wea, is_hold_fnd, is_hold_loa, is_hold_ins, is_hold_bon, is_hold_dep_12m, is_hold_wea_12m, is_hold_fnd_12m, is_hold_loa_12m, is_hold_ins_12m, is_hold_bon_12m, is_risk_cust
-
-## 分类取值（实际）
-- cust_type：C×210, P×190
-- cust_type_name：企业×210, 个人×190；逻辑里结果取值 ['个人', '企业', '未知']（判断列 cust_type），实际多出 无、未见 ['未知']
-- region_lvl：1×400
-- is_hold_dep：1×207, 0×193
-- is_hold_wea：0×208, 1×192
-- is_hold_fnd：0×204, 1×196
-- is_hold_loa：1×208, 0×192
-- is_hold_ins：0×224, 1×176
-- is_hold_bon：1×202, 0×198
-- is_hold_dep_12m：0×222, 1×178；逻辑里结果取值 ['0', '1']（判断列 prod_code），实际多出 无、未见 无
-- is_hold_wea_12m：1×219, 0×181；逻辑里结果取值 ['0', '1']（判断列 prod_code），实际多出 无、未见 无
-- is_hold_fnd_12m：1×221, 0×179；逻辑里结果取值 ['0', '1']（判断列 prod_code），实际多出 无、未见 无
-- is_hold_loa_12m：0×212, 1×188；逻辑里结果取值 ['0', '1']（判断列 prod_code），实际多出 无、未见 无
-- is_hold_ins_12m：1×200, 0×200；逻辑里结果取值 ['0', '1']（判断列 prod_code），实际多出 无、未见 无
-- is_hold_bon_12m：1×224, 0×176；逻辑里结果取值 ['0', '1']（判断列 prod_code），实际多出 无、未见 无
-- cust_lvl：A×106, D×101, C×100, B×93
-- is_risk_cust：N×217, Y×183；逻辑里结果取值 ['N', 'Y']（判断列 risk_flag），实际多出 无、未见 无
-- del_flag：0×400
-
-## 引用完整性
-- R001：孤儿行 0｜被引用键唯一：True（去重 100 / 100 行）
-- R002：孤儿行 0｜被引用键唯一：True（去重 7 / 7 行）
+## 基础画像里的事实
+- 常量列：region_lvl, etl_cycle, etl_time, data_src, del_flag
+- 二值列：cust_type, cust_type_name, is_hold_dep, is_hold_wea, is_hold_fnd, is_hold_loa, is_hold_ins, is_hold_bon, is_hold_dep_12m, is_hold_wea_12m, is_hold_fnd_12m, is_hold_loa_12m, is_hold_ins_12m, is_hold_bon_12m, is_risk_cust

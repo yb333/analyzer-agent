@@ -65,7 +65,7 @@ git pull
 | 跨资产影响分析 | `/impact-analysis --cross-asset` | 按表名自动定位代码仓目录，批量分析受影响资产 |
 | 需求 SPEC 导出 | `/export-spec` | 术加制品 → 需求SPEC.xlsx：数据源/表关联/需求字段自动填，业务背景人工位留给人补 |
 | 资产事实包导出 | `/export-facts` | 存量资产 → asset_facts.json 纯物理事实包（给 design-dev-agent 优化场景当输入） |
-| 资产说明书（语义视角） | `run.py semantic` | 回答"这个资产是什么"：取证 → 数据验证 → 本体卡 → 说明书初稿；工具出证据、模型出语义、人出裁决 |
+| 资产说明书（语义视角） | `run.py semantic` | 回答"这个资产是什么"：工具出事实，模型做分析、自己查数据，出本体卡与说明书初稿 |
 
 ---
 
@@ -183,16 +183,21 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 词汇（对象、事件或观测、属性、关系、枚举、约束）出一份带证据的说明书初稿 `asset_manual.md`。
 给人看，也给本体/语义消费。
 
-分工是三句话：**工具出证据，模型出语义，人出裁决**。
+**模型是分析师，工具只出事实、判主张、守形式。** 一条原则：确定性的动作、能完全准确反映现状的，
+交给脚本；判断归模型。
 
-- 工具把每列六个维度（命名、结构、定义、形态、约束、语境）的证据整理成证据包，把三位数的
-  宽表压成个位数的族加少量例外，并写好剖析脚本；
-- 模型读概要、起草本体卡、经库访问能力执行脚本并如实转录结果；
-- **数据验证是必经环节**：没查过数据的卡只能停在"草稿"，粒度和全字段剖析都有数据才是"已验证"。
+- **工具出事实**：每列的来源、表达式、类型、约束、怎么被使用；族、角色、行类型只作线索。
+- **模型做分析**：读概要、按来源表/转换类型/用法筛着看列，自己判断怎么归族、每列是什么角色、
+  一行是什么、关于哪个对象，从头写本体卡。
+- **数据验证必须做，由模型决定查什么**：模型整理到有疑问的地方，自己写 SQL、经库访问能力执行，
+  把每次检查记一笔（`--stage log`）；工具按结果列别名从原始数字判断主张成不成立并留证。
+  工具另起草一份可选的基础画像 SQL（行数、各列非空数/去重数，纯统计），跑不跑模型定。
+- **守形式**：字段不漏不重、引用真实存在、枚举取值有依据；没查过数据的卡只能停在"草稿"。
 
 ```
-python run.py semantic --dir 制品目录 --output ./output/                 # 取证 + 概要 + 剖析脚本 + 卡模板
-python run.py semantic --dir 制品目录 --output ./output/ --stage merge    # 回填数据证据，出验证报告
+python run.py semantic --dir 制品目录 --output ./output/                 # 取证 + 概要 + 可选画像脚本 + 空卡骨架
+python run.py semantic --stage checks                                     # 数据检查的记录约定
+python run.py semantic --dir 制品目录 --output ./output/ --stage log --check unique --fields F001,F128 --purpose "…" --sql "…" --result-file r.txt
 python run.py semantic --dir 制品目录 --output ./output/ --stage validate # 本体卡的形式校验
 python run.py semantic --dir 制品目录 --output ./output/ --stage render   # 出 asset_manual.md
 ```

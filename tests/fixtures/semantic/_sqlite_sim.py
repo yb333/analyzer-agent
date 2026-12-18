@@ -1,19 +1,27 @@
-"""本地假库：用 sqlite 模拟数仓，让剖析脚本在无库环境里真实执行一遍。
+"""本地假库：用 sqlite 模拟数仓，让数据检查在无库环境里真实走一遍。
 
-真实数据不出内网（数据安全），所以数据验证这一环在本地靠合成数据验证：
-    make_db()       建 dws.dwb_cust_asset_d 与两张被引用表，灌入合成行
-    run_script()    逐条执行脚本，产出与「模型转录」同形的结果 dict
+真实数据不出内网（数据安全），所以数据环节在本地靠合成数据验证：
+    make_db()          建 dws.dwb_cust_asset_d 与两张被引用表，灌入合成行
+    run_sql()          执行一条 SQL → {columns, rows}
+    run_sql_text()     执行落盘的脚本文本（按 `-- [编号]` 注释切句）→ {编号: 表}
+    to_csv()           结果表 → 文本（表头一行 + 数据行），即「模型执行后记下来的结果」
+    MODEL_CHECKS       模拟模型自己决定要做的数据检查（模型写的 SQL）
 合成数据全部由随机数与编号生成，不含任何真实业务口径。
 
 用法（测试内）:
     con = make_db()
-    results = run_script(con, build_profile_script(pack, dialect="sqlite"))
+    table = run_sql(con, "SELECT COUNT(*) AS row_cnt FROM dws.dwb_cust_asset_d")
 """
 
+import csv
+import io
 import random
+import re
 import sqlite3
 
 import _build
+
+TABLE = "dws.dwb_cust_asset_d"
 
 
 def _sqlite_type(ddl_type: str) -> str:
@@ -80,7 +88,7 @@ def _row(cust: int, day: str, rnd: random.Random) -> dict:
 
 
 def make_db(dup: bool = False) -> sqlite3.Connection:
-    """建库灌数。dup=True 时追加两行重复的 (cust_id, data_date)，用来验证「数据否证」。"""
+    """建库灌数。dup=True 时追加两行重复的 (cust_id, data_date)，用来验证「被数据否证」。"""
     con = sqlite3.connect(":memory:")
     con.execute("ATTACH DATABASE ':memory:' AS dws")
     con.execute("ATTACH DATABASE ':memory:' AS ods")
@@ -105,30 +113,18 @@ def make_db(dup: bool = False) -> sqlite3.Connection:
     return con
 
 
-def run_sql_text(con: sqlite3.Connection, sql_text: str, template: dict) -> dict:
-    """执行落盘的脚本文本（按 `-- [编号]` 注释切句），把结果填进结果模板的副本。
+def run_sql(con: sqlite3.Connection, sql: str) -> dict:
+    cur = con.execute(sql)
+    return {"columns": [d[0] for d in cur.description], "rows": [list(r) for r in cur.fetchall()]}
 
-    走的是 CLI 真正写出来的 .sql 文件（默认 dws 方言），比 run_script 多验一层：
-    落盘的 SQL 本身可执行。
-    """
-    import copy
-    import re
 
-    results = copy.deepcopy(template)
-    results["executed_at"] = "2026-12-18 10:00:00"
-    cur_id, buf = None, []
+def run_sql_text(con: sqlite3.Connection, sql_text: str) -> dict:
+    """执行落盘的脚本文本（按 `-- [编号]` 注释切句）→ {编号: {columns, rows}}。"""
+    out, cur_id, buf = {}, None, []
 
     def flush():
         if cur_id and "".join(buf).strip():
-            sql = "".join(buf).strip().rstrip(";")
-            entry = results["statements"][cur_id]
-            try:
-                cur = con.execute(sql)
-                entry.update({"status": "ok", "error": "",
-                              "columns": [d[0] for d in cur.description],
-                              "rows": [list(r) for r in cur.fetchall()]})
-            except Exception as e:
-                entry.update({"status": "error", "error": str(e), "columns": [], "rows": []})
+            out[cur_id] = run_sql(con, "".join(buf).strip().rstrip(";"))
 
     for line in sql_text.splitlines():
         m = re.match(r"-- \[(\w+)\]", line)
@@ -138,21 +134,49 @@ def run_sql_text(con: sqlite3.Connection, sql_text: str, template: dict) -> dict
         elif cur_id is not None and not line.startswith("--"):
             buf.append(line + "\n")
     flush()
-    return results
+    return out
 
 
-def run_script(con: sqlite3.Connection, script: dict) -> dict:
-    """逐条执行脚本 → 结果 dict（status ok/error，columns + 原始 rows），形同模型转录。"""
-    import semantic_verify as sv
-    results = sv.render_results_template(script)
-    results["executed_at"] = "2026-12-18 10:00:00"
-    for s in script["statements"]:
-        entry = results["statements"][s["id"]]
-        try:
-            cur = con.execute(s["sql"])
-            entry.update({"status": "ok", "error": "",
-                          "columns": [d[0] for d in cur.description],
-                          "rows": [list(r) for r in cur.fetchall()]})
-        except Exception as e:  # 记错不中断：与真实执行时逐条转录的行为一致
-            entry.update({"status": "error", "error": str(e), "columns": [], "rows": []})
-    return results
+def to_csv(table: dict) -> str:
+    """结果表 → 文本：表头一行 + 数据行（逗号分隔，值含逗号时加引号）。"""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(table["columns"])
+    for r in table["rows"]:
+        w.writerow(["" if v is None else v for v in r])
+    return buf.getvalue()
+
+
+# 模拟模型自己决定要做的数据检查：看完证据后它起了这些疑问，于是自己写了这些 SQL。
+# 工具不生成这些 SQL，只按别名判主张。顺序 = 模型的调查顺序。
+MODEL_CHECKS = [
+    {"check": "unique", "fields": ["cust_id", "data_date"],
+     "purpose": "每个客户每个日期一行吗（粒度）",
+     "sql": "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t"},
+    {"check": "unique", "fields": ["cert_no", "data_date"],
+     "purpose": "同一日期下证件号唯一吗（质量规则 DQ_0002 的声明）",
+     "sql": "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cert_no, data_date FROM dws.dwb_cust_asset_d) t"},
+    {"check": "values", "fields": ["cust_type_name"],
+     "purpose": "客户类型名称的实际取值（核对逻辑里的 个人/企业/未知）",
+     "sql": "SELECT cust_type_name AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
+            "GROUP BY cust_type_name ORDER BY n DESC"},
+    {"check": "values", "fields": ["cust_lvl"],
+     "purpose": "客户等级是按阈值分的，看实际取值有哪些",
+     "sql": "SELECT cust_lvl AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d GROUP BY cust_lvl ORDER BY n DESC"},
+    {"check": "not_null", "fields": ["cust_name"],
+     "purpose": "客户名称真的非空吗（质量规则 DQ_0003 的声明）",
+     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN cust_name IS NULL THEN 1 ELSE 0 END) AS null_cnt "
+            "FROM dws.dwb_cust_asset_d"},
+    {"check": "not_null", "fields": ["contact_phone"],
+     "purpose": "联系电话是不是每行都有（决定它算不算必有属性）",
+     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN contact_phone IS NULL THEN 1 ELSE 0 END) AS null_cnt "
+            "FROM dws.dwb_cust_asset_d"},
+    {"check": "ref_integrity", "fields": ["region_id"],
+     "purpose": "每个区域编码都能在区域维表里找到吗",
+     "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_cust_asset_d t "
+            "LEFT JOIN ods.dim_region r ON t.region_id = r.region_id WHERE r.region_id IS NULL"},
+    {"check": "other", "fields": [],
+     "purpose": "留证：各区域等级分布（给待裁决里「等级是否与区域相关」作材料）",
+     "sql": "SELECT region_lvl AS lvl, cust_lvl AS lvl2, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
+            "GROUP BY region_lvl, cust_lvl ORDER BY n DESC"},
+]

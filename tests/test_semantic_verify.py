@@ -1,15 +1,17 @@
-"""数据验证（semantic_verify）测试。
+"""数据检查记录（semantic_verify）测试——模型主导的数据验证。
 
-剖析脚本在 sqlite 假库上真实执行（合成数据，见 _sqlite_sim），验证：
-- 脚本形态：只读、单条 SELECT、分块覆盖全字段、粒度与分类语句、方言与范围
-- 回填与判读：行数、粒度成立/否证、属性形态、分类取值与逻辑声明对比、引用完整性
-- 必验门：剖析 + 粒度都拿到才算已验证；部分结果、失败语句的处理
+工具不再生成带判断的查询：只起草一份纯统计的基础画像，并按别名判模型记下的检查。
+在 sqlite 假库上验证：
+- 基础画像脚本只含事实（行数 + 各列非空数/去重数/最小最大），只读、可限定范围
+- 结果文本解析：CSV / 制表符 / Markdown 表格 / 多表
+- 检查记录的合约：类型、字段数、结果列别名
+- 判主张：唯一性、非空、实际取值、引用完整性、重算、留证；基础画像逐列记事实
+- 校验层的查询接口（有没有数据支撑）与必验门（行数 + 所声明粒度键的唯一性成立）
 
 运行:
     pytest tests/test_semantic_verify.py -v
 """
 
-import copy
 import sys
 from pathlib import Path
 
@@ -22,8 +24,10 @@ sys.path.insert(0, str(ANALYZER_REF))
 sys.path.insert(0, str(SEM_FIX))
 
 import semantic_verify as sv  # noqa: E402
-from _golden import build_pack  # noqa: E402
-from _sqlite_sim import make_db, run_script  # noqa: E402
+from _golden import build_pack, log_all_checks  # noqa: E402
+from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv  # noqa: E402
+
+T = "dws.dwb_cust_asset_d"
 
 
 @pytest.fixture
@@ -36,191 +40,248 @@ def con():
     return make_db()
 
 
-def _verified_pack(dup=False):
+def _checked(dup=False):
     p = build_pack()
     c = make_db(dup=dup)
-    sv.merge_results(p, run_script(c, sv.build_profile_script(p, dialect="sqlite")))
-    return p, c
+    entries = log_all_checks(p, c)
+    return p, c, entries
 
 
-class TestProfileScript:
-    def test_rows_then_column_chunks_cover_every_field_once(self, pack):
+def _fid(pack, name):
+    return next(f["id"] for f in pack["fields"] if f["name"] == name)
+
+
+class TestProfileScriptIsFactsOnly:
+    def test_rows_and_column_chunks_only(self, pack):
         script = sv.build_profile_script(pack)
         kinds = [s["kind"] for s in script["statements"]]
-        assert kinds[0] == "rows" and kinds.count("columns") == 7      # 132 列 / 每块 20
+        assert kinds[0] == "rows" and kinds.count("columns") == 7 and len(kinds) == 8
+        assert {s["check"] for s in script["statements"]} == {"row_count", "profile"}
         covered = [i for s in script["statements"] if s["kind"] == "columns" for i in s["field_ids"]]
         assert covered == [f["id"] for f in pack["fields"]]
 
-    def test_grain_and_category_statements(self, pack):
-        script = sv.build_profile_script(pack)
-        grain = [s for s in script["statements"] if s["kind"] == "grain"]
-        assert [g["id"] for g in grain] == ["K001", "K002", "K003"]
-        assert "SELECT DISTINCT cust_id, data_date" in grain[0]["sql"]
-        tops = [s for s in script["statements"] if s["kind"] == "top_values"]
-        assert {t["id"] for t in tops} == {f"T{i:03d}" for i in range(1, len(tops) + 1)}
-        assert all("GROUP BY" in t["sql"] and "ORDER BY n DESC" in t["sql"] for t in tops)
+    def test_no_judgement_queries(self, pack):
+        """不含粒度检查、不含取值 Top-N：那些是模型按自己的疑问决定要不要查的。"""
+        sql = sv.render_script_sql(sv.build_profile_script(pack))
+        for word in ("DISTINCT cust_id, data_date", "GROUP BY", "ORDER BY", "LIMIT", "FETCH"):
+            assert word not in sql, word
 
-    def test_readonly_and_single_statement(self, pack):
-        sv.ensure_readonly(sv.build_profile_script(pack))
-        sv.ensure_readonly(sv.build_targeted_script(pack))
-        bad = {"statements": [{"id": "X", "sql": "DELETE FROM t"}]}
+    def test_readonly_single_statement_and_scope(self, pack):
+        script = sv.build_profile_script(pack, scope="data_date = '2026-12-18'")
+        sv.ensure_readonly(script)
+        assert all("WHERE data_date = '2026-12-18'" in s["sql"] for s in script["statements"])
+        assert "COUNT(cust_id) AS F001_notnull" in script["statements"][1]["sql"]
+        assert "COUNT(DISTINCT cust_id) AS F001_distinct" in script["statements"][1]["sql"]
         with pytest.raises(ValueError):
-            sv.ensure_readonly(bad)
-        bad2 = {"statements": [{"id": "X", "sql": "SELECT 1; DROP TABLE t"}]}
+            sv.ensure_readonly({"statements": [{"id": "X", "sql": "DELETE FROM t"}]})
         with pytest.raises(ValueError):
-            sv.ensure_readonly(bad2)
-
-    def test_dialect_and_scope(self, pack):
-        dws = sv.build_profile_script(pack, scope="data_date = '2026-12-18'")
-        oracle = sv.build_profile_script(pack, dialect="oracle")
-        top_dws = next(s for s in dws["statements"] if s["kind"] == "top_values")
-        top_ora = next(s for s in oracle["statements"] if s["kind"] == "top_values")
-        assert top_dws["sql"].rstrip().endswith("LIMIT 10")
-        assert top_ora["sql"].rstrip().endswith("FETCH FIRST 10 ROWS ONLY")
-        for s in dws["statements"]:
-            assert "WHERE data_date = '2026-12-18'" in s["sql"]
-        assert dws["dialect"] == "dws" and dws["scope"].startswith("data_date")
-
-    def test_sql_render_and_results_template(self, pack):
-        script = sv.build_profile_script(pack)
-        sql = sv.render_script_sql(script)
-        assert sql.startswith("-- profile 脚本：dws.dwb_cust_asset_d")
-        for s in script["statements"]:
-            assert f"-- [{s['id']}]" in sql
-        tpl = sv.render_results_template(script)
-        assert set(tpl["statements"]) == {s["id"] for s in script["statements"]}
-        assert all(v["status"] == "pending" and v["rows"] == [] for v in tpl["statements"].values())
+            sv.ensure_readonly({"statements": [{"id": "X", "sql": "SELECT 1; DROP TABLE t"}]})
 
 
-class TestMergeOnSqlite:
-    def test_every_statement_executes(self, pack, con):
-        results = run_script(con, sv.build_profile_script(pack, dialect="sqlite"))
-        bad = {k: v["error"] for k, v in results["statements"].items() if v["status"] != "ok"}
-        assert not bad, bad
+class TestParseResultText:
+    def test_csv_tsv_markdown(self):
+        assert sv.parse_result_text("row_cnt\n400\n") == [{"columns": ["row_cnt"], "rows": [["400"]]}]
+        assert sv.parse_result_text("key_cnt\trow_cnt\n400\t400") == [
+            {"columns": ["key_cnt", "row_cnt"], "rows": [["400", "400"]]}]
+        md = "| v | n |\n|---|---|\n| 个人 | 195 |\n| 企业 | 205 |"
+        assert sv.parse_result_text(md) == [{"columns": ["v", "n"], "rows": [["个人", "195"], ["企业", "205"]]}]
+        assert sv.parse_result_text("") == [] and sv.parse_result_text("\n \n") == []
 
-    def test_rows_and_grain(self):
-        p, _ = _verified_pack()
+    def test_multiple_tables_and_quoted_commas(self):
+        text = 'F001_notnull,F001_distinct\n400,100\n\nF002_notnull,F002_distinct\n400,7\n'
+        tables = sv.parse_result_text(text)
+        assert [t["columns"] for t in tables] == [["F001_notnull", "F001_distinct"], ["F002_notnull", "F002_distinct"]]
+        quoted = sv.parse_result_text('v,n\n"a,b",3\n')
+        assert quoted[0]["rows"] == [["a,b", "3"]]
+
+    def test_roundtrip_from_sqlite(self, con):
+        table = run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")
+        assert sv.parse_result_text(to_csv(table))[0]["rows"] == [["400"]]
+
+
+class TestMakeCheckContract:
+    def test_rejects_bad_input(self, pack):
+        one = [{"columns": ["x"], "rows": [[1]]}]
+        with pytest.raises(sv.CheckError, match="不认识"):
+            sv.make_check(pack, "grain", [], "", "SELECT 1", one)
+        with pytest.raises(sv.CheckError, match="不存在"):
+            sv.make_check(pack, "unique", ["F999"], "", "SELECT 1", one)
+        with pytest.raises(sv.CheckError, match="缺列"):
+            sv.make_check(pack, "unique", ["F001"], "", "SELECT 1", one)
+        with pytest.raises(sv.CheckError, match="只带 1 个字段"):
+            sv.make_check(pack, "not_null", ["F001", "F002"], "", "SELECT 1",
+                          [{"columns": ["null_cnt"], "rows": [[0]]}])
+        with pytest.raises(sv.CheckError, match="至少要带 1 个字段"):
+            sv.make_check(pack, "unique", [], "", "SELECT 1",
+                          [{"columns": ["key_cnt"], "rows": [[1]]}])
+        with pytest.raises(sv.CheckError, match="结果为空"):
+            sv.make_check(pack, "row_count", [], "", "SELECT 1", [])
+
+    def test_fields_by_name_or_id_and_entry_shape(self, pack):
+        entry = sv.make_check(pack, "unique", ["cust_id", "F128"], "粒度", "SELECT …",
+                              [{"columns": ["key_cnt", "row_cnt"], "rows": [["400", "400"]]}])
+        assert entry["fields"] == ["F001", "F128"]
+        assert set(entry) == {"check", "fields", "purpose", "scope", "sql", "columns", "rows", "logged_at"}
+
+    def test_profile_merges_tables(self, pack):
+        tables = [{"columns": ["F001_notnull", "F001_distinct"], "rows": [["400", "100"]]},
+                  {"columns": ["F002_notnull"], "rows": [["400"]]}]
+        entry = sv.make_check(pack, "profile", [], "", "SELECT …", tables)
+        assert entry["columns"] == ["F001_notnull", "F001_distinct", "F002_notnull"]
+        assert entry["rows"] == [["400", "100", "400"]]
+
+    def test_other_needs_no_fields(self, pack):
+        entry = sv.make_check(pack, "other", [], "留证", "SELECT 1", [{"columns": ["n"], "rows": [[1]]}])
+        assert entry["fields"] == []
+
+
+class TestJudgeChecks:
+    def test_every_model_check_executes_and_judges(self):
+        p, _, entries = _checked()
+        checks = p["data_evidence"]["checks"]
+        assert [c["check"] for c in checks] == ["row_count", "profile"] + [c["check"] for c in MODEL_CHECKS]
+        assert p["data_evidence"]["errors"] == []
+        assert checks[0]["verdict"] == {"row_cnt": 400.0}
+        assert checks[1]["verdict"] == {"columns_profiled": 528}        # 132 列 × 4 个指标
+        assert checks[2]["verdict"] == {"key_cnt": 400.0, "row_cnt": 400.0, "unique": True}
+        assert checks[4]["verdict"]["values"] == ["企业", "个人"]
+        assert checks[6]["verdict"]["holds"] is True
+        assert checks[7]["verdict"] == {"null_cnt": 36.0, "row_cnt": 400.0, "holds": False, "null_rate": 0.09}
+        assert checks[8]["verdict"] == {"orphan_cnt": 0.0, "holds": True}
+        assert checks[9]["verdict"] == {} and checks[9]["id"] == "C010"
+
+    def test_profile_facts_per_column(self):
+        p, _, _ = _checked()
         de = p["data_evidence"]
         assert de["rows"] == 400
-        by_names = {tuple(g["names"]): g for g in de["grain"]}
-        assert by_names[("cust_id", "data_date")]["unique"] is True
-        assert by_names[("cert_no", "data_date")]["unique"] is True
-        assert by_names[("region_id",)] == {"candidate": 2, "names": ["region_id"], "key_cnt": 7.0,
-                                            "unique": False}
-
-    def test_mandatory_verified(self):
-        p, _ = _verified_pack()
-        ms = sv.mandatory_status(p)
-        assert ms == {"profile": True, "grain": True, "grain_items": [
-            {"names": ["cust_id", "data_date"], "done": True, "unique": True},
-            {"names": ["cert_no", "data_date"], "done": True, "unique": True},
-            {"names": ["region_id"], "done": True, "unique": False}], "verified": True}
-
-    def test_duplicate_keys_refute_declared_grain(self):
-        """数据否证：声明的主键在数据里重复——粒度检查给出『不成立』。"""
-        p, _ = _verified_pack(dup=True)
-        g = {tuple(x["names"]): x for x in p["data_evidence"]["grain"]}
-        assert g[("cust_id", "data_date")]["unique"] is False
-        assert g[("cust_id", "data_date")]["key_cnt"] == 400 and p["data_evidence"]["rows"] == 402
-        assert "不成立（有重复）" in sv.render_verification_report(p)
-        assert sv.mandatory_status(p)["verified"] is True      # 拿到了数据，结论是否证
-
-    def test_field_flags(self):
-        p, _ = _verified_pack()
+        assert len(de["fields"]) == 132
+        f001 = de["fields"]["F001"]
+        assert {"notnull": 400, "distinct": 100, "null_rate": 0.0}.items() <= f001.items()
+        assert f001["min"] == "C00001" and f001["max"] == "C00100"
+        assert de["fields"]["F006"]["distinct"] == 100             # 证件号 100 个不同值（每天重复）
         flags = sv.field_flags(p)
         by = {f["name"]: flags.get(f["id"]) for f in p["fields"]}
-        assert by["etl_cycle"] == "constant" and by["data_src"] == "constant" and by["del_flag"] == "constant"
+        assert by["etl_cycle"] == "constant" and by["del_flag"] == "constant" and by["region_lvl"] == "constant"
         assert by["cust_type"] == "binary" and by["is_hold_dep"] == "binary"
-        assert by["cust_lvl"] not in ("constant", "binary", "all_null")
         assert "all_null" not in flags.values()
-        fe = p["data_evidence"]["fields"]
-        assert all(0 <= v.get("null_rate", 0) <= 1 for v in fe.values())
 
-    def test_top_values_and_declared_labels(self):
-        p, _ = _verified_pack()
-        by = {f["name"]: f["id"] for f in p["fields"]}
-        tv = p["data_evidence"]["fields"][by["cust_type_name"]]["top_values"]
-        assert {v["value"] for v in tv} == {"个人", "企业"} and sum(v["count"] for v in tv) == 400
-        report = sv.render_verification_report(p)
-        assert "逻辑里结果取值 ['个人', '企业', '未知']（判断列 cust_type）" in report
-        assert "未见 ['未知']" in report
-        assert "is_risk_cust：Y×" in report or "is_risk_cust：N×" in report
+    def test_unique_uses_known_row_count_when_absent(self, pack, con):
+        entry = sv.make_check(pack, "row_count", [], "", "SELECT …",
+                              [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")])
+        sv.judge_checks(pack, [entry])
+        alone = sv.make_check(pack, "unique", ["cust_id"], "", "SELECT …",
+                              [{"columns": ["key_cnt"], "rows": [["100"]]}])
+        sv.judge_checks(pack, [entry, alone])
+        assert pack["data_evidence"]["checks"][1]["verdict"] == {"key_cnt": 100.0, "row_cnt": 400.0, "unique": False}
 
-    def test_merge_is_idempotent(self, pack, con):
-        results = run_script(con, sv.build_profile_script(pack, dialect="sqlite"))
-        sv.merge_results(pack, results)
-        sv.merge_results(pack, results)
-        assert len(pack["data_evidence"]["grain"]) == 3
-        assert len(pack["data_evidence"]["fields"]) == 132
+    def test_data_refutes_declared_grain(self):
+        """数据否证：声明的主键在数据里重复——唯一性检查给出「不成立」，必验门过不了。"""
+        p, _, _ = _checked(dup=True)
+        checks = p["data_evidence"]["checks"]
+        assert checks[2]["verdict"]["unique"] is False
+        assert checks[2]["verdict"]["key_cnt"] == 400 and p["data_evidence"]["rows"] == 402
+        assert sv.mandatory_status(p, ["F001", "F128"])["verified"] is False
+        assert "不成立" in sv.render_verification_report(p, ["F001", "F128"])
 
-    def test_errors_and_pending(self, pack, con):
-        results = run_script(con, sv.build_profile_script(pack, dialect="sqlite"))
-        results["statements"]["S001"] = {"status": "error", "error": "connection lost",
-                                         "columns": [], "rows": []}
-        results["statements"]["K001"] = {"status": "pending", "error": "", "columns": [], "rows": []}
-        de = sv.merge_results(pack, results)
-        assert de["rows"] is None and de["errors"] == [{
-            "script_id": "profile_dwb_cust_asset_d", "statement": "S001", "error": "connection lost"}]
-        assert all(g["unique"] is None for g in de["grain"])      # 行数拿不到，粒度判不了
-        assert sv.mandatory_status(pack)["verified"] is False
-        assert "S001：connection lost" in sv.render_verification_report(pack)
+    def test_recompute_check(self, pack, con):
+        entry = sv.make_check(pack, "recompute", ["acct_cnt"], "重算账户总数", "SELECT …",
+                              [run_sql(con, "SELECT COUNT(*) AS diff_cnt FROM "
+                                             "(SELECT cust_id, data_date, acct_cnt FROM dws.dwb_cust_asset_d) t")])
+        sv.judge_checks(pack, [entry])
+        assert pack["data_evidence"]["checks"][0]["verdict"] == {"holds": False, "diff_cnt": 400.0}
 
-    def test_partial_profile_not_verified(self, pack, con):
-        results = run_script(con, sv.build_profile_script(pack, dialect="sqlite"))
-        results["statements"].pop("S004")
-        sv.merge_results(pack, results)
-        ms = sv.mandatory_status(pack)
-        assert ms["profile"] is False and ms["grain"] is True and ms["verified"] is False
+    def test_bad_entry_is_isolated(self, pack, con):
+        good = sv.make_check(pack, "row_count", [], "", "SELECT …",
+                             [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")])
+        bad = dict(good, check="unique", fields=["F001"], columns=["nothing"], rows=[["x"]])
+        de = sv.judge_checks(pack, [good, bad])
+        assert de["rows"] == 400 and len(de["errors"]) == 1 and de["errors"][0]["id"] == "C002"
+        assert "缺列 ['key_cnt']" in de["errors"][0]["error"]
+        assert pack["data_evidence"]["checks"][1]["verdict"] == {}
+        assert "判不了的记录" in sv.render_verification_report(pack)
+
+    def test_judging_is_idempotent(self):
+        p, _, entries = _checked()
+        before = p["data_evidence"]
+        sv.judge_checks(p, entries)
+        assert p["data_evidence"] == before
 
 
-class TestTargeted:
-    def test_statements_and_skip(self, pack):
-        script = sv.build_targeted_script(pack)
-        assert [s["id"] for s in script["statements"]] == ["R001", "R001b", "R002", "R002b"]
-        assert script["statements"][0]["field_id"] == "F001" and script["skipped"] == []
-        sql = script["statements"][0]["sql"]
-        assert "LEFT JOIN ods.ods_cust_info_di r ON t.cust_id = r.cust_id" in sql
-        assert sql.rstrip().endswith("WHERE r.cust_id IS NULL")
-        assert "COUNT(DISTINCT region_id) AS ref_key_distinct" in script["statements"][3]["sql"]
+class TestSupportQueries:
+    def test_unique_holds_values(self):
+        p, _, _ = _checked()
+        grain = [_fid(p, "cust_id"), _fid(p, "data_date")]
+        assert sv.unique_verdict(p, grain) is True
+        assert sv.unique_verdict(p, [_fid(p, "cert_no"), _fid(p, "data_date")]) is True
+        assert sv.unique_verdict(p, [_fid(p, "cust_id")]) is None          # 没单独查过
+        assert sv.unique_verdict(p, ["F999"]) is None
+        assert sv.holds(p, "not_null", [_fid(p, "cust_name")]) is True
+        assert sv.holds(p, "not_null", [_fid(p, "contact_phone")]) is False
+        assert sv.holds(p, "ref_integrity", [_fid(p, "region_id")]) is True
+        assert sv.actual_values(p, _fid(p, "cust_lvl")) == ["A", "D", "C", "B"]
+        assert sv.actual_values(p, _fid(p, "cust_name")) == []
 
-    def test_scope_wraps_target_side(self, pack):
-        s = sv.build_targeted_script(pack, scope="data_date = '2026-12-18'")["statements"][0]["sql"]
-        assert "SELECT cust_id FROM dws.dwb_cust_asset_d WHERE data_date = '2026-12-18') t" in s
+    def test_latest_check_wins(self, pack, con):
+        first = sv.make_check(pack, "unique", ["cust_id"], "", "SELECT …",
+                              [{"columns": ["key_cnt"], "rows": [["1"]]}])
+        second = sv.make_check(pack, "unique", ["cust_id"], "", "SELECT …",
+                               [{"columns": ["key_cnt", "row_cnt"], "rows": [["400", "400"]]}])
+        sv.judge_checks(pack, [first])
+        assert sv.unique_verdict(pack, ["F001"]) is None
+        sv.judge_checks(pack, [first, second])
+        assert sv.unique_verdict(pack, ["F001"]) is True
 
-    def test_tmp_reference_skipped(self, pack):
-        p = copy.deepcopy(pack)
-        p["relations"][1]["right"]["table"] = "dws.tmp_x"       # 被引用方是临时表
-        p["relations"][1]["left"]["table"] = "dws.tmp_y"
-        script = sv.build_targeted_script(p)
-        assert all(s["id"].startswith("R001") for s in script["statements"])
-        assert "临时表" in script["skipped"][0]["reason"]
-        assert "[跳过]" in sv.render_script_sql(script)
+    def test_no_evidence_before_any_check(self, pack):
+        de = sv.judge_checks(pack, [])
+        assert de == {"checks": [], "rows": None, "fields": {}, "errors": []}
+        assert sv.mandatory_status(pack, ["F001", "F128"]) == {
+            "rows": False, "grain_unique": None, "grain_done": False, "verified": False, "check_count": 0}
+        assert pack["data_evidence"] == de
 
-    def test_merge_targeted(self, pack, con):
-        sv.merge_results(pack, run_script(con, sv.build_profile_script(pack, dialect="sqlite")))
-        sv.merge_results(pack, run_script(con, sv.build_targeted_script(pack, dialect="sqlite")))
-        rels = {r["id"]: r for r in pack["data_evidence"]["relations"]}
-        assert rels["R001"]["field_id"] == "F001" and rels["R001"]["orphan_cnt"] == 0
-        assert rels["R001"]["ref_key_unique"] is True and rels["R002"]["ref_key_unique"] is True
-        assert rels["R002"]["ref"] == "ods.dim_region.region_id"
-        assert pack["data_evidence"]["script_ids"] == ["profile_dwb_cust_asset_d",
-                                                       "targeted_dwb_cust_asset_d"]
+
+class TestMandatoryGate:
+    def test_needs_rows_and_grain_uniqueness(self):
+        p, _, _ = _checked()
+        grain = [_fid(p, "cust_id"), _fid(p, "data_date")]
+        assert sv.mandatory_status(p, grain) == {
+            "rows": True, "grain_unique": True, "grain_done": True, "verified": True, "check_count": 10}
+        assert sv.mandatory_status(p, [_fid(p, "cust_id")])["verified"] is False   # 没查过这组键
+
+    def test_rows_alone_are_not_enough(self, pack, con):
+        entry = sv.make_check(pack, "row_count", [], "", "SELECT …",
+                              [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")])
+        sv.judge_checks(pack, [entry])
+        ms = sv.mandatory_status(pack, ["F001", "F128"])
+        assert ms["rows"] is True and ms["verified"] is False
+
+
+class TestLogFile:
+    def test_append_and_read(self, tmp_path):
+        log = tmp_path / "semantic" / "data_log.jsonl"
+        assert sv.read_log(log) == []
+        assert sv.append_log(log, {"check": "row_count", "note": "中文"}) == 1
+        assert sv.append_log(log, {"check": "unique"}) == 2
+        assert sv.read_log(log) == [{"check": "row_count", "note": "中文"}, {"check": "unique"}]
+
+    def test_invalid_line(self, tmp_path):
+        log = tmp_path / "data_log.jsonl"
+        log.write_text("{not json}\n", encoding="utf-8")
+        with pytest.raises(sv.CheckError, match="第 1 行不是合法 JSON"):
+            sv.read_log(log)
 
 
 class TestReport:
-    def test_sections_and_formatting(self):
-        p, _ = _verified_pack()
-        report = sv.render_verification_report(p)
-        for head in ("## 粒度", "## 属性形态（按数据）", "## 分类取值（实际）", "## 引用完整性"):
-            assert head in report, head
-        assert "行数：400" in report and "400.0" not in report
-        assert "去重后 400 行 / 总 400 行 → 成立（唯一）" in report
-        assert "常量列（取值只有一个）：region_lvl, etl_cycle, etl_time, data_src, del_flag" in report
-        # 度量列取值不重复不算身份：单列唯一那一行里不能出现度量列
-        for ln in (x for x in report.splitlines() if x.startswith("- 单列唯一")):
-            assert "dep_" not in ln and "wea_" not in ln and "acct_cnt" not in ln
-        assert "**已验证**" in report
+    def test_report_content(self):
+        p, _, _ = _checked()
+        report = sv.render_verification_report(p, [_fid(p, "cust_id"), _fid(p, "data_date")])
+        assert "已记录检查 10 笔｜行数：400" in report and "**已验证**" in report
+        assert "| C003 | 唯一性 | cust_id, data_date | 每个客户每个日期一行吗（粒度） | 成立（400 个不同键 = 行数 400） |" in report
+        assert "| C008 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | 不成立（null_cnt=36） |" in report
+        assert "| C010 | 留证 | — | 留证：各区域等级分布（给待裁决里「等级是否与区域相关」作材料） | 不判（留证） |" in report
+        assert "常量列：region_lvl, etl_cycle, etl_time, data_src, del_flag" in report
+        assert "400.0" not in report
 
-    def test_report_before_any_data(self, pack):
-        report = sv.render_verification_report(pack)
-        assert "未取到" in report and "**未验证**" in report and "尚无列画像结果" in report
+    def test_report_before_any_check(self, pack):
+        sv.judge_checks(pack, [])
+        report = sv.render_verification_report(pack, ["F001"])
+        assert "还没有记录任何数据检查" in report and "未检查" in report and "没有基础画像记录" in report

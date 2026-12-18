@@ -72,6 +72,7 @@ _ROLE_HINT_LABEL = {"identity": "标识", "measure": "度量", "category": "分�
 _IDENTITY_BASE_LABELS = {"pk": "DDL 主键", "unique": "DDL 唯一键",
                          "dq_unique": "质量规则唯一检查", "merge_on": "MERGE ON 列",
                          "window_partition": "窗口函数分区列", "group_by": "GROUP BY 分组列"}
+_BASIS_LABELS = {"same_origin": "同源", "same_shape": "同形", "same_naming": "同名形态"}
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -581,106 +582,132 @@ def save_pack(pack: dict, path) -> Path:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 概要（模型每次都读）与探查（按需读）
+# 概要（模型每次都读）与字段清单/探查（按需读）
 # ═══════════════════════════════════════════════════════════════
 
 _SUMMARY_MAX_LINES = 300
+_TRANSFORM_GROUPS = (("直取", ("direct",)), ("聚合/透视", ("aggregate", "pivot")),
+                     ("窗口", ("window",)), ("条件/兜底/其它加工", ("case_when", "fallback", "expression")),
+                     ("常量/变量", ("value",)), ("未知", ("unknown", "")))
 
 
-def _name_list(pack: dict, ids: list) -> str:
-    by_id = {f["id"]: f["name"] for f in pack["fields"]}
-    return ", ".join(by_id.get(i, i) for i in ids)
+def _names_of(pack: dict, ids) -> str:
+    by = {f["id"]: f["name"] for f in pack["fields"]}
+    return ", ".join(by.get(i, i) for i in (ids or []))
+
+
+def _count_by(items, key):
+    out = {}
+    for it in items:
+        out[key(it)] = out.get(key(it), 0) + 1
+    return out
 
 
 def render_summary(pack: dict, max_lines: int = _SUMMARY_MAX_LINES) -> str:
-    """概要 markdown：资产卡 + 骨架候选 + 族清单（一行一族）+ 例外清单 + 关联/约束。"""
-    a = pack["asset"]
-    sk = pack["skeleton"]
-    lines = []
-    lines.append(f"# 语义证据概要：{a['name']}")
-    lines.append("")
-    lines.append("## 资产")
-    lines.append(f"- 目标表：`{a['target_full']}`" + (f"（{a['table_comment']}）" if a["table_comment"] else ""))
-    lines.append(f"- 归属：项目 {a['project_code'] or '未知'} / 业务责任人 {a['business_owner'] or '未知'} / "
-                 f"分层 {a['layer'] or '未知'} / 数据源 {a['data_source'] or '未知'}")
+    """概要 markdown：事实在前（资产、列的构成、键与约束、关联与资格、取值映射），
+    工具线索在后并标明「仅供参考」——判断由模型做。"""
+    a, c, sk = pack["asset"], pack["constraints"], pack["skeleton"]
+    fields = pack["fields"]
+    L = [f"# 语义证据概要：{a['name']}", "", "## 资产（事实）"]
+    L.append(f"- 目标表：`{a['target_full']}`" + (f"（{a['table_comment']}）" if a["table_comment"] else ""))
+    L.append(f"- 归属：项目 {a['project_code'] or '未知'} / 业务责任人 {a['business_owner'] or '未知'} / "
+             f"分层 {a['layer'] or '未知'} / 数据源 {a['data_source'] or '未知'}")
     w = a["write"]
-    lines.append(f"- 写入形态：{w['label'] or w['strategy'] or '未知'}（{w['detail'] or '—'}）")
-    if a["schedule"]:
-        lines.append(f"- 调度：{a['schedule']['type'] or '未知频率'}（cron `{a['schedule']['cron']}`，任务 {a['schedule']['task_name']}）")
+    L.append(f"- 写入形态：{w['label'] or '未知'}（{w['detail'] or '—'}）")
+    if a.get("schedule"):
+        L.append(f"- 调度：{a['schedule']['type'] or '未知频率'}（cron `{a['schedule']['cron']}`，"
+                 f"任务 {a['schedule']['task_name']}）")
     else:
-        lines.append("- 调度：未提供 LTS 制品")
-    p = a["partition"]
-    lines.append(f"- 分区：{p['method'] + ' ' if p['method'] else ''}{', '.join(p['columns']) or '无/未知'}"
-                 f"｜分布键：{', '.join(a['distribute_columns']) or '无/未知'}"
-                 f"｜唯一键：{'; '.join('(' + ', '.join(u) + ')' for u in a['unique_keys']) or '无'}")
-    lines.append(f"- 证据完备度：DDL {'有' if pack['constraints']['ddl_present'] else '无'} / "
-                 f"DQ {'有' if pack['constraints']['dq_present'] else '无'} / "
-                 f"字段 {len(pack['fields'])} 列，族 {len(pack['families'])} 个，覆盖 "
-                 f"{sum(len(f['member_ids']) for f in pack['families'])} 列")
-    lines.append("")
-    lines.append("## 骨架候选")
-    for c in sk["identity_candidates"]:
-        lines.append(f"- 身份候选 [{', '.join(c['names'])}]：依据 {'、'.join(c['base_labels'])}"
-                     f"（{'；'.join(c['sources'])}）→ {'坐实' if c['confirmed'] else '存疑'}")
-    if not sk["identity_candidates"]:
-        lines.append("- 身份候选：无（没有主键/唯一键/质量规则/分组/窗口方面的证据）")
-    lines.append(f"- 时间字段：{_name_list(pack, sk['time_field_ids']) or '无'}")
-    lines.append(f"- 度量候选：{len(sk['measure_field_ids'])} 列")
-    lines.append(f"- 引用候选（出现在关联条件里）：{_name_list(pack, sk['reference_field_ids']) or '无'}")
-    lines.append(f"- 技术列候选：{_name_list(pack, sk['technical_field_ids']) or '无'}")
-    lines.append("")
-    lines.append("## 族（同一来源、同一表达式模板、同一命名形态聚在一起）")
-    lines.append("| 族 | 列数 | 依据 | 坐实 | 固定词 / 变化轴 | 来源表 | 例 |")
-    lines.append("|---|---|---|---|---|---|---|")
-    for f in pack["families"]:
-        fixed = "、".join(t.split(":", 1)[1] for t in f["fixed_tokens"])
-        axis = "、".join(x["label"] for x in f["axis"]) or "—"
-        lines.append(f"| {f['id']} | {len(f['member_ids'])} | {'+'.join(f['basis'])} | "
-                     f"{'是' if f['confirmed'] else '存疑'} | {fixed} / {axis} | "
-                     f"{', '.join(f['origin_tables']) or '常量'} | {f['comments'][0] if f['comments'] else f['member_names'][0]} |")
-    if not pack["families"]:
-        lines.append("| （没有成族的列） | | | | | | |")
-    lines.append("")
-    in_family = {i for f in pack["families"] for i in f["member_ids"]}
-    exceptions = [f for f in pack["fields"] if f["id"] not in in_family]
-    lines.append(f"## 例外（归不进族的列，共 {len(exceptions)} 列）")
-    lines.append("| 编号 | 列名 | 中文名 | 类型 | 转换 | 来源表 |")
-    lines.append("|---|---|---|---|---|---|")
-    for f in exceptions:
-        lines.append(f"| {f['id']} | {f['name']} | {f['comment']} | {f['type'] or '—'} | "
-                     f"{f['transform_type']} | {', '.join(f['origin_tables']) or '常量'} |")
-    lines.append("")
-    lines.append("## 关联")
-    if pack["relations"]:
-        for r in pack["relations"]:
-            carried = _name_list(pack, r["carried_field_ids"])
-            lines.append(f"- {r['step_id']} {r['join_type']}：{r['condition']}（{r['left']['table']} ↔ "
-                         f"{r['right']['table']}；落到目标表的字段：{carried or '无'}）")
-    else:
-        lines.append("- 无")
-    lines.append("")
-    lines.append("## 约束与资格")
-    c = pack["constraints"]
-    lines.append(f"- 主键：{', '.join(c['pk']) or '无'}｜非空：{', '.join(c['not_null']) or '无'}")
+        L.append("- 调度：未提供 LTS 制品")
+    L.append(f"- 分区：{(a['partition']['method'] + ' ') if a['partition']['method'] else ''}"
+             f"{', '.join(a['partition']['columns']) or '无/未知'}｜分布键：{', '.join(a['distribute_columns']) or '无/未知'}")
+    multi = [f for f in fields if len(f.get("producing_steps") or []) > 1]
+    L.append(f"- 证据完备度：DDL {'有' if c['ddl_present'] else '无'} / DQ {'有' if c['dq_present'] else '无'} / "
+             f"字段 {len(fields)} 列" + (f"（其中 {len(multi)} 列由多个步骤写入：多场景或双链）" if multi else ""))
+    L.append("")
+    L.append("## 列的构成（事实）")
+    tg = _count_by(fields, lambda f: f["transform_type"])
+    L.append("- 按转换类型：" + " · ".join(f"{label} {sum(tg.get(t, 0) for t in types)}"
+                                         for label, types in _TRANSFORM_GROUPS
+                                         if sum(tg.get(t, 0) for t in types)))
+    og = _count_by(fields, lambda f: ", ".join(f["origin_tables"]) or "常量/变量")
+    L.append("- 按来源表：" + " · ".join(f"{k}（{v} 列）" for k, v in sorted(og.items(), key=lambda kv: -kv[1])))
+    kg = _count_by(fields, lambda f: f["type_kind"] or "未知")
+    L.append("- 按类型族：" + " · ".join(f"{k} {v}" for k, v in sorted(kg.items(), key=lambda kv: -kv[1])))
+    L.append(f"- 出现在关联条件里的列：{_names_of(pack, sk['reference_field_ids']) or '无'}")
+    gb = sorted(f["name"] for f in fields if f["usage"]["group_by"])
+    L.append(f"- 分组键列：{', '.join(gb) or '无'}")
+    const = [f for f in fields if f["constant_like"]]
+    if const:
+        L.append("- 常量/变量列：" + " · ".join(f"{f['name']}={f['expression'].split(' AS ')[0]}" for f in const))
+    L.append("")
+    L.append("## 键与约束（事实）")
+    L.append(f"- DDL 主键：{', '.join(c['pk']) or '无'}｜唯一键："
+             f"{'; '.join('(' + ', '.join(u) + ')' for u in c['unique_keys']) or '无'}｜"
+             f"非空列：{', '.join(c['not_null']) or '无'}")
+    for fk in c["foreign_keys"]:
+        L.append(f"- 外键：({', '.join(fk['columns'])}) → {fk['ref_table']} ({', '.join(fk['ref_columns'])})")
     for d in c["dq"]:
-        extra = f"（唯一列：{', '.join(d.get('unique_columns') or [])}）" if d.get("unique_columns") else ""
-        lines.append(f"- 质量规则 {d['rule_number']} {d['rule_name']}［{d['check_type']}/{d['alert_level']}］{extra}：`{d['sql']}`")
+        extra = f"（唯一检查列：{', '.join(d['unique_columns'])}）" if d.get("unique_columns") else ""
+        L.append(f"- 质量规则 {d['rule_number']} {d['rule_name']}［{d['check_type']}/{d['alert_level']}］{extra}：`{d['sql']}`")
+    if not c["dq"]:
+        L.append("- 质量规则：未提供 DQ 制品")
+    L.append("")
+    L.append("## 关联与资格（事实）")
+    for r in pack.get("relations") or []:
+        L.append(f"- {r['step_id']} {r['join_type']}：{r['condition']}（{r['left']['table']} ↔ {r['right']['table']}；"
+                 f"落到目标表的列：{_names_of(pack, r['carried_field_ids']) or '无'}）")
     for q in pack.get("qualifiers") or []:
-        lines.append(f"- {q['step_id']} 资格：{'；'.join(q['predicates'])}")
-    lines.append("")
-    lines.append("## 数据证据")
+        L.append(f"- {q['step_id']} 过滤条件：{'；'.join(q['predicates'])}")
+    if not pack.get("relations") and not pack.get("qualifiers"):
+        L.append("- 无")
+    L.append("")
+    L.append("## 取值映射（事实：CASE 的字面量对）")
+    maps = [f for f in fields if f.get("case_pairs")]
+    for f in maps[:40]:
+        cp = f["case_pairs"]
+        pairs = "，".join(f"{p['value']}→{p['label']}" for p in cp["pairs"])
+        L.append(f"- {f['name']}（{f['id']}）：判断列 {cp['field']}；{pairs}" + (f"；否则→{cp['default']}" if cp["default"] else "")
+                 + ("；【只认出部分分支，取值可能不全】" if cp["partial"] else ""))
+    if not maps:
+        L.append("- 没有 CASE 字面量对")
+    wins = [f for f in fields if f.get("windows")]
+    if wins:
+        L.append("")
+        L.append("## 窗口函数（事实）")
+        for f in wins[:20]:
+            for wd in f["windows"]:
+                order = ", ".join(f"{c}{' DESC' if d else ''}" for c, d in zip(wd["order_by"], wd["order_desc"]))
+                L.append(f"- {f['name']}（{f['id']}）：{wd['func']} OVER (PARTITION BY {', '.join(wd['partition_by']) or '—'}"
+                         + (f" ORDER BY {order}" if order else "") + ")")
+    L.append("")
+    L.append("## 工具线索（仅供参考，可能不准——怎么归族、每列是什么角色、一行是什么，由你判断）")
+    hint = sk.get("row_type_hint") or {}
+    L.append(f"- 行类型线索：{hint.get('kind')}（依据：{'；'.join(hint.get('bases') or []) or '不足'}）")
+    for cand in sk["identity_candidates"]:
+        L.append(f"- 被键/分组/窗口点名的列 [{', '.join(cand['names'])}]：{'、'.join(cand['base_labels'])}"
+                 f"（{'；'.join(cand['sources'])}）")
+    rh = _count_by(fields, lambda f: f["role_hint"] or "无")
+    L.append("- 列名形态线索：" + " · ".join(f"{_ROLE_HINT_LABEL.get(k, k)} {v}" for k, v in sorted(rh.items(), key=lambda kv: -kv[1])))
+    L.append(f"- 族候选 {len(pack['families'])} 个（同源 / 同形 / 同名形态至少两条成立的聚在一起）：")
+    for fam in pack["families"][:20]:
+        fixed = "、".join(t.split(":", 1)[1] for t in fam["fixed_tokens"])
+        axis = " × ".join(x["label"] for x in fam["axis"])
+        L.append(f"  - {fam['id']}：{len(fam['member_ids'])} 列，{'+'.join(_BASIS_LABELS[b] for b in fam['basis'])}，"
+                 f"固定词 {fixed or '无'}，变化轴 {axis or '—'}，例 {fam['member_names'][0]}")
+    L.append("")
+    L.append("## 数据检查")
     de = pack.get("data_evidence")
-    if de:
-        rows = de.get("rows")
-        lines.append(f"- 已回填（{de.get('executed_at') or '时间未知'}；范围：{de.get('scope') or '全表'}；"
-                     f"行数：{rows if rows is not None else '未取到'}）——逐列取值见 `--stage inspect --field`")
+    if de and de.get("checks"):
+        L.append(f"- 已记录 {len(de['checks'])} 笔检查，行数 {de.get('rows') if de.get('rows') is not None else '未取到'}"
+                 "——明细见 `verification_report.md`")
     else:
-        lines.append("- 尚未回填：剖析脚本尚未执行，所有判断目前只有静态证据")
-    lines.append("")
-    lines.append("## 下一步")
-    lines.append("- 看族的成员与表达式：`--stage inspect --family G01`；看单列全部证据：`--stage inspect --field F012`")
-    lines.append("- 起草卡时每个字段恰好归一处：骨架、某个族、或例外；确认程度只能写 proposal / static")
-    return _truncate(lines, max_lines)
+        L.append("- 还没有记录数据检查：以上全部只是静态证据")
+    L.append("")
+    L.append("## 下一步")
+    L.append("- 看列清单（可按来源表、转换类型、用法筛）：`--stage fields --from ods_cust --usage join`；加 `--json` 拿原始记录")
+    L.append("- 看单列全部证据：`--stage inspect --field F012`；看族候选成员：`--stage inspect --family G01`")
+    return _truncate(L, max_lines)
 
 
 def _truncate(lines: list, max_lines: int) -> str:
@@ -689,65 +716,110 @@ def _truncate(lines: list, max_lines: int) -> str:
     keep = lines[:max_lines - 4]
     return ("\n".join(keep)
             + f"\n\n（概要超长已截断：共 {len(lines)} 行，保留前 {max_lines - 4} 行；"
-              f"其余用 `--stage inspect` 定向下钻）\n")
+              f"其余用 `--stage fields` / `--stage inspect` 定向下钻）\n")
+
+
+def filter_fields(pack: dict, from_table: str = "", transform: str = "", type_kind: str = "",
+                  usage: str = "", hint: str = "", search: str = "") -> list:
+    """按条件筛字段（都是对事实的筛选，不含判断）。条件之间是与的关系。"""
+    fr, tr, tk, us, ht, kw = (str(x or "").strip().lower() for x in
+                              (from_table, transform, type_kind, usage, hint, search))
+    out = []
+    for f in pack["fields"]:
+        if fr and not any(fr in t for t in f["origin_tables"]):
+            continue
+        if tr and f["transform_type"] != tr:
+            continue
+        if tk and (f["type_kind"] or "unknown") != tk:
+            continue
+        if us and not f["usage"].get(us):
+            continue
+        if ht and (f["role_hint"] or "none") != ht:
+            continue
+        if kw and not (kw in f["name"] or kw in f["comment"].lower() or kw in f["expression"].lower()):
+            continue
+        out.append(f)
+    return out
+
+
+def render_fields(fields: list, total: int = None, expressions: bool = False, limit: int = 400) -> str:
+    """字段清单 markdown（一行一列的紧凑表；expressions=True 时每列附表达式）。"""
+    total = len(fields) if total is None else total
+    L = [f"# 字段清单（筛出 {len(fields)} 列" + (f"，共 {total} 列" if total != len(fields) else "") + "）"]
+    if fields:
+        L += ["| 编号 | 列名 | 中文名 | 类型 | 转换 | 来源表 | 键 | 使用 | 列名线索 |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for f in fields[:limit]:
+            keys = "".join(x for x, ok in (("主", f["is_pk"]), ("唯", f["is_unique"]),
+                                           ("分", f["is_partition"]), ("布", f["is_distribute"])) if ok) or "—"
+            use = " ".join(f"{label}{f['usage'][k]}" for label, k in
+                           (("关联", "join"), ("过滤", "where"), ("分组", "group_by")) if f["usage"].get(k)) or "—"
+            src = ", ".join(t.split(".")[-1] for t in f["origin_tables"]) or "常量/变量"
+            extra = []
+            if f.get("encryption"):
+                extra.append(f"加密 {f['encryption']}")
+            if f.get("case_pairs"):
+                extra.append("CASE")
+            if f.get("windows"):
+                extra.append("窗口")
+            if extra:
+                src += "（" + "；".join(extra) + "）"
+            L.append(f"| {f['id']} | {f['name']} | {f['comment']} | {f['type'] or '—'} | {f['transform_type']} | "
+                     f"{src} | {keys} | {use} | {_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '—'} |")
+        if len(fields) > limit:
+            L.append(f"| … | 另有 {len(fields) - limit} 列未列出，请缩小筛选条件 | | | | | | | |")
+    if expressions and fields[:limit]:
+        L += ["", "## 表达式"]
+        for f in fields[:limit]:
+            steps = f"（{len(f['producing_steps'])} 个步骤写入）" if len(f.get("producing_steps") or []) > 1 else ""
+            L.append(f"- {f['id']} {f['name']}{steps}：`{f['expression']}`")
+    L.append("")
+    return "\n".join(L)
 
 
 def inspect_pack(pack: dict, family: str = "", field: str = "", search: str = "",
                  limit: int = 60) -> str:
-    """按需探查：族详情 / 字段详情 / 关键字搜索（族成员、表达式、中文名）。markdown。"""
+    """按需探查：族候选成员 / 单列全部证据 / 关键字搜索。markdown。"""
     by_id = {f["id"]: f for f in pack["fields"]}
     if family:
         fam = next((f for f in pack["families"] if f["id"] == family), None)
         if not fam:
             return f"未找到族 {family}"
-        lines = [f"# 族 {fam['id']}（{len(fam['member_ids'])} 列）",
-                 f"- 依据：{'、'.join(fam['basis'])}（{'坐实' if fam['confirmed'] else '存疑'}）",
-                 f"- 来源表：{', '.join(fam['origin_tables']) or '常量'}",
-                 f"- 固定词：{'、'.join(fam['fixed_tokens']) or '无'}",
-                 f"- 变化轴：{'；'.join(x['label'] for x in fam['axis']) or '无'}"]
-        for x in fam["axis"]:
-            lines.append(f"  - 第 {x['position'] + 1} 段：{', '.join(x['values'])}")
-        lines.append(f"- 表达式模板：`{fam['example']}`")
-        lines.append("")
-        lines.append("| 编号 | 列名 | 中文名 | 类型 | 是否主键 |")
-        lines.append("|---|---|---|---|---|")
-        for i in fam["member_ids"]:
-            f = by_id[i]
-            lines.append(f"| {f['id']} | {f['name']} | {f['comment']} | {f['type'] or '—'} | "
-                         f"{'是' if f['is_pk'] else ''} |")
+        lines = [f"# 族候选 {fam['id']}（{len(fam['member_ids'])} 列）——仅供参考",
+                 f"- 依据：{'、'.join(_BASIS_LABELS[b] for b in fam['basis'])}｜来源表：{', '.join(fam['origin_tables']) or '常量'}",
+                 f"- 固定词：{'、'.join(t.split(':', 1)[1] for t in fam['fixed_tokens']) or '无'}"
+                 f"｜变化轴：{' × '.join(x['label'] for x in fam['axis']) or '—'}",
+                 f"- 表达式模板：`{fam['example']}`", ""]
+        lines.append(render_fields([by_id[i] for i in fam["member_ids"]], expressions=True))
         return "\n".join(lines) + "\n"
     if field:
         f = by_id.get(field) or next((x for x in pack["fields"] if x["name"] == _norm(field)), None)
         if not f:
             return f"未找到字段 {field}"
         fam_ids = [fm["id"] for fm in pack["families"] if f["id"] in fm["member_ids"]]
+        steps = f.get("producing_steps") or [f.get("producing_step")]
+        phys = ", ".join(f"{p['table']}.{p['field']}" for p in f["physical_sources"]) or "无（常量/变量）"
         lines = [f"# 字段 {f['id']}：{f['name']}",
                  f"- 中文名：{f['comment'] or '无'}｜类型：{f['type'] or '未知'}（{f['type_kind'] or '未知'}）",
                  f"- 主键 {f['is_pk']}｜唯一 {f['is_unique']}｜分区列 {f['is_partition']}｜"
                  f"分布键 {f['is_distribute']}｜可空 {f['nullable']}",
                  f"- 加密：{f['encryption'] or '无'}｜别名：{f['alias'] or '无'}｜备注：{f['remark'] or '无'}",
-                 f"- 转换类型：{f['transform_type']}｜所属族：{', '.join(fam_ids) or '例外'}",
-                 f"- 来源表：{', '.join(f['origin_tables']) or '无'}｜使用：关联 {f['usage']['join']} / "
-                 f"过滤 {f['usage']['where']} / 分组 {f['usage']['group_by']}",
-                 ] + ([f"- 由 {len(f['producing_steps'])} 个步骤写入（多场景或双链）："
-                       f"{', '.join(f['producing_steps'])}；各步表达式可能不同，按需用 --search 核对"]
-                      if len(f.get("producing_steps") or []) > 1 else []) + [
-                 f"- 角色线索（按列名）：{_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '无'}",
-                 f"- CASE 取值对：{json.dumps(f['case_pairs'], ensure_ascii=False) if f['case_pairs'] else '无'}",
+                 f"- 转换类型：{f['transform_type']}｜写入步骤：{', '.join(steps)}"
+                 + ("（多场景或双链，各步表达式见下）" if len(steps) > 1 else ""),
+                 f"- 来源表字段：{phys}",
+                 f"- 使用：关联 {f['usage']['join']} / 过滤 {f['usage']['where']} / 分组 {f['usage']['group_by']}",
+                 f"- 列名线索（仅供参考）：{_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '无'}｜族候选：{', '.join(fam_ids) or '不在任何族里'}",
+                 f"- CASE 字面量对：{json.dumps(f['case_pairs'], ensure_ascii=False) if f['case_pairs'] else '无'}",
                  f"- 窗口：{json.dumps(f['windows'], ensure_ascii=False) if f['windows'] else '无'}",
                  f"- 表达式：`{f['expression']}`"]
+        for sid, expr in (f.get("expressions_by_step") or {}).items():
+            if sid != steps[0]:
+                lines.append(f"  - {sid} 的表达式：`{expr}`")
         de = (pack.get("data_evidence") or {}).get("fields", {}).get(f["id"])
         if de:
-            lines.append(f"- 数据证据：{json.dumps(de, ensure_ascii=False)}")
+            lines.append(f"- 数据证据（画像/取值）：{json.dumps(de, ensure_ascii=False)}")
         return "\n".join(lines) + "\n"
     if search:
-        kw = _norm(search)
-        hits = [f for f in pack["fields"]
-                if kw in f["name"] or kw in _norm(f["comment"]) or kw in _norm(f["expression"])]
-        lines = [f"# 搜索「{search}」：{len(hits)} 列"]
-        for f in hits[:limit]:
-            lines.append(f"- {f['id']} {f['name']}（{f['comment']}）")
-        if len(hits) > limit:
-            lines.append(f"- …另有 {len(hits) - limit} 列，请缩小关键字")
-        return "\n".join(lines) + "\n"
+        hits = filter_fields(pack, search=search)
+        return render_fields(hits, total=len(pack["fields"]), expressions=True, limit=limit)
     return render_summary(pack)

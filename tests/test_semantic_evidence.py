@@ -252,29 +252,75 @@ class TestNamingHints:
         assert ev.type_kind(type_str) == expected
 
 
-class TestSummaryAndInspect:
-    def test_summary_sections(self, pack):
+class TestSummary:
+    def test_facts_first_then_hints(self, pack):
         md = ev.render_summary(pack)
-        for head in ("## 资产", "## 骨架候选", "## 族", "## 例外（归不进族的列，共 18 列）",
-                     "## 关联", "## 约束与资格", "## 数据证据", "## 下一步"):
+        for head in ("## 资产（事实）", "## 列的构成（事实）", "## 键与约束（事实）",
+                     "## 关联与资格（事实）", "## 取值映射（事实：CASE 的字面量对）",
+                     "## 工具线索（仅供参考"):
             assert head in md, head
-        assert "身份候选 [cust_id, data_date]：依据 质量规则唯一检查、DDL 主键" in md
-        assert "| G02 | 24 | same_origin+same_shape+same_naming | 是 |" in md
-        assert "尚未回填" in md
+        assert md.index("## 键与约束（事实）") < md.index("## 工具线索")      # 事实在前，线索在后
         assert md.count("\n") <= 300
+
+    def test_facts_lines(self, pack):
+        md = ev.render_summary(pack)
+        assert "- 目标表：`dws.dwb_cust_asset_d`（客户资产日表）" in md
+        assert "按转换类型：直取 4 · 聚合/透视 122 · 窗口 1 · 常量/变量 5" in md
+        assert "ods.ods_acct_balance_di（117 列）" in md and "常量/变量（5 列）" in md
+        assert "- 出现在关联条件里的列：cust_id, region_id" in md
+        assert "data_src='DWS_EDW'" in md
+        assert "DDL 主键：cust_id, data_date｜唯一键：(cert_no, data_date)｜非空列：cust_id, data_date, region_id" in md
+        assert "step_2 过滤条件：t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')" in md
+        assert "cust_type_name（F005）：判断列 cust_type；P→个人，C→企业；否则→未知" in md
+        assert "is_risk_cust（F120）：判断列 risk_flag；1→Y；否则→N" in md
+        assert "bal_rank_in_region（F123）：rank OVER (PARTITION BY region_id ORDER BY " not in md
+        assert "还没有记录数据检查" in md
+
+    def test_hints_are_labelled_as_hints(self, pack):
+        md = ev.render_summary(pack)
+        hints = md[md.index("## 工具线索"):]
+        assert "由你判断" in hints and "仅供参考" in hints
+        assert "行类型线索：observation" in hints
+        assert "被键/分组/窗口点名的列 [cust_id, data_date]：质量规则唯一检查、DDL 主键" in hints
+        assert "族候选 8 个" in hints and "G02：24 列，同源+同形+同名形态，固定词 bal" in hints
 
     def test_summary_truncates_when_too_long(self, pack):
         md = ev.render_summary(pack, max_lines=20)
         assert "概要超长已截断" in md and md.count("\n") <= 20
 
+
+class TestFieldListing:
+    def test_filter_by_origin(self, pack):
+        rows = ev.filter_fields(pack, from_table="ods_cust_info_di")
+        assert [f["name"] for f in rows] == ["region_id", "cust_name", "cust_type", "cust_type_name",
+                                             "cert_no", "branch_id", "join_date", "bal_rank_in_region"]
+
+    def test_filters_combine(self, pack):
+        assert [f["name"] for f in ev.filter_fields(pack, transform="window")] == ["bal_rank_in_region"]
+        assert [f["name"] for f in ev.filter_fields(pack, usage="join")] == ["cust_id", "region_id"]
+        assert len(ev.filter_fields(pack, type_kind="char1")) == 14
+        assert len(ev.filter_fields(pack, hint="measure")) == 99
+        assert len(ev.filter_fields(pack, transform="pivot", from_table="ods_acct_balance_di")) == 112
+        assert ev.filter_fields(pack, from_table="no_such_table") == []
+
+    def test_render_fields(self, pack):
+        md = ev.render_fields(ev.filter_fields(pack, usage="join"), total=132, expressions=True)
+        assert "# 字段清单（筛出 2 列，共 132 列）" in md
+        assert "| F002 | region_id | 区域编码 | VARCHAR(16) | direct | ods_cust_info_di | — | 关联2 分组1 | 标识 |" in md
+        assert "## 表达式" in md and "t.region_id AS region_id" in md
+        assert "| 唯 |" in ev.render_fields([next(f for f in pack["fields"] if f["name"] == "cert_no")])
+        truncated = ev.render_fields(pack["fields"], limit=5)
+        assert "另有 127 列未列出" in truncated
+
     def test_inspect_family_field_search(self, pack):
         fam = ev.inspect_pack(pack, family="G02")
-        assert "# 族 G02（24 列）" in fam and "dep_bal_cur" in fam
+        assert "# 族候选 G02（24 列）——仅供参考" in fam and "dep_bal_cur" in fam
         fld = ev.inspect_pack(pack, field="F123")
-        assert "bal_rank_in_region" in fld and "PARTITION BY" in fld and "所属族：例外" in fld
+        assert "# 字段 F123：bal_rank_in_region" in fld and "PARTITION BY" in fld
+        assert "族候选：不在任何族里" in fld and "列名线索（仅供参考）：无" in fld
         by_name = ev.inspect_pack(pack, field="cust_lvl")
-        assert "# 字段 F119：cust_lvl" in by_name
+        assert "# 字段 F119：cust_lvl" in by_name and "族候选：" in by_name
         hits = ev.inspect_pack(pack, search="hold")
-        assert "搜索「hold」" in hits and "is_hold_dep" in hits
+        assert "hold" in hits and "is_hold_dep" in hits and "字段清单" in hits
         assert ev.inspect_pack(pack, family="G99").startswith("未找到")
         assert ev.inspect_pack(pack, field="F999").startswith("未找到")
