@@ -65,6 +65,7 @@ git pull
 | 跨资产影响分析 | `/impact-analysis --cross-asset` | 按表名自动定位代码仓目录，批量分析受影响资产 |
 | 需求 SPEC 导出 | `/export-spec` | 术加制品 → 需求SPEC.xlsx：数据源/表关联/需求字段自动填，业务背景人工位留给人补 |
 | 资产事实包导出 | `/export-facts` | 存量资产 → asset_facts.json 纯物理事实包（给 design-dev-agent 优化场景当输入） |
+| 资产说明书（语义视角） | `run.py semantic` | 回答"这个资产是什么"：取证 → 数据验证 → 本体卡 → 说明书初稿；工具出证据、模型出语义、人出裁决 |
 
 ---
 
@@ -175,6 +176,29 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 /export-facts @execution_tasks.xlsx
 /export-facts 制品目录
 ```
+
+### 8. 资产说明书·语义视角（`run.py semantic`）
+
+上面的 `/analyze` 回答"这个资产**怎么加工的**"；这个入口回答"这个资产**是什么**"——用本体的
+词汇（对象、事件或观测、属性、关系、枚举、约束）出一份带证据的说明书初稿 `asset_manual.md`。
+给人看，也给本体/语义消费。
+
+分工是三句话：**工具出证据，模型出语义，人出裁决**。
+
+- 工具把每列六个维度（命名、结构、定义、形态、约束、语境）的证据整理成证据包，把三位数的
+  宽表压成个位数的族加少量例外，并写好剖析脚本；
+- 模型读概要、起草本体卡、经库访问能力执行脚本并如实转录结果；
+- **数据验证是必经环节**：没查过数据的卡只能停在"草稿"，粒度和全字段剖析都有数据才是"已验证"。
+
+```
+python run.py semantic --dir 制品目录 --output ./output/                 # 取证 + 概要 + 剖析脚本 + 卡模板
+python run.py semantic --dir 制品目录 --output ./output/ --stage merge    # 回填数据证据，出验证报告
+python run.py semantic --dir 制品目录 --output ./output/ --stage validate # 本体卡的形式校验
+python run.py semantic --dir 制品目录 --output ./output/ --stage render   # 出 asset_manual.md
+```
+
+这个入口不依赖斜杠命令，只依赖 `run.py` 和文件读写，可以直接搬到其他 agent 平台
+（如 `.agents/skills/`、`.dsh/skills/`）。模型流程见 `dws-pipeline-analyzer/references/semantic_workflow.md`。
 
 ---
 

@@ -435,7 +435,15 @@ dws-pipeline-analyzer/
 │   ├── viewmodel.py      视图模型层（三视图公共数据构建，v1.7 收敛）
 │   ├── view_generator.py 文档化渲染
 │   ├── field_search.py   字段检索（复用engine）
-│   └── impact_analyzer.py 关联影响分析
+│   ├── impact_analyzer.py 关联影响分析
+│   ├── semantic.py       ★ 资产说明书（语义视角）入口 run.py semantic（分阶段：
+│   │                     pack/profile/targeted/merge/validate/render/inspect/schema；
+│   │                     工具出证据、模型出语义、人出裁决，数据验证必经）
+│   ├── semantic_evidence.py 语义证据包（每列六维证据 + 骨架候选 + 族候选；只装配判定，
+│   │                     SQL/DDL 结构提取走 engine 的纯 AST 函数）
+│   ├── semantic_verify.py  数据验证（剖析脚本模板生成/结果回填判读/必验门；引擎不连库）
+│   ├── semantic_card.py     本体卡（卡模板/六条形式校验/状态/Markdown 渲染；不改模型的卡）
+│   ├── semantic_workflow.md 模型流程文档（平台无关，不依赖斜杠命令）
 ├── vendor/ts_draft/      消费方 ts 草稿契约交付包 vendor（权威在消费方，方向与 asset_facts 相反；
 │                         test_vendor_sync 指纹联锁）
 ├── run.py                脚本调度器（dispatch到references/*.py）

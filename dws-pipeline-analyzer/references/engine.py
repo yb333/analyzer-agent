@@ -2906,6 +2906,227 @@ def _has_fallback(node) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════
+# 表达式结构提取（纯 AST；语义证据包等消费方用，投影层禁止文本解析）
+# ═══════════════════════════════════════════════════════════════
+
+def _parse_expression(expr_sql: str):
+    """字段表达式文本 → sqlglot AST（去行尾 AS 别名；走缓存；解析失败返回 None）。"""
+    text = str(expr_sql or "").strip()
+    if not text:
+        return None
+    text = re.sub(r'\s+AS\s+("[^"]*"|`[^`]*`|\[[^\]]*\]|\w+)\s*$', '',
+                  text, flags=re.IGNORECASE).strip()
+    if not text:
+        return None
+    try:
+        return _parse_sqlglot_cached(text, "oracle")
+    except Exception:
+        return None
+
+
+def _case_branches(case_node):
+    """CASE 节点的分支列表 → [(条件, 结果), ...]。兼容新旧 sqlglot 的键名
+    （28.x 是 ifs + If.this/If.true；旧版是 whens + If.this/If.expression）。"""
+    branches = []
+    for if_node in (case_node.args.get("ifs") or case_node.args.get("whens") or []):
+        result = if_node.args.get("true") or if_node.args.get("expression")
+        branches.append((if_node.this, result))
+    return branches
+
+
+def _literal_text(node):
+    """字面量节点 → 文本（字符串取内容、数字取数值、负数带号）；不是字面量返回 None。"""
+    if isinstance(node, exp.Literal):
+        return str(node.this)
+    if isinstance(node, exp.Neg):
+        inner = _literal_text(node.this)
+        return f"-{inner}" if inner is not None else None
+    return None
+
+
+def _single_column(node):
+    """节点 → 它代表的那个列名：裸列直接给；包了一层函数的（MAX(t.status)）取里面
+    唯一的那个列；含多个列或没有列 → None（不猜）。"""
+    if isinstance(node, exp.Column):
+        return node.name.lower()
+    cols = list(node.find_all(exp.Column)) if isinstance(node, exp.Expression) else []
+    return cols[0].name.lower() if len(cols) == 1 else None
+
+
+def _when_values(cond):
+    """CASE 的 WHEN 条件 → (判断列, [取值...])。只认单列等值与 IN 字面量两种形态。
+
+    列可以带一层聚合（数据仓库里 CASE 常写在 MAX/CASE 透视里：
+    MAX(t.status) = '1'）。认不出返回 None（调用方据此标 partial，不猜）。
+    """
+    if isinstance(cond, exp.EQ):
+        left, right = cond.this, cond.expression
+        lc, rc = _single_column(left), _literal_text(right)
+        if lc and rc is not None:
+            return lc, [rc]
+        rc, lc = _single_column(right), _literal_text(left)
+        if lc and rc is not None:
+            return rc, [lc]
+        return None
+    if isinstance(cond, exp.In):
+        col = _single_column(cond.this)
+        vals = [_literal_text(e) for e in (cond.args.get("expressions") or [])]
+        if col and vals and all(v is not None for v in vals):
+            return col, vals
+    return None
+
+
+def extract_case_literal_pairs(expr_sql: str) -> dict:
+    """CASE WHEN 的「条件取值 → 结果取值」对（码值映射的声明形态）。
+
+    只认能确定的形态：WHEN 是单列的等值或 IN 判断、THEN 是字面量：
+        CASE WHEN status = '1' THEN '正常'
+             WHEN status IN ('2', '3') THEN '冻结'
+             ELSE '未知' END
+    IN 展开为一值一对。遇到认不出的分支（非字面量结果、复杂条件、没有 ELSE）
+    不打断——返回已认出的对并标 partial=True：枚举可能不完整，调用方不得当成全集。
+
+    Returns: {}（解析不了或没有 CASE）；否则
+        {"field": "status",
+         "pairs": [{"value": "1", "label": "正常"}, ...],
+         "default": "未知" | "",      # ELSE 的字面量；没有 ELSE 或认不出时为 ""
+         "partial": bool}
+    """
+    tree = _parse_expression(expr_sql)
+    if tree is None:
+        return {}
+    cases = list(tree.find_all(exp.Case))
+    if not cases:
+        return {}
+    out = {"field": "", "pairs": [], "default": "", "partial": False}
+    for case in cases:
+        for cond, res in _case_branches(case):
+            label = _literal_text(res)
+            got = _when_values(cond)
+            if label is None or not got:
+                out["partial"] = True
+                continue
+            if not out["field"]:
+                out["field"] = got[0]
+            for v in got[1]:
+                out["pairs"].append({"value": v, "label": label})
+        default = case.args.get("default")
+        label = _literal_text(default) if default is not None else None
+        if label is None:
+            # 没有 ELSE：未列出的取值落 NULL——取值集合不完整
+            out["partial"] = True
+        else:
+            out["default"] = label
+    return out if out["pairs"] else {}
+
+
+def extract_window_partition(expr_sql: str) -> list:
+    """窗口函数的分区列与排序列。
+
+        ROW_NUMBER() OVER (PARTITION BY cust_id, acct_id ORDER BY etl_date DESC)
+        → [{"func": "row_number", "partition_by": ["cust_id", "acct_id"],
+            "order_by": ["etl_date"], "order_desc": [true]}]
+
+    按出现顺序返回；列名小写；分区/排序里不是裸列的成分不记。没有窗口函数 → []。
+    """
+    tree = _parse_expression(expr_sql)
+    if tree is None:
+        return []
+    out = []
+    for w in tree.find_all(exp.Window):
+        fn = w.this
+        func = ""
+        if isinstance(fn, exp.Func):
+            try:
+                func = str(fn.sql_name()).lower()
+            except Exception:
+                func = type(fn).__name__.lower()
+        part = [c.name.lower()
+                for c in (w.args.get("partition_by") or []) if isinstance(c, exp.Column)]
+        order_names, order_desc = [], []
+        order = w.args.get("order")
+        ordered = []
+        if isinstance(order, exp.Order):
+            ordered = [o for o in (order.expressions or []) if isinstance(o, exp.Ordered)]
+        elif isinstance(order, exp.Expression):
+            ordered = [o for o in order.find_all(exp.Ordered)]
+        for o in ordered:
+            if isinstance(o.this, exp.Column):
+                order_names.append(o.this.name.lower())
+                order_desc.append(bool(o.args.get("desc")))
+        out.append({"func": func, "partition_by": part,
+                    "order_by": order_names, "order_desc": order_desc})
+    return out
+
+
+def _sig_node(node) -> str:
+    if isinstance(node, exp.Column):
+        return "col"
+    if isinstance(node, exp.Literal):
+        return "lit_s" if node.is_string else "lit_n"
+    if isinstance(node, exp.Null):
+        return "null"
+    if isinstance(node, exp.Boolean):
+        return "bool"
+    if isinstance(node, exp.Star):
+        return "star"
+    if isinstance(node, exp.Identifier):
+        return "id"
+    if isinstance(node, exp.Anonymous):
+        return f"{str(node.name or '').lower()}({','.join(_sig_node(e) for e in node.expressions)})"
+    args = []
+    for k, v in node.args.items():
+        if k == "comments":
+            continue
+        if isinstance(v, list):
+            args.extend(_sig_node(x) for x in v if isinstance(x, exp.Expression))
+        elif isinstance(v, exp.Expression):
+            args.append(_sig_node(v))
+        elif v is not None and v is not False:
+            args.append(f"{k}={v}")
+    return f"{node.key}({','.join(args)})"
+
+
+def expression_signature(expr_sql: str) -> str:
+    """表达式的结构签名：列名与字面量占位化，只留算子与函数骨架。
+
+    SUM(CASE WHEN m1_bal > 0 THEN 1 ELSE 0 END) 与
+    SUM(CASE WHEN m3_bal > 0 THEN 1 ELSE 0 END) 签名相同——「同形」判族的依据
+    （同一表达式模板换参数）。字面量区分字符串与数字；排序方向保留。
+    解析失败返回 ""。
+    """
+    tree = _parse_expression(expr_sql)
+    return _sig_node(tree) if tree is not None else ""
+
+
+def extract_equality_pairs(condition_sql: str) -> list:
+    """关联条件里的等值对：`a.x = b.y AND a.z > 1` → [("a.x", "b.y")]。
+
+    只取顶层 AND 连接的等值判断（EQ）；不等、IN、OR 整体等一律不取——不猜。
+    每对两侧原文各去空白；解析失败返回 []。
+    """
+    tree = _parse_expression(condition_sql)
+    if tree is None:
+        return []
+    conjuncts = []
+    stack = [tree]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, exp.And):
+            stack.extend([n.this, n.expression])
+        else:
+            conjuncts.append(n)
+    pairs = []
+    for c in conjuncts:
+        if isinstance(c, exp.EQ):
+            left, right = c.this, c.expression
+            if isinstance(left, exp.Column) and isinstance(right, exp.Column):
+                pairs.append((" ".join(left.sql(dialect="oracle").split()),
+                              " ".join(right.sql(dialect="oracle").split())))
+    return pairs
+
+
+# ═══════════════════════════════════════════════════════════════
 # Step 4: build_topology() — 双图 + 场景分组
 # ═══════════════════════════════════════════════════════════════
 
@@ -6009,6 +6230,10 @@ def _extract_table_props(content: str) -> dict:
         distribute_by:      "HASH (user_id, org_id)" / "REPLICATION" / "ROUNDROBIN"
         distribute_columns: ["user_id", "org_id"]（小写；仅 HASH/列表形式有）
         partition_by:       "PARTITION BY RANGE (dt) (...)"（到下一子句/语句尾）
+        partition_method:   "RANGE" / "LIST" / "HASH"（能认出才给）
+        partition_columns:  ["dt"]（分区列；括号组是表达式时不给）
+        unique_keys:        [["cert_no", "dt"], ...]（表级 UNIQUE 约束）
+        foreign_keys:       [{"columns": [...], "ref_table": "t", "ref_columns": [...]}]
         with_options:       "orientation=column, compression=low"（WITH 括号内原文）
         tablespace:         "pg_default"
     """
@@ -6057,6 +6282,19 @@ def _extract_table_props(content: str) -> dict:
         part = part.strip().rstrip(",").strip()
         if part:
             props["partition_by"] = part
+            # 分区方法与分区列：取 PARTITION BY 后的第一个括号组
+            # （RANGE (dt) / LIST (region) / HASH (k) / (a, b)）。括号组里是表达式
+            # 而非纯标识符时不写——不猜。
+            pm = re.match(r'\s*PARTITION\s+BY\s+(?:(RANGE|LIST|HASH)\s*)?\(([^)]*)\)',
+                          part, re.IGNORECASE)
+            if pm:
+                method = (pm.group(1) or "").upper()
+                pcols = [c.strip().strip('"`').lower()
+                         for c in pm.group(2).split(",") if c.strip()]
+                if pcols and all(re.fullmatch(r'\w+', c) for c in pcols):
+                    if method:
+                        props["partition_method"] = method
+                    props["partition_columns"] = pcols
 
     # TABLESPACE
     m = re.search(r'\bTABLESPACE\s+(\S+)', tail, re.IGNORECASE)
@@ -6108,6 +6346,11 @@ def parse_ddl_for_metadata(ddl_dir, target_table: str) -> dict[str, dict]:
     2. COMMENT ON COLUMN table.field IS '中文名'
 
     Returns: {field_name(LOWER): {"type": str, "comment": str}}
+
+    字段条目另有 nullable / default_value / is_pk / is_unique / is_distribute_key；
+    表级特殊键：__table_comment__（表注释）、__table_props__（表尾物理属性 +
+    表级约束：distribute_columns / partition_by / partition_columns / unique_keys /
+    foreign_keys，有才写）。
     """
     dirs = _ddl_dirs(ddl_dir)
     if not dirs:
@@ -6119,6 +6362,28 @@ def parse_ddl_for_metadata(ddl_dir, target_table: str) -> dict[str, dict]:
         for k, v in _parse_ddl_for_metadata_one(d, target_table).items():
             merged.setdefault(k, v)
     return merged
+
+
+def _is_ddl_constraint_line(line: str) -> bool:
+    """表定义里的一行是不是约束/索引行（不构成字段）。
+
+    关键字后要求词边界：列名以这些关键字为前缀的（unique_flag / primary_ind /
+    key_type / check_flag）是字段，不是约束行——按前缀一刀切会把这类字段整列丢掉。
+    """
+    u = line.strip().upper()
+    if u.startswith((")", "(", "/")):
+        return True
+    return bool(re.match(r'(CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|KEY|CHECK)\b', u))
+
+
+def _ddl_split_columns(text: str) -> list:
+    """约束列清单文本 → 列名列表（小写、去引号去空白）。`a, "B", c` → ["a", "b", "c"]。"""
+    cols = []
+    for c in str(text or "").split(","):
+        c = _clean_name(c).strip('"`[]').strip().lower()
+        if c:
+            cols.append(c)
+    return cols
 
 
 def _parse_ddl_for_metadata_one(ddl_dir: str, target_table: str) -> dict[str, dict]:
@@ -6195,8 +6460,6 @@ def _parse_ddl_for_metadata_one(ddl_dir: str, target_table: str) -> dict[str, di
         # 表级物理属性（WITH/DISTRIBUTE BY/PARTITION BY/TABLESPACE）：
         # 唯一生产点在此（engine），投影/视图只消费 __table_props__，禁止二次解析
         table_props = _extract_table_props(content)
-        if table_props:
-            result["__table_props__"] = table_props
         dist_cols = set(table_props.get("distribute_columns") or [])
 
         # 字段名 + 类型：类型可含空格（如 "character varying"）和括号参数（如 (10) 或 (18,2)）
@@ -6233,20 +6496,57 @@ def _parse_ddl_for_metadata_one(ddl_dir: str, target_table: str) -> dict[str, di
         if current.strip():
             field_lines.append(current.strip())
 
-        # 先收集 PRIMARY KEY 字段（行级 PRIMARY KEY (a, b) 形式）
+        # 先收集表级约束（两种写法都认）：
+        #   PRIMARY KEY (a, b)        / CONSTRAINT pk_x PRIMARY KEY (a, b)
+        #   UNIQUE (a)                / CONSTRAINT uk_x UNIQUE (a)
+        #   FOREIGN KEY (a) REFERENCES t (b)
+        # 列级 PRIMARY KEY / UNIQUE 在下面的字段循环里认（is_pk / is_unique）
         pk_fields = set()
+        unique_keys: list = []
+        foreign_keys: list = []
         for line in field_lines:
-            line = line.strip()
-            if line.upper().startswith("PRIMARY"):
-                # PRIMARY KEY (field1, field2)
-                pk_match = re.search(r'PRIMARY\s+KEY\s*\(([^)]+)\)', line, re.IGNORECASE)
-                if pk_match:
-                    for f in pk_match.group(1).split(","):
-                        pk_fields.add(f.strip().lower())
+            s = line.strip().rstrip(",").strip()
+            body = s
+            if s.upper().startswith("CONSTRAINT"):
+                m_c = re.match(r'CONSTRAINT\s+(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)\s+(.+)$',
+                               s, re.IGNORECASE | re.DOTALL)
+                if not m_c:
+                    continue
+                body = m_c.group(1).strip()
+            u = body.upper()
+            if u.startswith("PRIMARY"):
+                m_k = re.search(r'PRIMARY\s+KEY\s*\(([^)]*)\)', body, re.IGNORECASE)
+                if m_k:
+                    pk_fields.update(_ddl_split_columns(m_k.group(1)))
+            elif u.startswith("UNIQUE"):
+                m_k = re.search(r'UNIQUE\s*(?:KEY|INDEX)?\s*(?:"\w+"|\w+)?\s*\(([^)]*)\)',
+                                body, re.IGNORECASE)
+                cols = _ddl_split_columns(m_k.group(1)) if m_k else []
+                if cols:
+                    unique_keys.append(cols)
+            elif u.startswith("FOREIGN"):
+                m_k = re.search(
+                    r'FOREIGN\s+KEY\s*\(([^)]*)\)\s*REFERENCES\s+([\w."`]+)\s*(?:\(([^)]*)\))?',
+                    body, re.IGNORECASE)
+                if m_k:
+                    foreign_keys.append({
+                        "columns": _ddl_split_columns(m_k.group(1)),
+                        "ref_table": _clean_name(m_k.group(2)).lower(),
+                        "ref_columns": _ddl_split_columns(m_k.group(3) or ""),
+                    })
+        unique_cols = {c for k in unique_keys for c in k}
+        # 唯一键里含主键列的冗余项不重复记（主键本身就是唯一）
+        table_props = dict(table_props or {})
+        if unique_keys:
+            table_props["unique_keys"] = unique_keys
+        if foreign_keys:
+            table_props["foreign_keys"] = foreign_keys
+        if table_props:
+            result["__table_props__"] = table_props
 
         for line in field_lines:
             line = line.strip().rstrip(",")
-            if line.upper().startswith(("CONSTRAINT", "PRIMARY", "UNIQUE", "FOREIGN", "KEY", "CHECK", ")", "(", "/")):
+            if _is_ddl_constraint_line(line):
                 continue
             m_re = re.match(pattern, line)
             if m_re:
@@ -6295,12 +6595,21 @@ def _parse_ddl_for_metadata_one(ddl_dir: str, target_table: str) -> dict[str, di
                 if dm:
                     default_value = dm.group(1).rstrip(",").strip("'\"")
 
+                # 列级约束：id VARCHAR(64) PRIMARY KEY / cert_no VARCHAR(64) NOT NULL UNIQUE
+                # 只在字段名之后的文本里找（列名本身叫 unique 时不算），且先抹掉字符串字面量
+                rest = re.sub(r"'[^']*'", "''", line[m_re.end(1):])
+                if re.search(r'\bPRIMARY\s+KEY\b', rest, re.IGNORECASE):
+                    pk_fields.add(fname)
+                if re.search(r'\bUNIQUE\b', rest, re.IGNORECASE):
+                    unique_cols.add(fname)
+
                 result[fname] = {
                     "type": ftype,
                     "comment": inline_comment,
                     "nullable": nullable,
                     "default_value": default_value,
                     "is_pk": fname in pk_fields,
+                    "is_unique": fname in unique_cols,
                     "is_distribute_key": fname in dist_cols,
                 }
 
@@ -6317,6 +6626,7 @@ def _parse_ddl_for_metadata_one(ddl_dir: str, target_table: str) -> dict[str, di
             else:
                 result[fname] = {"type": "", "comment": comment,
                                  "nullable": True, "default_value": "", "is_pk": False,
+                                 "is_unique": fname in unique_cols,
                                  "is_distribute_key": fname in dist_cols}
 
         # ── 3. 提取表级注释 COMMENT ON TABLE ──

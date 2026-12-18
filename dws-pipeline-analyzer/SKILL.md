@@ -15,14 +15,16 @@ description: |-
   - 存量资产文档化
   - 用户说"源端变更""字段变了""影响分析""源系统切换"
   - 用户提供了变更清单 + 要分析影响的资产
+  - 用户说"这张表是什么""这个资产是什么""资产说明书（语义）""本体""对象/事件/观测"
 
   Examples:
   - user: "分析这个制品包" → 全自动分析+生成三视图
   - user: "帮我看看这个ETL" → 分析+资产说明书
   - user: "这个表是干什么的？" → 分析+业务逻辑说明
   - user: "生成mapping文件" → 分析+mapping.xlsx
-  - user: "出个技术设计文档" → 分析+tech_design.md
+  - user: "出个技术设计文档" → tech_design.md
   - user: "源端字段变了，对我的资产有什么影响" → 影响分析+impact.xlsx
+  - user: "这张表到底是什么（给本体/语义用）" → 语义视角说明书：取证→数据验证→本体卡
 ---
 
 # DWS ETL 制品包分析器
@@ -167,6 +169,28 @@ dws-reverser 等 agent 调用用 facts 入口（目录直入、一次调用一�
 python {skill_dir}/run.py facts --dir {制品目录} --output {ts_draft.json 绝对路径}
 ```
 
+## 资产说明书（语义视角）入口（semantic）
+
+回答"这个资产**是什么**"（上面的 /analyze 回答的是"怎么加工的"）：用本体的词汇——对象、
+事件或观测、属性、关系、枚举、约束——出一份带证据的说明书初稿 `asset_manual.md`。
+分工：工具出证据、模型出语义、人出裁决。**数据验证是必经环节**：剖析脚本由工具写好，
+模型经库访问能力执行后如实转录；没查过数据的卡只能停在草稿。
+
+```bash
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/                 # 取证+概要+剖析脚本+卡模板
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage schema          # 卡的结构说明
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage inspect --family G01
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage profile [--scope "data_date = '2026-12-18'"]
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage merge           # 回填数据证据
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage validate        # 形式校验
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage render          # 出说明书
+```
+
+完整流程、硬规则与常见退回原因见 `{skill_dir}/references/semantic_workflow.md`（动手前先读）。
+退出码：0 成功 / 1 制品问题或形式校验不过 / 2 参数错误。
+本入口不依赖斜杠命令：移植时把技能目录整体放到目标平台的技能目录（如 `.agents/skills/`、
+`.dsh/skills/`）即可。
+
 ## 命令参数
 
 ### analyzer（别名 analyze）
@@ -211,3 +235,4 @@ python {skill_dir}/run.py facts --dir {制品目录} --output {ts_draft.json 绝
 - 修改 L1-L3 的任何事实数据（脚本产出）
 - 跳过脚本直接用 AI 分析 SQL
 - AI 增强时自己写 python/jq 读 knowledge_draft.json（用 `run.py inspect`）
+- 语义说明书里替数据说话：没执行过剖析脚本不得填结果，没数据支撑不得写"数据坐实"

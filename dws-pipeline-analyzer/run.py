@@ -14,6 +14,11 @@ Examples:
     python run.py facts --dir {制品目录} --output {asset_facts.json 绝对路径}
       （facts = 面向 agent 的存量资产事实包入口：目录直入、一次调用一次交卷，
         退出码 0=交卷 / 1=制品问题 / 2=参数错误，详见 docs/14 使用说明）
+    python run.py semantic --dir {制品目录} --output ./output/
+      （semantic = 资产说明书（语义视角）入口：取证 → 数据验证 → 本体卡 → 说明书初稿；
+        分阶段 --stage pack|profile|targeted|merge|validate|render|inspect|schema，
+        退出码 0=成功 / 1=制品问题或形式校验不过 / 2=参数错误，
+        模型流程见 references/semantic_workflow.md）
 """
 
 import sys
