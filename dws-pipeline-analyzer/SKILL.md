@@ -1,8 +1,9 @@
 ---
 name: dws-pipeline-analyzer
 description: |-
-  DWS ETL 制品包分析器。从执行平台制品包（xlsx）或代码仓 yml 反向提取完整 ETL 知识，
-  自动生成知识文档、字段映射、资产说明书、技术设计文档。
+  DWS ETL 制品包分析器。从执行平台制品包（xlsx）或代码仓 yml 反向提取完整 ETL 知识。
+  两种视角：过程视角"这个资产怎么加工的"→ 知识文档、字段映射、资产说明书 asset_report.html、技术设计文档；
+  语义视角"这个资产是什么"（给本体/语义用）→ 资产说明书（语义视角）asset_manual.md（run.py semantic）。
   支持关联影响分析（源端变更 → 本资产受什么影响）。
 
   Use proactively when:
@@ -24,10 +25,26 @@ description: |-
   - user: "生成mapping文件" → 分析+mapping.xlsx
   - user: "出个技术设计文档" → tech_design.md
   - user: "源端字段变了，对我的资产有什么影响" → 影响分析+impact.xlsx
-  - user: "这张表到底是什么（给本体/语义用）" → 语义视角说明书：取证→数据验证→本体卡
+  - user: "这张表到底是什么（给本体/语义用）" → 语义视角（run.py semantic）：取证→模型判断并查数据→本体卡→asset_manual.md
+
+  "资产说明书"有两个：没提本体/语义指 asset_report.html（过程视角）；提了指 asset_manual.md（语义视角）。分不清先问用户。
 ---
 
 # DWS ETL 制品包分析器
+
+## 先选入口（AI agent 必读）
+
+同一份制品能回答两个不同的问题，产物都叫"资产说明书"，但不是一份东西。用户没说清要哪种时先问，别猜。
+
+| 用户要的是 | 入口 | 产出 |
+|------|------|------|
+| 这个资产**怎么加工的**（加工逻辑、字段血缘、mapping、技术设计文档） | `run.py analyze`，流程见下方"工作流程" | `mapping.xlsx`、`asset_report.html`、`tech_design.md` |
+| 这个资产**是什么**（一行是什么、关于哪个对象、有哪些属性——给本体/语义用） | `run.py semantic`，见下方"资产说明书（语义视角）入口"；动手前先读 `references/semantic_workflow.md` | `asset_manual.md`、本体卡 `card.json` |
+
+其余入口：`facts` / `spec`（面向 agent 的事实包、需求 SPEC）、`analyze-chain`（资产集合目录建全图）、
+`batch`（多制品包批量）、`impact_analyzer`（影响分析，要先有 analyze 的产物）、`inspect`（只读探查
+knowledge 草稿）、`field_search`（多规则组按关键字搜字段使用情况，出 Excel）。
+参数用 `python {skill_dir}/run.py <入口> -h` 查。
 
 ## 依赖检查（首次执行前）
 
@@ -239,4 +256,4 @@ python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --sta
 - 修改 L1-L3 的任何事实数据（脚本产出）
 - 跳过脚本直接用 AI 分析 SQL
 - AI 增强时自己写 python/jq 读 knowledge_draft.json（用 `run.py inspect`）
-- 语义说明书里替数据说话：没执行过剖析脚本不得填结果，没数据支撑不得写"数据坐实"
+- 语义说明书里替数据说话：没实际执行过检查、没有检查记录，不得填结果或写"数据坐实"
