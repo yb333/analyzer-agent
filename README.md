@@ -2,7 +2,7 @@
 
 DWS 数据仓库 ETL 资产理解工具——帮你快速理解一个 ETL 资产的数据从哪来、怎么加工的、字段怎么映射的，自动生成文档。
 
-在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。
+在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。安装时会同步装到 dsh（DeepSeek Harness），那边用 `/dws-pipeline-analyzer` 或自然语言触发。
 
 > 📋 **[更新日志](更新日志.md)** — 每次更新了什么，看这里
 
@@ -26,7 +26,7 @@ git pull
 
 **macOS / Linux**：终端里执行 `bash install.sh`
 
-安装脚本会自动完成：创建 Python 虚拟环境 → 安装依赖（openpyxl、sqlglot）→ 复制工具文件到 codeagent 目录。
+安装脚本会自动完成：创建 Python 虚拟环境 → 安装依赖（openpyxl、sqlglot）→ 复制工具文件到 codeagent 目录，并同步安装到 dsh 技能目录（`~/.agents/skills/`）。
 
 > **前提条件**：电脑上已装 Python 3.10+（[下载地址](https://www.python.org/downloads/)）。Windows 装完 Python 后需要重新打开命令行窗口。
 
@@ -48,6 +48,8 @@ git pull
 - **技术设计.md** — 技术文档
 
 （knowledge 过程文件在同级 `_internal/` 子目录里，一般不用管它。）
+
+> **用 dsh（DeepSeek Harness）的话**：技能已同步装到 `~/.agents/skills/`，dsh 会自动发现。输入 `/dws-pipeline-analyzer` 再带上制品路径，或直接用自然语言说需求（"分析这个制品包"）。`/analyze` 这类斜杠命令在 dsh 里暂不可用。
 
 就这么简单！下面是更多能力的说明。
 

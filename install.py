@@ -5,6 +5,9 @@
     python install.py
     python install.py dws-pipeline-analyzer    # 只装指定 skill
     python install.py --local                   # 装到当前项目 .opencode/
+
+技能一次装两处：codeagent(opencode) 技能目录 + dsh(DeepSeek Harness) 技能目录
+（~/.agents/skills/，环境变量 DSH_AGENTS_HOME 可改）。斜杠命令只有 codeagent 有。
 """
 
 import os
@@ -59,12 +62,51 @@ def collect_requirements(script_dir: Path, skills: list[str]) -> list[str]:
 
 
 def copy_skill(src: Path, dst: Path):
-    """复制 skill 目录，排除 __pycache__/.venv/.git/.DS_Store"""
+    """复制 skill 目录，排除 __pycache__/.venv/.git/.DS_Store/.pytest_cache"""
     if dst.exists():
         shutil.rmtree(dst)
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns(
-        "__pycache__", ".venv", ".git", ".DS_Store", "*.pyc"
+        "__pycache__", ".venv", ".git", ".DS_Store", "*.pyc", ".pytest_cache"
     ))
+
+
+def install_targets(mode: str, home: "Path | None" = None, cwd: "Path | None" = None) -> list[dict]:
+    """同步安装的目标：codeagent 与 dsh 各一份技能；commands 只有 codeagent 有。
+
+    dsh 从 <agentsHome>/skills/ 发现技能（默认 ~/.agents，DSH_AGENTS_HOME 可改），
+    项目级是 <项目>/.agents/skills/。dsh 没有放 markdown 命令文件的机制，命令不装。
+    """
+    home = home or Path.home()
+    cwd = cwd or Path.cwd()
+    if mode == "local":
+        codeagent_dir = cwd / ".opencode"
+        agents_dir = cwd / ".agents"
+    else:
+        codeagent_dir = home / ".config" / "opencode"
+        agents_dir = Path(os.environ.get("DSH_AGENTS_HOME") or home / ".agents")
+    return [
+        {"name": "codeagent", "skills": codeagent_dir / "skills", "commands": codeagent_dir / "commands"},
+        {"name": "dsh", "skills": agents_dir / "skills", "commands": None},
+    ]
+
+
+def install_files(script_dir: Path, skills: list[str], targets: list[dict]):
+    """把 skill 复制到每个目标；带 commands 的目标再复制斜杠命令"""
+    cmd_source = script_dir / "commands"
+    for target in targets:
+        skills_dir = target["skills"]
+        skills_dir.mkdir(parents=True, exist_ok=True)
+        for s in skills:
+            copy_skill(script_dir / s, skills_dir / s)
+            print(f"  [{target['name']}] skill: {s} → {skills_dir / s}")
+
+        if target["commands"] is None:
+            continue
+        target["commands"].mkdir(parents=True, exist_ok=True)
+        if cmd_source.exists():
+            for cmd_file in cmd_source.glob("*.md"):
+                shutil.copy2(cmd_file, target["commands"] / cmd_file.name)
+                print(f"  [{target['name']}] 命令: {cmd_file.name}")
 
 
 def main():
@@ -105,9 +147,10 @@ def main():
     else:
         skills = all_skills
 
+    targets = install_targets(mode)
     print(f"  将安装 {len(skills)} 个 skill: {', '.join(skills)}")
-    dest_label = "项目级 (.opencode/)" if mode == "local" else "全局 (~/.config/opencode/)"
-    print(f"  模式: {dest_label}")
+    print("  模式: " + ("项目级" if mode == "local" else "全局") + "，同步安装到 "
+          + " + ".join(str(t["skills"]) for t in targets))
     print()
 
     # ── 2. 检测 Python ──
@@ -136,11 +179,8 @@ def main():
     # venv 供偏好隔离环境的用户使用；手工复制的用户只要系统 python 装好依赖即可
     # （run.py 启动时会自检依赖并友好提示安装）。
     print("[3/4] 创建虚拟环境 + 安装依赖...")
-    if mode == "global":
-        config_dir = Path.home() / ".config" / "opencode"
-    else:
-        config_dir = Path.cwd() / ".opencode"
-
+    # venv 沿用 codeagent 的配置目录（两处技能共用同一份依赖）
+    config_dir = targets[0]["skills"].parent
     venv_dir = config_dir / "venv"
     if not venv_dir.exists():
         config_dir.mkdir(parents=True, exist_ok=True)
@@ -167,23 +207,7 @@ def main():
 
     # ── 4. 复制 skill + 命令 ──
     print("[4/4] 安装 skill 文件...")
-    skills_dir = config_dir / "skills"
-    commands_dir = config_dir / "commands"
-    skills_dir.mkdir(parents=True, exist_ok=True)
-    commands_dir.mkdir(parents=True, exist_ok=True)
-
-    for s in skills:
-        src = script_dir / s
-        dst = skills_dir / s
-        copy_skill(src, dst)
-        print(f"  skill: {s}")
-
-    # 复制命令
-    cmd_source = script_dir / "commands"
-    if cmd_source.exists():
-        for cmd_file in cmd_source.glob("*.md"):
-            shutil.copy2(cmd_file, commands_dir / cmd_file.name)
-            print(f"  命令: {cmd_file.name}")
+    install_files(script_dir, skills, targets)
 
     print()
     print("=" * 50)
@@ -191,10 +215,14 @@ def main():
     print("=" * 50)
     print()
     print(f"Python 依赖: {' '.join(reqs) if reqs else '无'}")
-    print(f"安装位置: {skills_dir}")
+    print("安装位置:")
+    for target in targets:
+        print(f"  {target['name']}: {target['skills']}")
     print()
-    print("在 opencode 中使用:")
+    print("在 codeagent(opencode) 中使用:")
     print("  /analyze @execution_tasks.xlsx")
+    print("在 dsh(DeepSeek Harness) 中使用（没有斜杠命令）:")
+    print("  " + "、".join("/" + s for s in skills) + " 加上制品路径，或直接用自然语言说需求")
     print()
 
     if os.name == "nt":
