@@ -113,18 +113,19 @@ python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --sta
 - 按定义重算一遍，和存量值对得上吗
 
 用你在当前环境可用的库访问能力（内网的 MCP 式工具、只读账号的命令行等）执行。本技能不连库。
-大表记得限定分区。每做一次检查，记一笔：
+大表记得限定分区。每做一次检查，记一笔。命令写成**一行**（PowerShell 不认行尾反斜杠续行）；SQL 里有引号不好转义时，把 SQL 写进文件用 `--sql-file`：
 
 ```bash
 python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage checks      # 记录约定
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage log \\
-    --check unique --fields cust_id,data_date --purpose "每个客户每个日期一行吗" \\
-    --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" \\
-    --result-file result.txt
+python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage log --check unique --fields cust_id,data_date --purpose "每个客户每个日期一行吗" --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" --result-file result.txt
 ```
 
 工具不看你的 SQL 怎么写，只按检查类型认结果列的**别名**（唯一性认 `key_cnt`，非空认 `null_cnt`……），
 从原始数字判断成不成立。结果文本是"表头一行 + 数据行"，CSV、制表符、Markdown 表格都认。
+
+**没有可用的库访问能力时**（比如平台的 MCP 没开）：不要跳过验证，更不要编结果。把要执行的每条检查
+整理成清单交给用户——检查类型、涉及字段、目的、SQL 原文、结果列的别名要求——由用户执行后把结果文本
+存成文件给你；你再用 `--stage log --result-file` 记账，继续后面的步骤。在用户给回结果之前，卡停在草稿。
 
 面对上百列，可以先把可选的基础画像跑一遍省得逐列写：
 

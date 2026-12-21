@@ -1,33 +1,13 @@
 ---
 name: dws-pipeline-analyzer
 description: |-
-  DWS ETL 制品包分析器。从执行平台制品包（xlsx）或代码仓 yml 反向提取完整 ETL 知识。
-  两种视角：过程视角"这个资产怎么加工的"→ 知识文档、字段映射、资产说明书 asset_report.html、技术设计文档；
-  语义视角"这个资产是什么"（给本体/语义用）→ 资产说明书（语义视角）asset_manual.md（run.py semantic）。
-  支持关联影响分析（源端变更 → 本资产受什么影响）。
-
-  Use proactively when:
-  - 用户提供了 execution_tasks.xlsx（或提及"制品包""交付件""导出包"）
-  - 用户说"分析这个表""这个ETL是干什么的""帮我理解这个逻辑"
-  - 用户说"生成mapping""出个报告""文档化""资产盘点"
-  - 用户说"这个表的数据从哪来""字段血缘""数据流向"
-  - 用户拖入 xlsx 文件并询问关于 ETL 的问题
-  - 优化/改造前的现状分析
-  - 存量资产文档化
-  - 用户说"源端变更""字段变了""影响分析""源系统切换"
-  - 用户提供了变更清单 + 要分析影响的资产
-  - 用户说"这张表是什么""这个资产是什么""资产说明书（语义）""本体""对象/事件/观测"
-
-  Examples:
-  - user: "分析这个制品包" → 全自动分析+生成三视图
-  - user: "帮我看看这个ETL" → 分析+资产说明书
-  - user: "这个表是干什么的？" → 分析+业务逻辑说明
-  - user: "生成mapping文件" → 分析+mapping.xlsx
-  - user: "出个技术设计文档" → tech_design.md
-  - user: "源端字段变了，对我的资产有什么影响" → 影响分析+impact.xlsx
-  - user: "这张表到底是什么（给本体/语义用）" → 语义视角（run.py semantic）：取证→模型判断并查数据→本体卡→asset_manual.md
-
-  "资产说明书"有两个：没提本体/语义指 asset_report.html（过程视角）；提了指 asset_manual.md（语义视角）。分不清先问用户。
+  DWS ETL 制品包分析器：从制品包（execution_tasks.xlsx）或代码仓 yml 反向提取 ETL 知识，同一份制品两种视角。
+  过程视角（怎么加工的）：analyze → mapping.xlsx、asset_report.html、tech_design.md。
+  语义视角（这个资产是什么，给本体/语义用）：run.py semantic → asset_manual.md + 本体卡。
+  触发——用户给了制品包/xlsx/yml，或说：分析这个表、ETL是干什么的、字段血缘、数据从哪来、生成mapping、
+  出报告、文档化、资产盘点、现状分析（→过程视角）；源端变更、字段变了、影响分析（→影响分析）；
+  本体、语义、这个资产到底是什么、一行是什么、对象/事件/观测（→语义视角）。
+  "资产说明书"默认指 asset_report.html；提了本体/语义才是 asset_manual.md。分不清先问用户。
 ---
 
 # DWS ETL 制品包分析器
@@ -45,6 +25,10 @@ description: |-
 `batch`（多制品包批量）、`impact_analyzer`（影响分析，要先有 analyze 的产物）、`inspect`（只读探查
 knowledge 草稿）、`field_search`（多规则组按关键字搜字段使用情况，出 Excel）。
 参数用 `python {skill_dir}/run.py <入口> -h` 查。
+
+用户通常怎么说——过程视角："分析这个制品包""这个表是干什么的""生成mapping""出个技术设计文档"；
+语义视角："这张表到底是什么（给本体/语义用）""出本体卡""给本体/语义出说明书"；
+影响分析："源端字段变了，对我的资产有什么影响"。
 
 ## 依赖检查（首次执行前）
 
@@ -66,6 +50,10 @@ python -c "import openpyxl, sqlglot; print('OK')"
 > 不带，自动按人工计）：
 > ```bash
 > ANALYZER_CALLER=agent python {skill_dir}/run.py analyze --input {制品目录} --output ./output/
+> ```
+> PowerShell（Windows、dsh 的默认 shell）不认上面的前缀写法（会报语法错），要这样：
+> ```powershell
+> $env:ANALYZER_CALLER='agent'; python {skill_dir}/run.py analyze --input {制品目录} --output ./output/
 > ```
 
 ---
