@@ -257,6 +257,8 @@ class ParsedColumn:
     transform_type: str = "unknown"
     source_tables: list = field(default_factory=list)
     source_fields: list = field(default_factory=list)
+    # 表达式结构签名（解析时由 AST 直接算；与 expression_signature(文本) 结果一致）
+    signature: str = ""
 
 
 @dataclass
@@ -315,6 +317,10 @@ class ParsedSQL:
     where_usage: list = field(default_factory=list)
     groupby_usage: list = field(default_factory=list)
     join_paths: dict = field(default_factory=dict)  # {alias: {table, is_primary, path, subquery_*}}
+    # 全范围关联（主查询/CTE/子查询/UNION 分支 + WHERE 里的 (+)），解析时一次收齐；
+    # [{scope, join_type, left:{table,alias,column}, right:{...}, other_conditions, condition}]
+    # 与 source_tables（joins）分开存放：joins 被各视图按位置读，不能追加
+    relations: list = field(default_factory=list)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -984,6 +990,11 @@ def parse_single_sql(sql: str, dialect: str = "dws") -> ParsedSQL:
         # SELECT * / t.* 检测
         if tree.find(exp.Star) is not None:
             result.has_star = True
+        # 全范围关联：语法树在手时一次收齐。它是增强信息，任何异常都不该影响解析——降级为空
+        try:
+            relations = _collect_relations(tree)
+        except Exception:
+            relations = []
     except Exception as e:
         result.parse_error = f"{type(e).__name__}: {e}"
         print(f"  [SQL解析错误] {e}", file=sys.stderr)
@@ -1010,6 +1021,7 @@ def parse_single_sql(sql: str, dialect: str = "dws") -> ParsedSQL:
             r.has_star = result.has_star
             r.clean_sql = clean  # 传递 clean_sql
             r.comma_join_tables = _comma_tbls
+            r.relations = relations
             # 用 QueryUnit 递归补充 JOIN/WHERE（顶层 UNION 分支的遗漏）
             _enhance_with_query_unit(r, tree, sqlglot_dialect, comment_alias_map)
             return r
@@ -1024,6 +1036,7 @@ def parse_single_sql(sql: str, dialect: str = "dws") -> ParsedSQL:
         r.has_star = result.has_star
         r.clean_sql = clean  # 传递 clean_sql
         r.comma_join_tables = _comma_tbls
+        r.relations = relations
         # 用 QueryUnit 递归补充（CTE 内部结构、UNION 分支等遗漏）
         _enhance_with_query_unit(r, tree, sqlglot_dialect, comment_alias_map)
         return r
@@ -1237,6 +1250,174 @@ def _collect_set_branches(node, branches: list) -> None:
         inner = node.find(exp.Select)
         if inner:
             branches.append(inner)
+
+
+# ── 全范围关联：解析时一次收齐（引擎是单一真相，任务层不许自己再解析 SQL）──
+# 范围编号：main / main/branch2 / cte:base / cte:base/branch1 / main/subquery:s …
+# 每条关联：{scope, join_type, left:{table,alias,column}, right:{…},
+#           other_conditions:[等值之外的合取原文], condition:[条件原文]}
+# 表名、别名、列名在这里就解析并归一（小写、去引号），下游不再做字符串处理。
+
+def _bare(text: str) -> str:
+    """标识符 → 归一键：小写、去空白、去引号（CUST_ID / "Cust_ID" / cust_id 是同一列）。"""
+    return str(text or "").strip().lower().strip('"`[]')
+
+
+def _table_name_of(node) -> str:
+    """exp.Table → schema.table（小写、去引号）。"""
+    try:
+        parts = [_bare(p.name) for p in node.parts]
+    except Exception:
+        parts = []
+    return ".".join(p for p in parts if p)
+
+
+def _node_alias(node) -> str:
+    """来源节点的别名：显式别名优先，没有就用表名末段。"""
+    try:
+        return _bare(node.alias or "")
+    except Exception:
+        return ""
+
+
+def _col_ref(node):
+    """exp.Column → (别名, 列名)，都已归一；不是裸列返回 None。"""
+    if not isinstance(node, exp.Column):
+        return None
+    return _bare(node.table), _bare(node.name)
+
+
+def _scope_sources(select_node, cte_names: set) -> dict:
+    """一个 SELECT 范围内可见的来源：{别名: {"table", "kind"}}。
+
+    含 FROM 主表、逗号写法的其余表、各 JOIN 的来源。引用的是本语句的 CTE 时
+    kind="cte"、table 记 CTE 名；子查询 kind="subquery"；其余 kind="table" 记 schema.table。
+    """
+    sources = {}
+    nodes = []
+    from_ = select_node.args.get("from_")      # sqlglot 的参数键是 from_（同 with_）
+    if from_ is not None:
+        if from_.this is not None:
+            nodes.append(from_.this)
+        nodes.extend(from_.expressions or [])
+    for j in select_node.args.get("joins") or []:
+        if j.this is not None:
+            nodes.append(j.this)
+    for n in nodes:
+        alias = _node_alias(n)
+        if isinstance(n, exp.Table):
+            full = _table_name_of(n)
+            short = full.split(".")[-1]
+            alias = alias or short
+            if short in cte_names:
+                sources[alias] = {"table": short, "kind": "cte"}
+            else:
+                sources[alias] = {"table": full, "kind": "table"}
+        elif isinstance(n, exp.Subquery) and alias:
+            sources[alias] = {"table": f"(subquery:{alias})", "kind": "subquery"}
+    return sources
+
+
+def _side_of(col_ref, sources: dict) -> dict:
+    alias, column = col_ref
+    src = sources.get(alias)
+    # 别名在本范围里找不到来源（无表前缀的列）：只记列名，表留空
+    table = src["table"] if src else ""
+    return {"table": table, "alias": alias, "column": column}
+
+
+def _join_label(join_node) -> str:
+    side = join_node.args.get("side", "")
+    kind = join_node.args.get("kind", "")
+    if side:
+        return f"{side} JOIN".upper()
+    if kind:
+        return f"{kind} JOIN".upper()
+    return "INNER JOIN"
+
+
+def _emit_relation(relations: list, scope: str, join_type: str, cond_node, sources: dict,
+                   right_alias: str = "") -> None:
+    """一个关联条件 → 一条或多条关联记录（每个等值对一条；其余条件挂在第一条上）。"""
+    pairs, others = [], []
+    for c in _and_conjuncts(cond_node):
+        left, right = (c.this, c.expression) if isinstance(c, exp.EQ) else (None, None)
+        lc, rc = _col_ref(left), _col_ref(right)
+        if lc and rc:
+            pairs.append((_side_of(lc, sources), _side_of(rc, sources)))
+        else:
+            others.append(_node_text(c))
+    condition = _node_text(cond_node)
+    if not pairs:
+        # 没有列对列的等值（不等、OR、带函数）：原文留着，不让条件被悄悄丢掉
+        relations.append({"scope": scope, "join_type": join_type, "left": {}, "right": {},
+                          "other_conditions": others, "condition": condition})
+        return
+    for n, (left, right) in enumerate(pairs):
+        # 被 JOIN 的一侧放在 right（(+) 外关联里带 (+) 的一侧也是被关联侧）
+        if right_alias and left["alias"] == right_alias and right["alias"] != right_alias:
+            left, right = right, left
+        relations.append({"scope": scope, "join_type": join_type, "left": left, "right": right,
+                          "other_conditions": others if n == 0 else [], "condition": condition})
+
+
+def _visit_scope(node, cte_names: set, scope: str, scopes: list) -> None:
+    """按范围遍历语句：每个 SELECT 记一条 (select_node, 可见的 CTE 名, 范围编号)。
+
+    递归进 CTE 体、FROM/JOIN 位置的子查询、集合操作的各分支；
+    WHERE/SELECT 里的标量子查询不是关联范围，不进。
+    """
+    if isinstance(node, (exp.Union, exp.Intersect, exp.Except)):
+        branches = []
+        _collect_set_branches(node, branches)
+        for i, b in enumerate(branches, 1):
+            _visit_scope(b, cte_names, f"{scope}/branch{i}", scopes)
+        return
+    if isinstance(node, exp.Subquery):
+        _visit_scope(node.this, cte_names, scope, scopes)
+        return
+    if not isinstance(node, exp.Select):
+        return
+    local_ctes = set(cte_names)
+    cte_defs = []
+    with_ = node.args.get("with_")
+    for cte in (getattr(with_, "expressions", None) or []) if with_ is not None else []:
+        name = _bare(getattr(cte, "alias", "") or "")
+        if name:
+            local_ctes.add(name)
+            cte_defs.append((name, cte.this))
+    scopes.append((node, local_ctes, scope))
+    for name, body in cte_defs:
+        _visit_scope(body, local_ctes, f"cte:{name}", scopes)
+    from_ = node.args.get("from_")
+    if from_ is not None and isinstance(from_.this, exp.Subquery):
+        _visit_scope(from_.this, local_ctes, f"{scope}/subquery:{_node_alias(from_.this) or '?'}", scopes)
+    for j in node.args.get("joins") or []:
+        if isinstance(j.this, exp.Subquery):
+            _visit_scope(j.this, local_ctes, f"{scope}/subquery:{_node_alias(j.this) or '?'}", scopes)
+
+
+def _collect_relations(tree) -> list:
+    """整条语句所有范围的关联（见本节开头的说明）。解析不了返回 []。"""
+    scopes = []
+    _visit_scope(tree, set(), "main", scopes)
+    relations = []
+    for select_node, cte_names, scope in scopes:
+        sources = _scope_sources(select_node, cte_names)
+        for j in select_node.args.get("joins") or []:
+            on = j.args.get("on")
+            if on is None:
+                continue        # 逗号 join / CROSS JOIN：没有 ON
+            _emit_relation(relations, scope, _join_label(j), on, sources, _node_alias(j.this))
+        # Oracle (+)：外关联写在 WHERE 里，带 (+) 的一侧是被关联侧
+        where_node = select_node.args.get("where")
+        if where_node is None:
+            continue
+        for cond in _split_where_conditions(where_node.this):
+            marked = [c for c in cond.find_all(exp.Column) if c.args.get("join_mark")]
+            if marked:
+                _emit_relation(relations, scope, "LEFT JOIN", cond, sources, _bare(marked[0].table))
+    return relations
 
 
 def _resolve_branch_columns_physical(union_branches: list) -> None:
@@ -1749,6 +1930,12 @@ def _extract_select_columns(select_node, comment_alias_map: dict | None = None, 
                     if tbl_alias and tbl_alias not in source_tables_list:
                         source_tables_list.append(tbl_alias)
 
+        # 表达式结构签名：节点在手，直接算（去掉 AS 别名，与文本版 expression_signature 一致）
+        try:
+            signature = _sig_node(proj.this if isinstance(proj, exp.Alias) else proj)
+        except Exception:
+            signature = ""
+
         columns.append(ParsedColumn(
             position=i,
             alias=alias,
@@ -1756,6 +1943,7 @@ def _extract_select_columns(select_node, comment_alias_map: dict | None = None, 
             transform_type=classify_transform(proj, proj_sql),
             source_tables=source_tables_list,
             source_fields=source_fields,
+            signature=signature,
         ))
 
     return columns
@@ -4700,6 +4888,7 @@ def build_field_mappings(
                         "transform": "direct",
                         "raw_sql": f"EXCHANGE PARTITION (source: {temp_table})",
                     }],
+                    "signature": "",
                     "validation": {"excel_vs_sql_match": None},
                 }
                 all_fields.append(field_entry)
@@ -4761,6 +4950,7 @@ def build_field_mappings(
                 "excel_source_field": tf_data.source_field if tf_data else None,
                 "transform_type": col.transform_type,
                 "lineage": field_lineage,
+                "signature": getattr(col, "signature", ""),
                 "validation": {
                     "excel_vs_sql_match": tf_data is not None,
                 },
@@ -4780,6 +4970,7 @@ def build_field_mappings(
                     "excel_source_field": tf.source_field,
                     "transform_type": "unknown",
                     "lineage": [],
+                    "signature": "",
                     "validation": {
                         "excel_vs_sql_match": None,
                     },
@@ -5297,6 +5488,7 @@ def build_data_flow(
                     "target_table": target_full,
                     "write_mode": "EXCHANGE PARTITION",
                     "joins": [],
+                    "relations": [],
                     "where_clause": "",
                     "group_by": [],
                     "having_clause": "",
@@ -5353,6 +5545,8 @@ def build_data_flow(
             "where_usage": parsed.where_usage,
             "groupby_usage": parsed.groupby_usage,
             "join_paths": parsed.join_paths,
+            # 全范围关联（兄弟键，不动 joins——各视图按位置读 joins）
+            "relations": list(parsed.relations or []),
             # UNION 分支（分支=步骤内场景，字段来源已穿透到物理表）
             "union_branches": [
                 {
@@ -7691,6 +7885,72 @@ def _append_block_template(lines, blk, idx, indent=0):
         _append_block_template(lines, child, cidx, indent + 1)
 
 
+def _mark_lineage_kinds(field_mappings: dict) -> None:
+    """给每个字段标「全链路标记」与「定义步骤」。在物理来源追溯之后调用。
+
+    lineage_kind（确定性的判定，不是语义判断）：
+        pass_through  加工类型是直取，且血缘链每一跳、每个物理源终点都是直取——全链路直取，
+                      这一列的含义不在本资产定义（借来的）
+        derived       链上有加工；defined_at 记加工发生的步骤
+        constant      常量或批次变量
+        unknown       只在制品包登记、SQL 里没找到
+    """
+    for f in field_mappings.get("fields", []):
+        kind, defined_at = "unknown", ""
+        tt = f.get("transform_type", "")
+        lineage = f.get("lineage") or []
+        if tt == "value":
+            kind, defined_at = "constant", f.get("producing_step", "")
+        elif lineage:
+            hops_direct = all(h.get("transform") == "direct" for h in lineage)
+            cte_direct = all((h.get("cte_transform_type") or "direct") == "direct" for h in lineage)
+            sources = f.get("physical_source") or []
+            if tt == "direct" and hops_direct and cte_direct \
+                    and all(p.get("transform") == "direct" for p in sources):
+                kind = "pass_through"
+            else:
+                kind = "derived"
+                if tt != "direct":
+                    defined_at = f.get("producing_step", "")
+                else:
+                    # 本步直取的是上游加工出来的列：定义在上游那一步
+                    defined_at = next((p.get("step_id", "") for p in sources
+                                       if p.get("transform") != "direct"), f.get("producing_step", ""))
+        f["lineage_kind"] = kind
+        f["defined_at"] = defined_at or ""
+
+
+def _attach_ddl_structures(data_flow: dict, table_catalog: dict) -> None:
+    """把 DDL 声明的表结构挂到 data_flow.tables[] 上（键 ddl；没有 DDL 的表不挂）。
+
+    只承载 DDL 里写了的内容：字段类型/注释/可空/默认值，以及 DDL 声明了才有的
+    主键、唯一键、分区、分布键、表注释。知识草稿因此自足——任务层不必回头找
+    引擎的 table_catalog（它是过程视角之外的实体信息，原先只在内存里）。
+    """
+    for t in data_flow.get("tables") or []:
+        full = _normalize_table_name(t.get("schema", ""), t.get("name", "")).lower()
+        cat = table_catalog.get(full)
+        if not isinstance(cat, dict):
+            continue
+        fields = {}
+        for name, meta in cat.items():
+            if name.startswith("__") or not isinstance(meta, dict):
+                continue
+            fields[_bare(name)] = {k: meta.get(k) for k in (
+                "type", "comment", "nullable", "default_value", "is_pk", "is_unique",
+                "is_distribute_key")}
+        props = cat.get("__table_props__") or {}
+        ddl = {"fields": fields}
+        if cat.get("__table_comment__"):
+            ddl["comment"] = cat["__table_comment__"]
+        for k in ("pk", "unique_keys", "foreign_keys", "partition_method", "partition_columns",
+                  "distribute_columns"):
+            if props.get(k):
+                ddl[k] = props[k]
+        if fields or len(ddl) > 1:          # 目录里的空条目不算有 DDL
+            t["ddl"] = ddl
+
+
 def analyze_pipeline(
     rules: list,
     target_fields: dict,
@@ -7765,6 +8025,8 @@ def analyze_pipeline(
     _t0 = _time.time()
     table_catalog = build_table_catalog(rules, ddl_dir, parsed_map) if ddl_dir else {}
     _timings["build_table_catalog"] = _time.time() - _t0
+    # DDL 声明的表结构挂到 data_flow.tables[]——知识草稿自足
+    _attach_ddl_structures(data_flow, table_catalog)
 
     # ── Step 5b: 字段映射（双源交叉：target_fields + SQL AST + DDL类型下注）──
     _t0 = _time.time()
@@ -7780,6 +8042,8 @@ def analyze_pipeline(
     _t0 = _time.time()
     enrich_field_physical_sources(field_mappings, data_flow, rules, parsed_map, topology)
     _timings["enrich_field_physical_sources"] = _time.time() - _t0
+    # 全链路标记（直取/加工/常量 + 定义步骤）——依赖上一步注入的物理来源
+    _mark_lineage_kinds(field_mappings)
 
     # ── Step 5e: 结构化步骤概述 + 数据块（步骤卡片的加工逻辑展示）──
     _t0 = _time.time()

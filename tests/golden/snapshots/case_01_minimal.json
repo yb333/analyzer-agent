@@ -134,6 +134,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dim.dim_product_f，过滤 p.del_flag = 'N'。 覆盖写入 dws.dwb_product_f",
      "data_blocks": [
@@ -198,6 +199,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -210,7 +212,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_name",
@@ -232,6 +236,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -244,7 +249,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "category_id",
@@ -266,6 +273,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -278,7 +286,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "price",
@@ -300,6 +310,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -312,7 +323,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "status",
@@ -334,6 +347,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -346,7 +360,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

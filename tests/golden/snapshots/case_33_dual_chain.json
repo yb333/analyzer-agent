@@ -423,6 +423,24 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.acct_info",
+        "alias": "a",
+        "column": "cust_id"
+       },
+       "right": {
+        "table": "dim.cust_level",
+        "alias": "c",
+        "column": "cust_id"
+       },
+       "other_conditions": [],
+       "condition": "a.cust_id = c.cust_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 ods.acct_info，过滤 a.del_flag = 'N'。 关联 cust_level 带出 cust_level； 覆盖写入 fin.tmp_dchain",
      "data_blocks": [
@@ -579,6 +597,24 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.acct_info",
+        "alias": "a",
+        "column": "cust_id"
+       },
+       "right": {
+        "table": "dim.cust_level",
+        "alias": "c",
+        "column": "cust_id"
+       },
+       "other_conditions": [],
+       "condition": "a.cust_id = c.cust_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 ods.acct_info，过滤 a.del_flag = 'N' AND a.dw_last_update_date >= '${p_cycle_id}'。 关联 cust_level 带出 cust_level； 清空后写入 fin.tmp_dchain",
      "data_blocks": [
@@ -652,6 +688,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 fin.tmp_dchain。 包含赋值：固定值。 覆盖写入 fin.dwb_cust_asset_f",
      "data_blocks": [
@@ -710,6 +747,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 fin.tmp_dchain。 包含赋值：固定值。 写入 fin.dwb_cust_asset_f",
      "data_blocks": [
@@ -763,6 +801,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -775,7 +814,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "acct_no",
@@ -797,6 +838,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -809,7 +851,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_level",
@@ -831,6 +875,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -843,7 +888,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "dw_last_update_date",
@@ -865,6 +912,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -877,7 +925,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_id",
@@ -899,6 +949,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -911,7 +962,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "acct_no",
@@ -933,6 +986,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -945,7 +999,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_level",
@@ -967,6 +1023,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -979,7 +1036,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_id",
@@ -1001,6 +1060,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1013,7 +1073,9 @@
        "transform": "direct",
        "raw_sql": "a.cust_id"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "acct_no",
@@ -1035,6 +1097,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1047,7 +1110,9 @@
        "transform": "direct",
        "raw_sql": "a.acct_no"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_level",
@@ -1069,6 +1134,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1081,7 +1147,9 @@
        "transform": "direct",
        "raw_sql": "c.cust_level"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "crt_cycle_id",
@@ -1103,9 +1171,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "lit_s",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_3"
     },
     {
      "target_field": "cust_id",
@@ -1127,6 +1198,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1139,7 +1211,9 @@
        "transform": "direct",
        "raw_sql": "a.cust_id"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "acct_no",
@@ -1161,6 +1235,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1173,7 +1248,9 @@
        "transform": "direct",
        "raw_sql": "a.acct_no"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_level",
@@ -1195,6 +1272,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1207,7 +1285,9 @@
        "transform": "direct",
        "raw_sql": "c.cust_level"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "crt_cycle_id",
@@ -1229,9 +1309,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "lit_s",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_4"
     },
     {
      "target_field": "dw_last_update_date",
@@ -1253,9 +1336,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "currenttimestamp()",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_4"
     }
    ],
    "statistics": {

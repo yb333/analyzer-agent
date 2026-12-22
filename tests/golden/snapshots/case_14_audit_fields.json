@@ -140,6 +140,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dim.dim_product，过滤 p.del_flag = 'N'。 包含赋值：固定值。 覆盖写入 dws.dwb_audit_f",
      "data_blocks": [
@@ -192,6 +193,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -204,7 +206,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_name",
@@ -226,6 +230,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -238,7 +243,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "del_flag",
@@ -260,9 +267,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "lit_s",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     },
     {
      "target_field": "dw_last_update_date",
@@ -284,9 +294,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "currenttimestamp()",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

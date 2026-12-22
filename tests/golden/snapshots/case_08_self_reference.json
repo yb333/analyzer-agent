@@ -157,6 +157,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ods.staging_orders，过滤 NOT EXISTS(SELECT 1 FROM dws.dwb_incremental_f t t.order_id = s.order_id)。 追加写入 dws.dwb_incremental_f",
      "data_blocks": [
@@ -213,6 +214,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -225,7 +227,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "order_date",
@@ -247,6 +251,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -259,7 +264,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "amount",
@@ -281,6 +288,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -293,7 +301,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

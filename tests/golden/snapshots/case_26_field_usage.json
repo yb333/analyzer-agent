@@ -254,6 +254,26 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.main_tbl",
+        "alias": "t",
+        "column": "proj_id"
+       },
+       "right": {
+        "table": "dim.dim_proj",
+        "alias": "f",
+        "column": "proj_id"
+       },
+       "other_conditions": [
+        "f.del_flag = 'N'"
+       ],
+       "condition": "t.proj_id = f.proj_id AND f.del_flag = 'N'"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 ods.main_tbl，过滤 NOT t.contract_no IS NULL AND t.status = 'A'。 关联 dim_proj 带出 proj_name； 包含聚合、赋值：固定值。 覆盖写入 dws.dwb_usage_test_f",
      "data_blocks": [
@@ -332,6 +352,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -344,7 +365,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "amount",
@@ -366,6 +389,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -378,7 +402,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "proj_name",
@@ -400,6 +426,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -412,7 +439,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "total_amount",
@@ -434,6 +463,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(col)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -446,7 +476,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "del_flag",
@@ -468,9 +500,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "lit_s",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

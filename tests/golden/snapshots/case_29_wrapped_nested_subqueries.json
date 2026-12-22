@@ -304,6 +304,56 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main/subquery:s",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dwd.dwd_cust_main",
+        "alias": "m",
+        "column": "cust_id"
+       },
+       "right": {
+        "table": "(subquery:b)",
+        "alias": "b",
+        "column": "cust_id"
+       },
+       "other_conditions": [],
+       "condition": "m.cust_id = b.cust_id"
+      },
+      {
+       "scope": "main/subquery:s",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dwd.dwd_cust_main",
+        "alias": "m",
+        "column": "grade_id"
+       },
+       "right": {
+        "table": "dim.dim_cust_grade",
+        "alias": "g",
+        "column": "grade_id"
+       },
+       "other_conditions": [],
+       "condition": "m.grade_id = g.grade_id"
+      },
+      {
+       "scope": "main/subquery:s/subquery:b/subquery:tt",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.ods_cust_pay",
+        "alias": "p",
+        "column": "channel_id"
+       },
+       "right": {
+        "table": "ods.ods_channel",
+        "alias": "ch",
+        "column": "channel_id"
+       },
+       "other_conditions": [],
+       "condition": "p.channel_id = ch.channel_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 dwd.dwd_cust_main，过滤 s.rn = 1。 关联 ods_cust_pay 带出 字段； 关联 ods_channel 带出 字段； 关联 dim_cust_grade 带出 grade_name； 清空后写入 dws.dwb_cust_pay_profile_d",
      "data_blocks": [
@@ -440,6 +490,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -452,7 +503,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_name",
@@ -474,6 +527,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -486,7 +540,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "pay_channel",
@@ -508,6 +564,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -520,7 +577,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "grade_name",
@@ -542,6 +601,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -554,7 +614,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

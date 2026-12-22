@@ -592,6 +592,152 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_1",
+        "alias": "t1",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t1.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_2",
+        "alias": "t2",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t2.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_3",
+        "alias": "t3",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t3.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_4",
+        "alias": "t4",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t4.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_5",
+        "alias": "t5",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t5.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_6",
+        "alias": "t6",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t6.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_7",
+        "alias": "t7",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t7.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_8",
+        "alias": "t8",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t8.product_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_main",
+        "alias": "t0",
+        "column": "product_id"
+       },
+       "right": {
+        "table": "dim.dim_attr_9",
+        "alias": "t9",
+        "column": "product_id"
+       },
+       "other_conditions": [],
+       "condition": "t0.product_id = t9.product_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 dim.dim_main，过滤 t0.del_flag = 'N'。 关联 dim_attr_1 带出 attr_1； 关联 dim_attr_2 带出 attr_2； 关联 dim_attr_3 带出 attr_3； 关联 dim_attr_4 带出 attr_4； 关联 dim_attr_5 带出 attr_5； 关联 dim_attr_6 带出 attr_6； 关联 dim_attr_7 带出 attr_7； 关联 dim_attr_8 带出 attr_8； 关联 dim_attr_9 带出 attr_9； 覆盖写入 dws.dwb_many_join_f",
      "data_blocks": [
@@ -788,6 +934,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -800,7 +947,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_1",
@@ -822,6 +971,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -834,7 +984,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_2",
@@ -856,6 +1008,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -868,7 +1021,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_3",
@@ -890,6 +1045,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -902,7 +1058,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_4",
@@ -924,6 +1082,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -936,7 +1095,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_5",
@@ -958,6 +1119,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -970,7 +1132,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_6",
@@ -992,6 +1156,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1004,7 +1169,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_7",
@@ -1026,6 +1193,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1038,7 +1206,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_8",
@@ -1060,6 +1230,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1072,7 +1243,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "attr_9",
@@ -1094,6 +1267,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1106,7 +1280,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_name",
@@ -1128,6 +1304,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1140,7 +1317,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

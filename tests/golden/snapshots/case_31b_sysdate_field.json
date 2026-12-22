@@ -328,6 +328,60 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main/subquery:s",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.ods_acct_main",
+        "alias": "t1",
+        "column": "account_id"
+       },
+       "right": {
+        "table": "(subquery:b)",
+        "alias": "b",
+        "column": "account_id"
+       },
+       "other_conditions": [],
+       "condition": "t1.account_id = b.account_id"
+      },
+      {
+       "scope": "main/subquery:s",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.ods_acct_main",
+        "alias": "t1",
+        "column": "num"
+       },
+       "right": {
+        "table": "dim.dim_acct_ext",
+        "alias": "t4",
+        "column": "num"
+       },
+       "other_conditions": [
+        "t4.id = 1"
+       ],
+       "condition": "t1.num = t4.num AND t4.id = 1"
+      },
+      {
+       "scope": "main/subquery:s/subquery:b/subquery:tt",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.ods_acct_pay",
+        "alias": "t2",
+        "column": "id"
+       },
+       "right": {
+        "table": "ods.ods_acct_tag",
+        "alias": "t3",
+        "column": "id"
+       },
+       "other_conditions": [
+        "t3.tag_name = 'Y'"
+       ],
+       "condition": "t2.id = t3.id AND t3.tag_name = 'Y'"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 ods.ods_acct_main，过滤 s.rn = 1。 关联 ods_acct_pay 带出 字段； 关联 ods_acct_tag 带出 字段； 关联 dim_acct_ext 带出 字段； 清空后写入 dws.dwb_acct_flag_d",
      "data_blocks": [
@@ -460,6 +514,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -472,7 +527,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "is_flag",
@@ -494,6 +551,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -506,7 +564,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "dw_last_update_date",
@@ -528,9 +588,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

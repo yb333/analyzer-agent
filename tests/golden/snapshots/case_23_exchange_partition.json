@@ -181,6 +181,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ods.products，过滤 t.del_flag = 'N'。 覆盖写入 dws.dwl_temp_f",
      "data_blocks": [
@@ -229,6 +230,7 @@
      "where_usage": [],
      "groupby_usage": [],
      "join_paths": {},
+     "relations": [],
      "union_branches": [],
      "structured_summary": "交换分区数据 交换至 dws.dwl_real_f",
      "data_blocks": []
@@ -257,6 +259,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -269,7 +272,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_name",
@@ -291,6 +296,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -303,7 +309,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "price",
@@ -325,6 +333,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -337,7 +346,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_id",
@@ -355,6 +366,7 @@
        "raw_sql": "EXCHANGE PARTITION (source: dwl_temp_f)"
       }
      ],
+     "signature": "",
      "validation": {
       "excel_vs_sql_match": null
      },
@@ -367,7 +379,9 @@
        "transform": "direct",
        "raw_sql": "t.product_id"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_name",
@@ -385,6 +399,7 @@
        "raw_sql": "EXCHANGE PARTITION (source: dwl_temp_f)"
       }
      ],
+     "signature": "",
      "validation": {
       "excel_vs_sql_match": null
      },
@@ -397,7 +412,9 @@
        "transform": "direct",
        "raw_sql": "t.product_name"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "price",
@@ -415,6 +432,7 @@
        "raw_sql": "EXCHANGE PARTITION (source: dwl_temp_f)"
       }
      ],
+     "signature": "",
      "validation": {
       "excel_vs_sql_match": null
      },
@@ -427,7 +445,9 @@
        "transform": "direct",
        "raw_sql": "t.price"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

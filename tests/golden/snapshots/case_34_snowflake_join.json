@@ -525,6 +525,104 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "fin.t_tbl",
+        "alias": "t",
+        "column": "x"
+       },
+       "right": {
+        "table": "fin.a_tbl",
+        "alias": "a",
+        "column": "x"
+       },
+       "other_conditions": [],
+       "condition": "t.x = a.x"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "fin.t_tbl",
+        "alias": "t",
+        "column": "y"
+       },
+       "right": {
+        "table": "fin.c_tbl",
+        "alias": "c",
+        "column": "y"
+       },
+       "other_conditions": [],
+       "condition": "t.y = c.y"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "fin.t_tbl",
+        "alias": "t",
+        "column": "z"
+       },
+       "right": {
+        "table": "fin.d_tbl",
+        "alias": "d",
+        "column": "z"
+       },
+       "other_conditions": [],
+       "condition": "t.z = d.z"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "fin.a_tbl",
+        "alias": "a",
+        "column": "k"
+       },
+       "right": {
+        "table": "fin.b_tbl",
+        "alias": "b1",
+        "column": "k"
+       },
+       "other_conditions": [],
+       "condition": "a.k = b1.k"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "fin.c_tbl",
+        "alias": "c",
+        "column": "k"
+       },
+       "right": {
+        "table": "fin.b_tbl",
+        "alias": "b2",
+        "column": "k"
+       },
+       "other_conditions": [],
+       "condition": "c.k = b2.k"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "fin.d_tbl",
+        "alias": "d",
+        "column": "k"
+       },
+       "right": {
+        "table": "fin.b_tbl",
+        "alias": "b3",
+        "column": "k"
+       },
+       "other_conditions": [],
+       "condition": "d.k = b3.k"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 fin.t_tbl。 关联 a_tbl 带出 v1； 关联 c_tbl 带出 v2； 关联 d_tbl 带出 v3； 关联 b_tbl 带出 bv1； 关联 b_tbl 带出 bv2； 关联 b_tbl 带出 bv3； 覆盖写入 fin.f_snow_d",
      "data_blocks": [
@@ -666,6 +764,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -678,7 +777,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "v1",
@@ -700,6 +801,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -712,7 +814,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "v2",
@@ -734,6 +838,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -746,7 +851,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "v3",
@@ -768,6 +875,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -780,7 +888,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "bv1",
@@ -802,6 +912,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -814,7 +925,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "bv2",
@@ -836,6 +949,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -848,7 +962,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "bv3",
@@ -870,6 +986,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -882,7 +999,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

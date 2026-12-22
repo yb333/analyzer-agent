@@ -206,6 +206,24 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.source_table_a",
+        "alias": "t",
+        "column": "proj_id"
+       },
+       "right": {
+        "table": "ods.source_table_b",
+        "alias": "f",
+        "column": "proj_id"
+       },
+       "other_conditions": [],
+       "condition": "t.PROJ_ID = f.PROJ_ID"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 ODS.SOURCE_TABLE_A，过滤 t.DEL_FLAG = 'N'。 关联 SOURCE_TABLE_B 带出 PROJ_NAME； 包含赋值：固定值。 覆盖写入 dws.dwb_case_test_f",
      "data_blocks": [
@@ -282,6 +300,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -294,7 +313,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "USER_ID",
@@ -316,6 +337,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -328,7 +350,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "AMOUNT_USD",
@@ -350,6 +374,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -362,7 +387,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "AMOUNT_RMB",
@@ -384,6 +411,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -396,7 +424,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "PROJ_NAME",
@@ -418,6 +448,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -430,7 +461,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "DEL_FLAG",
@@ -452,9 +485,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "lit_s",
      "validation": {
       "excel_vs_sql_match": false
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     },
     {
      "target_field": "DW_LAST_UPDATE_DATE",
@@ -476,9 +512,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "currenttimestamp()",
      "validation": {
       "excel_vs_sql_match": false
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

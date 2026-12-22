@@ -263,6 +263,24 @@
        "path": []
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "INNER JOIN",
+       "left": {
+        "table": "dim.dim_user",
+        "alias": "u",
+        "column": "user_id"
+       },
+       "right": {
+        "table": "agg",
+        "alias": "agg",
+        "column": "user_id"
+       },
+       "other_conditions": [],
+       "condition": "u.user_id = agg.user_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 dim.dim_user。 包含聚合。 覆盖写入 dws.dwb_nested_f",
      "data_blocks": [
@@ -348,6 +366,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -360,7 +379,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "total",
@@ -387,6 +408,7 @@
        "cte_expression": "SUM(amount) AS total"
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -399,7 +421,9 @@
        "transform": "aggregate",
        "raw_sql": "SUM(amount) AS total"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

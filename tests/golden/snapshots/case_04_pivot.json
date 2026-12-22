@@ -147,6 +147,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ods.monthly_sales，过滤 t.del_flag = 'N'。 包含行转列。 覆盖写入 dws.dwb_pivot_f",
      "data_blocks": [
@@ -211,6 +212,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -223,7 +225,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "jan_amt",
@@ -256,6 +260,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(case(if(eq(col,lit_s),col),lit_n))",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -276,7 +281,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "feb_amt",
@@ -309,6 +316,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(case(if(eq(col,lit_s),col),lit_n))",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -329,7 +337,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "mar_amt",
@@ -362,6 +372,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(case(if(eq(col,lit_s),col),lit_n))",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -382,7 +393,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

@@ -140,6 +140,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dim_product，过滤 p.del_flag = 'N'。 包含表达式加工、兜底。 覆盖写入 dws.dwb_oracle_f",
      "data_blocks": [
@@ -200,6 +201,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -212,7 +214,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "product_name",
@@ -234,6 +238,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "coalesce(col,lit_s,is_nvl=True)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -246,7 +251,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "price",
@@ -268,6 +275,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "coalesce(col,lit_n,is_nvl=True)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -280,7 +288,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "status",
@@ -302,6 +312,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "decodecase(col,lit_n,lit_s,lit_n,lit_s,lit_s)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -314,7 +325,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

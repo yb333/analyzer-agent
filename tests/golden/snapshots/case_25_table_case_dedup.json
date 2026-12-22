@@ -190,6 +190,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ODS.SOURCE_TABLE_A，过滤 t.DEL_FLAG = 'N'。 覆盖写入 dws.dwb_temp_f",
      "data_blocks": [
@@ -254,6 +255,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dws.dwb_temp_f。 包含聚合。 覆盖写入 dws.dwb_final_f",
      "data_blocks": [
@@ -308,6 +310,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -320,7 +323,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "AMOUNT",
@@ -342,6 +347,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -354,7 +360,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "CONTRACT_NO",
@@ -376,6 +384,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -388,7 +397,9 @@
        "transform": "direct",
        "raw_sql": "t.CONTRACT_NO"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "TOTAL_AMOUNT",
@@ -410,6 +421,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(col)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -422,7 +434,9 @@
        "transform": "direct",
        "raw_sql": "t.AMOUNT"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_2"
     }
    ],
    "statistics": {

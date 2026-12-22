@@ -392,6 +392,56 @@
        "path": []
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_user",
+        "alias": "u",
+        "column": "user_id"
+       },
+       "right": {
+        "table": "cte2",
+        "alias": "c2",
+        "column": "user_id"
+       },
+       "other_conditions": [],
+       "condition": "u.user_id = c2.user_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_user",
+        "alias": "u",
+        "column": "user_id"
+       },
+       "right": {
+        "table": "cte3",
+        "alias": "c3",
+        "column": "user_id"
+       },
+       "other_conditions": [],
+       "condition": "u.user_id = c3.user_id"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dim.dim_user",
+        "alias": "u",
+        "column": "user_id"
+       },
+       "right": {
+        "table": "cte4",
+        "alias": "c4",
+        "column": "user_id"
+       },
+       "other_conditions": [],
+       "condition": "u.user_id = c4.user_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 dim.dim_user。 包含聚合。 覆盖写入 dws.dwb_many_cte_f",
      "data_blocks": [
@@ -542,6 +592,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -554,7 +605,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "total",
@@ -581,6 +634,7 @@
        "cte_expression": "SUM(amount) AS total"
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -593,7 +647,9 @@
        "transform": "aggregate",
        "raw_sql": "SUM(amount) AS total"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "cnt",
@@ -615,6 +671,7 @@
        "cte_expression": "COUNT(*) AS cnt"
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -627,7 +684,9 @@
        "transform": "aggregate",
        "raw_sql": "c3.cnt"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "last_login",
@@ -654,6 +713,7 @@
        "cte_expression": "MAX(login_date) AS last_login"
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -666,7 +726,9 @@
        "transform": "aggregate",
        "raw_sql": "MAX(login_date) AS last_login"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

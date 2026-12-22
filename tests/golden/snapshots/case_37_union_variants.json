@@ -243,6 +243,56 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main/branch1",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.src_a",
+        "alias": "a",
+        "column": "acct_no"
+       },
+       "right": {
+        "table": "dim.dim_cust",
+        "alias": "c",
+        "column": "cust_no"
+       },
+       "other_conditions": [],
+       "condition": "a.acct_no = c.cust_no"
+      },
+      {
+       "scope": "main/branch2",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.src_b",
+        "alias": "b",
+        "column": "cust_no"
+       },
+       "right": {
+        "table": "dim.dim_cust",
+        "alias": "c2",
+        "column": "cust_no"
+       },
+       "other_conditions": [],
+       "condition": "b.cust_no = c2.cust_no"
+      },
+      {
+       "scope": "main/branch3",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "ods.src_d",
+        "alias": "d",
+        "column": "member_no"
+       },
+       "right": {
+        "table": "dim.dim_cust",
+        "alias": "c3",
+        "column": "cust_no"
+       },
+       "other_conditions": [],
+       "condition": "d.member_no = c3.cust_no"
+      }
+     ],
      "union_branches": [
       {
        "branch_index": 1,
@@ -710,6 +760,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -722,7 +773,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "join_key",
@@ -744,6 +797,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -756,7 +810,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_name",
@@ -778,6 +834,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -790,7 +847,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_level",
@@ -812,6 +871,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -824,7 +884,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

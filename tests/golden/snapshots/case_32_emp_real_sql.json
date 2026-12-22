@@ -351,6 +351,60 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main/subquery:s",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "sdi.eb_account_t",
+        "alias": "t1",
+        "column": "account_id"
+       },
+       "right": {
+        "table": "(subquery:b)",
+        "alias": "b",
+        "column": "account_id"
+       },
+       "other_conditions": [],
+       "condition": "t1.account_id = b.account_id"
+      },
+      {
+       "scope": "main/subquery:s",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "sdi.eb_account_t",
+        "alias": "t1",
+        "column": "account_number"
+       },
+       "right": {
+        "table": "dwrdim.customer_d",
+        "alias": "cust_d",
+        "column": "cust_account_number"
+       },
+       "other_conditions": [
+        "cust_d.del_flag = 'N'"
+       ],
+       "condition": "t1.account_number = cust_d.cust_account_number AND cust_d.del_flag = 'N'"
+      },
+      {
+       "scope": "main/subquery:s/subquery:b/subquery:tt",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "sdi.eb_account_tag_t",
+        "alias": "t2",
+        "column": "tag_id"
+       },
+       "right": {
+        "table": "sdi.eb_account_common_tag_t",
+        "alias": "t3",
+        "column": "tag_id"
+       },
+       "other_conditions": [
+        "NOT t2.account_id IS NULL"
+       ],
+       "condition": "t2.tag_id = t3.tag_id AND NOT t2.account_id IS NULL"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 sdi.eb_account_t，过滤 s.rn = 1。 关联 eb_account_tag_t 带出 字段； 关联 eb_account_common_tag_t 带出 字段； 关联 customer_d 带出 字段； 包含赋值：固定值。 清空后写入 dws.dwb_eb_account_d",
      "data_blocks": [
@@ -498,6 +552,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -510,7 +565,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "account_number",
@@ -532,6 +589,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -544,7 +602,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "is_datacom_flag",
@@ -566,6 +626,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -578,7 +639,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "cust_account_key",
@@ -600,6 +663,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -620,7 +684,9 @@
        "transform": "expression",
        "raw_sql": "DECODE(t1.account_number, NULL, -99999, NVL(cust_d.cust_account_key, -99998)) AS cust_account_key"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "create_by",
@@ -642,6 +708,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -654,7 +721,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "del_flag",
@@ -676,6 +745,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -696,7 +766,9 @@
        "transform": "case_when",
        "raw_sql": "CASE WHEN t1.del_flag = 'N' AND t1.delete_flag = 'N' THEN 'N' ELSE 'Y' END AS del_flag"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "crt_cycle_id",
@@ -718,9 +790,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "lit_s",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     },
     {
      "target_field": "dw_last_update_date",
@@ -742,9 +817,12 @@
        "cte_expression": ""
       }
      ],
+     "signature": "currenttimestamp()",
      "validation": {
       "excel_vs_sql_match": true
-     }
+     },
+     "lineage_kind": "constant",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

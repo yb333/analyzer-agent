@@ -374,6 +374,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ods.src_fwd，过滤 a.del_flag = 'N'。 写入 dws.dwb_mix_f",
      "data_blocks": [
@@ -442,6 +443,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ods.src_cr，过滤 b.del_flag = 'N'。 写入 dws.dwb_mix_f",
      "data_blocks": [
@@ -506,6 +508,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dws.dwb_mix_f。 包含聚合。 写入 dws.dwb_mix_agg_f",
      "data_blocks": [
@@ -572,6 +575,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dws.dwb_mix_f。 包含聚合。 写入 dws.dwb_mix_agg_f",
      "data_blocks": [
@@ -638,6 +642,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 dws.dwb_mix_agg_f。 包含聚合。 覆盖写入 dws.dwb_mix_final_f",
      "data_blocks": [
@@ -683,6 +688,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -695,7 +701,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "val",
@@ -717,6 +725,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -729,7 +738,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "id",
@@ -751,6 +762,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -763,7 +775,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "val",
@@ -785,6 +799,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -797,7 +812,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "id",
@@ -819,6 +836,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -831,7 +849,9 @@
        "transform": "direct",
        "raw_sql": "a.id"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "total",
@@ -853,6 +873,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(col)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -865,7 +886,9 @@
        "transform": "direct",
        "raw_sql": "a.val"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_3"
     },
     {
      "target_field": "id",
@@ -887,6 +910,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -899,7 +923,9 @@
        "transform": "direct",
        "raw_sql": "a.id"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "total",
@@ -921,6 +947,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(col)",
      "validation": {
       "excel_vs_sql_match": false
      },
@@ -933,7 +960,9 @@
        "transform": "direct",
        "raw_sql": "a.val"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_4"
     },
     {
      "target_field": "id",
@@ -955,6 +984,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -967,7 +997,9 @@
        "transform": "direct",
        "raw_sql": "a.id"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "grand_total",
@@ -989,6 +1021,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "sum(col)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -1001,7 +1034,9 @@
        "transform": "aggregate",
        "raw_sql": "SUM(t.val) AS total"
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_5"
     }
    ],
    "statistics": {

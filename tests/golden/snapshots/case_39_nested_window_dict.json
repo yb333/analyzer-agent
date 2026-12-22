@@ -326,6 +326,34 @@
        "path": []
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {},
+       "right": {},
+       "other_conditions": [
+        "UPPER(s.col1) = sub1.k2"
+       ],
+       "condition": "UPPER(s.col1) = sub1.k2"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dwr.t_main",
+        "alias": "s",
+        "column": "col1"
+       },
+       "right": {
+        "table": "dim.dim_grade",
+        "alias": "f",
+        "column": "code"
+       },
+       "other_conditions": [],
+       "condition": "s.col1 = f.code"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 dwr.t_main。 关联 t_dim_a 带出 字段； 关联 t_dim_b 带出 字段； 关联 dim_grade 带出 grade； 覆盖写入 dwb.nested_window_f",
      "data_blocks": [
@@ -444,6 +472,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -456,7 +485,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "k1",
@@ -478,6 +509,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -490,7 +522,9 @@
        "transform": "direct",
        "raw_sql": "t.k1"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "grade",
@@ -512,6 +546,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -524,7 +559,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

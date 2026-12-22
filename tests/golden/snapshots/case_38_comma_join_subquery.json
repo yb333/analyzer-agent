@@ -365,6 +365,34 @@
        "path": []
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {},
+       "right": {},
+       "other_conditions": [
+        "UPPER(s.p) = sub1.d"
+       ],
+       "condition": "UPPER(s.p) = sub1.d"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "(subquery:s)",
+        "alias": "s",
+        "column": "cust_id"
+       },
+       "right": {
+        "table": "ods.dim_grade",
+        "alias": "f",
+        "column": "cust_id"
+       },
+       "other_conditions": [],
+       "condition": "s.cust_id = f.cust_id"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 ods.t1。 关联 dim_type 带出 字段； 关联 dim_mc 带出 字段； 关联 dim_grade 带出 grade_name； 覆盖写入 dwb.comma_subq_f",
      "data_blocks": [
@@ -491,6 +519,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -503,7 +532,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "p",
@@ -525,6 +556,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -537,7 +569,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "type_name",
@@ -559,6 +593,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -571,7 +606,9 @@
        "transform": "direct",
        "raw_sql": "ct.type_name"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "mc_name",
@@ -593,6 +630,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -605,7 +643,9 @@
        "transform": "direct",
        "raw_sql": "mc.mc_name"
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "grade_name",
@@ -627,6 +667,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -639,7 +680,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {

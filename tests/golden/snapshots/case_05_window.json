@@ -140,6 +140,7 @@
        "path": []
       }
      },
+     "relations": [],
      "union_branches": [],
      "structured_summary": "从 ods.user_login，过滤 t.del_flag = 'N'。 包含窗口函数。 覆盖写入 dws.dwb_window_f",
      "data_blocks": [
@@ -200,6 +201,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -212,7 +214,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "login_date",
@@ -234,6 +238,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -246,7 +251,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "rn",
@@ -279,6 +286,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "window(rownumber(),col,order(ordered(col,desc=True,nulls_first=True)),over=OVER)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -299,7 +307,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     },
     {
      "target_field": "prev_login",
@@ -332,6 +342,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "window(lag(col),col,order(ordered(col)),over=OVER)",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -352,7 +363,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "derived",
+     "defined_at": "step_1"
     }
    ],
    "statistics": {

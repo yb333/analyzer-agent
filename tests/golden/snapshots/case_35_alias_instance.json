@@ -557,6 +557,92 @@
        ]
       }
      },
+     "relations": [
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dwr.t",
+        "alias": "s",
+        "column": "f1"
+       },
+       "right": {
+        "table": "dwr.tab",
+        "alias": "t1",
+        "column": "f1"
+       },
+       "other_conditions": [
+        "t1.xx = '${p_cycle}'"
+       ],
+       "condition": "s.f1 = t1.f1 AND t1.xx = '${p_cycle}'"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {},
+       "right": {},
+       "other_conditions": [
+        "UPPER(t1.no) = emp1.no"
+       ],
+       "condition": "UPPER(t1.no) = emp1.no"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dwr.t",
+        "alias": "s",
+        "column": "f2"
+       },
+       "right": {
+        "table": "dwr.tab",
+        "alias": "t2",
+        "column": "f2"
+       },
+       "other_conditions": [
+        "t2.xx = '${p_cycle}'"
+       ],
+       "condition": "s.f2 = t2.f2 AND t2.xx = '${p_cycle}'"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {},
+       "right": {},
+       "other_conditions": [
+        "UPPER(t2.no) = emp2.no"
+       ],
+       "condition": "UPPER(t2.no) = emp2.no"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {
+        "table": "dwr.t",
+        "alias": "s",
+        "column": "f3"
+       },
+       "right": {
+        "table": "dwr.tab",
+        "alias": "t3",
+        "column": "f3"
+       },
+       "other_conditions": [
+        "t3.xx = '${p_cycle}'"
+       ],
+       "condition": "s.f3 = t3.f3 AND t3.xx = '${p_cycle}'"
+      },
+      {
+       "scope": "main",
+       "join_type": "LEFT JOIN",
+       "left": {},
+       "right": {},
+       "other_conditions": [
+        "UPPER(t3.no) = emp3.no"
+       ],
+       "condition": "UPPER(t3.no) = emp3.no"
+      }
+     ],
      "union_branches": [],
      "structured_summary": "从 dwr.t。 关联 tab 带出 c1； 关联 e 带出 e1； 关联 tab 带出 c2； 关联 e 带出 e2； 关联 tab 带出 c3； 关联 e 带出 e3； 覆盖写入 dws.f_inst_d",
      "data_blocks": [
@@ -698,6 +784,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -710,7 +797,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "c1",
@@ -732,6 +821,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -744,7 +834,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "e1",
@@ -766,6 +858,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -778,7 +871,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "c2",
@@ -800,6 +895,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -812,7 +908,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "e2",
@@ -834,6 +932,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -846,7 +945,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "c3",
@@ -868,6 +969,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -880,7 +982,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     },
     {
      "target_field": "e3",
@@ -902,6 +1006,7 @@
        "cte_expression": ""
       }
      ],
+     "signature": "col",
      "validation": {
       "excel_vs_sql_match": true
      },
@@ -914,7 +1019,9 @@
        "transform": "direct",
        "raw_sql": ""
       }
-     ]
+     ],
+     "lineage_kind": "pass_through",
+     "defined_at": ""
     }
    ],
    "statistics": {
