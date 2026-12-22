@@ -3,7 +3,7 @@ name: dws-pipeline-analyzer
 description: |-
   DWS ETL 制品包分析器：从制品包（execution_tasks.xlsx）或代码仓 yml 反向提取 ETL 知识。
   过程视角"这个资产怎么加工的"：analyze → mapping.xlsx、asset_report.html、tech_design.md。
-  "这个资产是什么"不归本技能：先 run.py evidence 导出证据包，再交给 dws-asset-ontology 技能出说明书。
+  "这个资产是什么"不归本技能：交给 dws-asset-ontology 技能（它直接读本技能 /analyze 落下的知识草稿）。
   触发——用户给了制品包/xlsx/yml，或说：分析这个表、ETL是干什么的、字段血缘、数据从哪来、生成mapping、
   出报告、文档化、资产盘点、现状分析；源端变更、字段变了、影响分析（→影响分析）。
   "资产说明书"默认指过程视角的 asset_report.html。分不清先问用户。
@@ -18,7 +18,7 @@ description: |-
 | 用户要的是 | 入口 | 产出 |
 |------|------|------|
 | 这个资产**怎么加工的**（加工逻辑、字段血缘、mapping、技术设计文档） | `run.py analyze`，流程见下方"工作流程" | `mapping.xlsx`、`asset_report.html`、`tech_design.md` |
-| 这个资产**是什么**（一行是什么、关于哪个对象、有哪些属性） | **不在本技能**：`run.py evidence` 导出证据包，再交给 `dws-asset-ontology` 技能 | 证据包 `pack.json`；说明书 `asset_manual.md` 由本体技能产出 |
+| 这个资产**是什么**（一行是什么、关于哪个对象、有哪些属性） | **不在本技能**：交给 `dws-asset-ontology` 技能——它读本技能 /analyze 落在 `{输出目录}/_internal/knowledge_draft.json` 的知识草稿，没有就先调本技能的 /analyze | 说明书 `asset_manual.md`，由那个技能产在同一个输出目录 |
 
 其余入口：`facts` / `spec`（面向 agent 的事实包、需求 SPEC）、`analyze-chain`（资产集合目录建全图）、
 `batch`（多制品包批量）、`impact_analyzer`（影响分析，要先有 analyze 的产物）、`inspect`（只读探查
@@ -27,7 +27,7 @@ knowledge 草稿）、`field_search`（多规则组按关键字搜字段使用�
 
 用户通常怎么说——过程视角："分析这个制品包""这个表是干什么的""生成mapping""出个技术设计文档"；
 影响分析："源端字段变了，对我的资产有什么影响"；
-"这张表到底是什么（给本体/语义用）""出本体卡"：导出证据包后交给 `dws-asset-ontology`。
+"这张表到底是什么（给本体/语义用）""出资产说明书"：交给 `dws-asset-ontology`（它会先调本技能的 /analyze，再读知识草稿）。
 
 ## 依赖检查（首次执行前）
 
@@ -85,6 +85,10 @@ python {skill_dir}/run.py analyze --input {input_xlsx} --output ./output/ [--ddl
 - 交付物：`{output_dir}/mapping.xlsx`（模板 v2：13/15 列、分组、DDL 元数据）+
   `asset_report.html` + `tech_design.md`
 - 过程件：`{output_dir}/_internal/knowledge_draft.json` + `_internal/knowledge_summary.md`
+
+知识草稿是引擎产出的**完整事实**（每列的血缘、全链路标记、表达式签名，每步的全范围关联，DDL 声明的
+表结构、调度、质量规则），也是本体技能 `dws-asset-ontology` 的唯一输入：两个技能之间只隔这一个文件。
+它只承载确定性的内容——需要查数据才能知道的事不在草稿里，由下游的数据探索去做。
 
 ### Step 2（可选精修）: AI 补充业务理解后覆盖视图
 
@@ -173,23 +177,6 @@ dws-reverser 等 agent 调用用 facts 入口（目录直入、一次调用一�
 python {skill_dir}/run.py facts --dir {制品目录} --output {ts_draft.json 绝对路径}
 ```
 
-## 证据包导出（evidence）
-
-"这个资产**是什么**"不归本技能（上面的 /analyze 回答的是"怎么加工的"）。本技能只负责把制品解析成
-一份自描述的**证据包** `pack.json`，交给本体技能 `dws-asset-ontology` 去出资产说明书（语义视角）。
-证据包里只有事实：每列的来源、表达式、类型、约束、怎么被使用，以及定义性的逻辑——CASE 规则、
-聚合口径（函数、参数、分组键、过滤）、关联条件。不做任何语义判断。
-
-```bash
-ANALYZER_CALLER=agent python {skill_dir}/run.py evidence --dir {制品目录} --output ./output/
-```
-
-成功时 stdout 首行 `pack: {output}/{规则组英文名}/_internal/evidence/pack.json`——把这个路径告诉
-本体技能（`python {dws-asset-ontology 技能目录}/run.py --pack {pack.json}`）。
-退出码：0 成功 / 1 制品问题 / 2 参数错误（与 `facts` 同一范式）。
-同目录下若已有 /analyze 精修步骤写的 `_internal/knowledge_ai.md`，导出时会把它的原文嵌进证据包当"假设"——
-想带上这一层，就先把 /analyze（含精修）跑完再导出；没跑不影响。
-
 ## 命令参数
 
 ### analyzer（别名 analyze）
@@ -234,4 +221,4 @@ ANALYZER_CALLER=agent python {skill_dir}/run.py evidence --dir {制品目录} --
 - 修改 L1-L3 的任何事实数据（脚本产出）
 - 跳过脚本直接用 AI 分析 SQL
 - AI 增强时自己写 python/jq 读 knowledge_draft.json（用 `run.py inspect`）
-- 不在本技能里替本体技能干活：要"这个资产是什么"的说明书，导出证据包后交给 `dws-asset-ontology`
+- 不在本技能里替本体技能干活：要"这个资产是什么"的说明书，交给 `dws-asset-ontology`（它直接读 /analyze 落下的知识草稿）

@@ -21,14 +21,14 @@
     other          （不判）                              只留证的任意查询
 
 本技能不连库：SQL 由模型经库访问能力执行。这里不生成任何带判断的查询；
-本模块只依赖标准库，只读证据包（pack.json 由逆向技能导出，这里从不改写它）。
+本模块只依赖标准库，只读 /analyze 留下的知识草稿（从不改写它）。
 
 对外：
     build_profile_script(pack, dialect, scope)   可选基础画像脚本
     render_script_sql(script) / ensure_readonly(script)
     parse_result_text(text)                     结果文本（CSV/TSV/Markdown 表）→ [{columns, rows}]
     make_check(pack, check, fields, purpose, sql, tables, scope) → 记录条目
-    judge_checks(pack, entries)                 逐条判主张 → pack["data_evidence"]（内存里；落盘由
+    judge_checks(dossier, entries)              逐条判主张 → dossier["data_evidence"]（内存里；落盘由
                                                ontology_view.save_data_evidence 写到 side-car）
     unique_verdict / holds / actual_values      校验层问「某主张有没有数据支撑」
     mandatory_status(pack, grain_ids)           必验门：行数 + 所声明粒度键的唯一性检查成立
@@ -79,7 +79,7 @@ CHECK_CONTRACT = """# 数据检查的记录约定
 用空行隔开（基础画像的多条语句结果可以放在一个文件里一次记）。
 
 例（记一次唯一性检查；命令写成一行，SQL 里有引号不好转义时用 --sql-file）：
-    python run.py --pack …/_internal/evidence/pack.json --stage log --check unique --fields F001,F128 --purpose "客户+日期是否唯一" --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" --result-file result.txt
+    python run.py --asset-dir {资产目录} --stage log --check unique --fields F001,F128 --purpose "客户+日期是否唯一" --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" --result-file result.txt
 """
 
 _FIELD_METRIC_RE = re.compile(r"^(F\d{3})_(notnull|distinct|min|max)$", re.IGNORECASE)
@@ -209,7 +209,7 @@ def _resolve_fields(pack: dict, fields) -> list:
         key = str(x or "").strip()
         fid = key.upper() if key.upper() in by_id else by_name.get(key.lower())
         if not fid:
-            raise CheckError(f"字段 {x!r} 在证据包里不存在（可填编号 F001 或列名）")
+            raise CheckError(f"字段 {x!r} 在知识草稿里不存在（可填编号 F001 或列名）")
         if fid not in out:
             out.append(fid)
     return out
@@ -296,6 +296,19 @@ def _num(v):
         return None
 
 
+def _fact(v, numeric: bool):
+    """画像事实值：计数与数值列的最小最大转成数字，文本/日期列的最小最大保留原文。
+
+    结果可能来自库的直接返回（数字）也可能来自模型记下的结果文本（字符串），统一成同一种形态，
+    证据才不随到达方式变样。
+    """
+    if numeric:
+        n = _num(v)
+        if n is not None:
+            return int(n) if n.is_integer() else n
+    return v
+
+
 def judge_checks(pack: dict, entries: list) -> dict:
     """逐条判主张 → pack["data_evidence"]（整体重算，可重复执行）。
 
@@ -323,10 +336,13 @@ def judge_checks(pack: dict, entries: list) -> dict:
                 verdict = {"row_cnt": val}
             elif check == "profile":
                 picked = 0
+                kinds = {f["id"]: f.get("type_kind") for f in pack.get("fields") or []}
                 for key, val in row.items():
                     m = _FIELD_METRIC_RE.match(key)
                     if m:
-                        de["fields"].setdefault(m.group(1).upper(), {})[m.group(2).lower()] = val
+                        fid, metric = m.group(1).upper(), m.group(2).lower()
+                        numeric = metric in ("notnull", "distinct") or kinds.get(fid) == "number"
+                        de["fields"].setdefault(fid, {})[metric] = _fact(val, numeric)
                         picked += 1
                 verdict = {"columns_profiled": picked}
             elif check == "unique":
@@ -357,7 +373,11 @@ def judge_checks(pack: dict, entries: list) -> dict:
                 verdict = {"orphan_cnt": orphan, "holds": (orphan == 0) if orphan is not None else None}
             elif check == "recompute":
                 diff = _num(row.get("diff_cnt"))
-                verdict = {"holds": (diff == 0) if diff is not None else None, "diff_cnt": diff}
+                row_cnt = _num(row.get("row_cnt"))
+                if row_cnt is None:
+                    row_cnt = de.get("rows")
+                verdict = {"diff_cnt": diff, "row_cnt": row_cnt,
+                           "holds": (diff == 0) if diff is not None else None}
         except CheckError as ex:      # 单条坏记录不拖垮整体
             error = str(ex)
         except Exception as ex:

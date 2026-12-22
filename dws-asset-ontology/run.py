@@ -1,17 +1,20 @@
-#!/usr/bin/env python3
 """Skill script launcher（本体技能 dws-asset-ontology）。
 
 本技能零第三方依赖（只靠 Python 标准库），所以没有依赖自检；入口只有一个：
-    python run.py --pack {pack.json}
-    python run.py --pack {pack.json} --stage summary|fields|inspect|profile|log|report|validate|render
-    python run.py --stage schema            # 本体卡的结构（不用带 --pack）
-    python run.py --stage checks            # 数据检查的记录约定（不用带 --pack）
+    python run.py --asset-dir {资产目录}                     # 准备：概要 + 空骨架 + 可选画像脚本
+    python run.py --asset-dir {资产目录} --stage summary|fields|inspect|profile|log|report|validate|render
+    python run.py --stage schema            # 说明书的结构（不用带 --asset-dir）
+    python run.py --stage checks            # 数据检查的记录约定（不用带 --asset-dir）
 
-证据包不归本技能产：由逆向技能 dws-pipeline-analyzer 导出——
-    python {dws-pipeline-analyzer 技能目录}/run.py evidence --dir {制品目录} --output ./output/
-    stdout 首行 `pack: …/_internal/evidence/pack.json`，把这个路径交给 --pack。
+{资产目录} 是逆向技能 /analyze 打印的「输出目录」（交付物在根，_internal/knowledge_draft.json 在内）；
+本技能只读这份知识草稿，不解析 SQL。手头没有就先让逆向技能跑：
+    python {dws-pipeline-analyzer 技能目录}/run.py analyze --input {制品目录} --output ./output/
+从它的 stdout 读 `输出目录: …`，作为 --asset-dir。
 
-退出码：0 成功 / 1 形式校验不过或探查无结果 / 2 参数错误（含证据包缺失或形态不符）。
+产出：{资产目录}/asset_manual.md 与 asset_manual.json（说明书，与 asset_report.html 同级）；
+过程件在 {资产目录}/_internal/ontology/。
+
+退出码：0 成功 / 1 形式校验不过或探查无结果 / 2 参数错误（含资产目录下没有知识草稿、检查记录不合约）。
 """
 
 import subprocess

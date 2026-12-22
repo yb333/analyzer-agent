@@ -93,12 +93,28 @@ dws-pipeline-analyzer 最初是一个"制品包文档化工具"——读 executi
 
 引擎是**纯函数**模块：无 print、不读 args、不写文件。进度输出和文件写入由调用方负责。
 
+**知识草稿是引擎交给下游的唯一一份事实**（v1.36，2026-12-22）。`/analyze` 把 knowledge 落成
+`{资产目录}/_internal/knowledge_draft.json`；第二个技能 `dws-asset-ontology` 只读这一份，不碰制品、
+不解析 SQL。为了让草稿"就是全的"，引擎往里补了四样**确定性事实**（只增不改，`joins[]` 等既有键一个元素不动）：
+
+| 键 | 内容 | 下游拿它做什么 |
+|---|---|---|
+| `data_flow.steps[].relations[]` | 全范围关联：主查询、CTE、子查询、UNION 分支、WHERE 里的 `(+)`；别名与列名在解析时就归一 | 看"连着谁" |
+| `field_mappings.fields[].lineage_kind` / `defined_at` | 全链路标记：pass_through 直取 / derived 有加工 / constant 常量变量 / unknown；有加工的在每一步定义 | 判断一列的含义是借来的还是在这里定义的 |
+| `field_mappings.fields[].signature` | 表达式结构签名（解析时由语法树直接算，与文本版 `expression_signature` 一致） | 聚同形的列 |
+| `data_flow.tables[].ddl` | DDL **声明**的表结构：字段类型/注释/可空/默认值，DDL 写了才有的主键/唯一键/分区/分布键；没有 DDL 的表不挂这个键 | 约束、可空、按分区取数 |
+
+**决定（用户定调）：知识草稿只承载确定性的内容——引擎追到、拼到的，以及 DDL 里承载的。**
+主键、唯一键在 DDL 里常常不显式声明，草稿不替它猜；需要查数据才能知道的事（粒度是否真的唯一、
+取值分布）放到语义模型里由数据探索回答。原来只在内存 `table_catalog` 里的 DDL 结构因此挂进草稿
+（`data_flow.tables[].ddl`）；实体视角的汇总 `asset_profile` 仍是规划中的投影，建在同一批事实上。
+
 ### 4.2 对外接口
 
 | 函数 | 输入 | 输出 | 视角 |
 |------|------|------|------|
 | `analyze_pipeline()` | rules, target_fields, group_variables, dialect | (knowledge, parsed_map) | 过程：怎么加工 |
-| `build_table_catalog()` | ddl_dir / ddl文本, 表名清单 | table_catalog | 实体：表结构 |
+| `build_table_catalog()` | ddl_dir / ddl文本, 表名清单 | table_catalog（v1.36 起同时挂进草稿的 `data_flow.tables[].ddl`） | 实体：表结构 |
 | `build_asset_profile()` | knowledge, raw, catalog | asset_profile | 实体：资产全貌 |
 | `build_reverse_index()` | knowledge | {源表.字段 → 影响项} | 查询：反向血缘 |
 
@@ -118,7 +134,9 @@ knowledge = {
 }
 ```
 
-knowledge 的结构已经成熟（200+ 测试覆盖），**不往里塞实体信息**，避免破坏稳定性。实体维度的信息由 asset_profile 承担。
+knowledge 的结构已经成熟（200+ 测试覆盖），**既有键只增不改**（四视图、facts、SPEC 按位置读它们）。
+DDL 声明的表结构作为事实挂进来（§4.1）；跨资产的实体、对象之间的关联这类实体维度信息不往里塞，
+实体视角的汇总仍由规划中的 asset_profile 承担。
 
 ### 4.4 asset_profile 的定位（实体视角，新增）
 
@@ -436,31 +454,34 @@ dws-pipeline-analyzer/
 │   ├── view_generator.py 文档化渲染
 │   ├── field_search.py   字段检索（复用engine）
 │   ├── impact_analyzer.py 关联影响分析
-│   ├── evidence.py      ★ 证据包导出入口 run.py evidence（逆向技能交给本体技能的唯一契约；
-│   │                     与 facts 同一范式：目录直入、一次调用一次交卷、stdout `pack:` 定位行）
-│   ├── evidence_pack.py   证据包投影（schema 0.2；每列事实 + 定义性逻辑：CASE 规则、聚合口径、
-│   │                     聚合范围、条件原子、关联条件。只装配事实，SQL 结构提取走 engine 的
-│   │                     纯 AST 函数 extract_*；族/骨架/行类型只作线索）
+│   ├── draft_inspect.py  run.py inspect：知识草稿的只读探查入口 + 结构字典（DRAFT_SCHEMA 锁）
 ├── vendor/ts_draft/      消费方 ts 草稿契约交付包 vendor（权威在消费方，方向与 asset_facts 相反；
 │                         test_vendor_sync 指纹联锁）
 ├── run.py                脚本调度器（dispatch到references/*.py）
 
-dws-asset-ontology/       ★ 第二个技能：资产本体（回答「这个资产是什么」，出资产说明书·语义视角）
-├── SKILL.md              触发条件 + 入口路由（描述 ≤500 字符：dsh 技能目录只渲染前 500）
-├── run.py                入口：run.py --pack {pack.json} --stage …（零第三方依赖，无依赖自检）
+dws-asset-ontology/       ★ 第二个技能：资产本体（回答「这个资产是什么」，端到端出资产说明书·语义视角）
+├── SKILL.md              触发条件 + 端到端过程与逻辑（七步、分工、硬规则、DDL 没声明主键时怎么办；
+│                         描述 ≤500 字符：dsh 技能目录只渲染前 500）
+├── run.py                入口：run.py --asset-dir {资产目录} --stage …（零第三方依赖，无依赖自检）
 ├── references/
 │   ├── ontology.py        CLI（prepare/summary/fields/inspect/profile/schema/checks/log/report/
 │   │                     validate/render）
-│   ├── ontology_view.py   看证据：证据包加载与校验、只读契约、概要/字段清单/探查的渲染
-│   ├── ontology_checks.py 查数据：可选基础画像、检查记录、按别名判主张、必验门
-│   ├── ontology_card.py   本体卡：空骨架/六条形式校验/状态/Markdown 渲染（卡由模型从头写）
-│   └── ontology_workflow.md 模型流程文档（平台无关，不依赖斜杠命令）
+│   ├── ontology_view.py   看证据：只读知识草稿、组卷（每列的事实拼到一起）、线索（族候选/角色/身份/
+│   │                     行类型）、概要/字段清单/探查的渲染
+│   ├── ontology_manual.py 资产说明书：结构说明（schema 1.0）、空骨架、六条形式校验、状态、补全逐列
+│   │                     明细、Markdown 渲染（说明书由模型从头写）
+│   └── ontology_checks.py 查数据：可选基础画像、检查记录、按别名判主张、必验门
 
-两个技能的边界（v1.35 起拆开）：
-  dws-pipeline-analyzer（引擎，过程视角）──run.py evidence──> {资产目录}/_internal/evidence/pack.json
-  dws-asset-ontology（零依赖，语义视角）<--run.py --pack------  pack.json 只读；本体的可变状态
-  （数据检查记录）写在同目录的 data_evidence.json。两边各自独立安装，互相不 import。
-  分工原则：确定性动作与能准确反映现状的交给脚本，判断归模型。
+两个技能的边界（v1.36 起只隔一个知识草稿）：
+  dws-pipeline-analyzer（引擎，过程视角）──/analyze──> {资产目录}/_internal/knowledge_draft.json
+  dws-asset-ontology（零依赖，语义视角）<--run.py --asset-dir {资产目录}--  知识草稿只读；本体的
+  可变状态（manual.json、data_log.jsonl、data_evidence.json、verification_report.md）写在
+  {资产目录}/_internal/ontology/；说明书 asset_manual.md|.json 落在资产目录根，与 asset_report.html 同级。
+  两边各自独立安装，互相不 import。本体技能被触发一次负责到底：没有草稿就先调逆向技能的 /analyze。
+  分工：引擎负责追和拼（单一真相），工具只从草稿里选取和呈现，模型负责读懂和解释、自己写 SQL 查数据——
+  确定性动作与能准确反映现状的交给脚本，判断归模型；任务层不解析 SQL。
+  教训（v1.35 的证据包）：拿到引擎产出后又从 SQL 原文重做一遍解析，真实资产上出 KeyError、丢子查询
+  JOIN——违反"引擎单一真相"。v1.36 删掉证据包，草稿缺的事实由引擎补（§4.1 四样）。
 
 commands/（每个command = 一个完整任务工作流）
 ├── analyze.md            资产文档化工作流
@@ -528,7 +549,7 @@ commands/（每个command = 一个完整任务工作流）
 |------|------|------|
 | engine 边界 | 模块级（engine.py），含数据类 | 数据类是引擎领域模型，应随引擎走 |
 | 现有 import | re-export 兼容层 | 零回归，过渡期安全 |
-| knowledge 定位 | 过程视角，不膨胀 | 结构已成熟，实体信息由 asset_profile 承担 |
+| knowledge 定位 | 过程视角，既有键只增不改 | 结构已成熟；DDL 声明的结构作为事实挂进来（v1.36），实体视角的汇总仍由规划中的 asset_profile 承担 |
 | 全貌结构 | asset_profile 独立于 knowledge | 过程视角与实体视角分离，互不污染 |
 | 业务背景 | 不进引擎 | 语义增强，非确定性解析产物 |
 | 批量 | 编排层，一期不做 | 单资产做好后水到渠成 |
@@ -560,6 +581,9 @@ commands/（每个command = 一个完整任务工作流）
 | 输入装配层（inputs.py） | 源发现与装配独立成模块，main 只做 CLI 分发（v1.8） | 装配策略散在 main 是耦合生成机制；analyzer 2536→1694 行，行为零变（golden 26 case 护住） |
 | excel 三件套收拢 | excel_utils.py 唯一定义，analyzer/impact 旧名 re-export | 第 3 份复制（DQ/LTS excel loader）发生前收口 |
 | 场景耦合防线 | context_out 始终导出、装配层持有；契约纪律只在投影层 | 引擎接口不出现"谁在用"；docs/13 §四三条守则 |
+| 资产语义模型（本体方向） | 独立技能 dws-asset-ontology，只读知识草稿，模型当分析师（v1.36） | 语义产出几乎全靠模型；引擎负责追和拼，任务层不重新解析 SQL。v1.35 的证据包（拿到引擎产出后又从 SQL 原文重做一遍）在真实资产上出 KeyError、丢子查询 JOIN，已删 |
+| 知识草稿的边界 | 只承载确定性的内容：引擎追到、拼到的 + DDL 里承载的 | 主键/唯一键常不在 DDL 显式声明，草稿不猜；需要数据探索才知道的放语义模型里做 |
+| 资产说明书 v1 | manual.json 底层结构化 + Markdown 可视化；五个要素（一行是什么 / 取数规则 / 列目录按族 / 度量口径 / 矛盾）；每条信息带依据与确认程度；没有待确认清单，只有矛盾才提醒 | 信息只要全，谁看都可以；终极场景是别的模型据此写 SQL 答问；输入的事实稳定，产出就是确定的 |
 
 ---
 

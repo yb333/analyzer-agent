@@ -31,8 +31,13 @@ def _sqlite_type(ddl_type: str) -> str:
     return "TEXT"
 
 
+PRODUCTS = ("dep", "wea", "fnd", "loa", "ins", "bon")
+
+
 def _row(cust: int, day: str, rnd: random.Random) -> dict:
     r = {}
+    # 当期各产品余额先生成，总余额取其和——与 tot_bal 的表达式（当期余额求和）一致
+    bal_cur = {p: float(1000 * (1 + cust % 500) + rnd.randint(0, 99)) for p in PRODUCTS}
     for c in _build.final_columns():
         n, t = c["name"], c["type"]
         if n == "cust_id":
@@ -79,6 +84,10 @@ def _row(cust: int, day: str, rnd: random.Random) -> dict:
             v = "DWS_EDW"
         elif _sqlite_type(t) == "INTEGER":
             v = 1 + cust % 30
+        elif n.endswith("_bal_cur"):
+            v = bal_cur[n[:-len("_bal_cur")]]
+        elif n == "tot_bal":
+            v = round(sum(bal_cur.values()), 2)
         elif _sqlite_type(t) == "REAL":
             v = float(1000 * (1 + cust % 500) + rnd.randint(0, 99))
         else:
@@ -156,10 +165,6 @@ MODEL_CHECKS = [
     {"check": "unique", "fields": ["cert_no", "data_date"],
      "purpose": "同一日期下证件号唯一吗（质量规则 DQ_0002 的声明）",
      "sql": "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cert_no, data_date FROM dws.dwb_cust_asset_d) t"},
-    {"check": "values", "fields": ["cust_type_name"],
-     "purpose": "客户类型名称的实际取值（核对逻辑里的 个人/企业/未知）",
-     "sql": "SELECT cust_type_name AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
-            "GROUP BY cust_type_name ORDER BY n DESC"},
     {"check": "values", "fields": ["cust_lvl"],
      "purpose": "客户等级是按阈值分的，看实际取值有哪些",
      "sql": "SELECT cust_lvl AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d GROUP BY cust_lvl ORDER BY n DESC"},
@@ -175,8 +180,22 @@ MODEL_CHECKS = [
      "purpose": "每个区域编码都能在区域维表里找到吗",
      "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_cust_asset_d t "
             "LEFT JOIN ods.dim_region r ON t.region_id = r.region_id WHERE r.region_id IS NULL"},
+    {"check": "values", "fields": ["cust_type_name"],
+     "purpose": "客户类型名称的实际取值（核对逻辑里的 个人/企业/未知）",
+     "sql": "SELECT cust_type_name AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
+            "GROUP BY cust_type_name ORDER BY n DESC"},
+    {"check": "recompute", "fields": ["tot_bal"],
+     "purpose": "总余额是不是当期各产品余额之和（度量的定义按存量重算一遍）",
+     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN ABS(tot_bal - (dep_bal_cur + wea_bal_cur + fnd_bal_cur "
+            "+ loa_bal_cur + ins_bal_cur + bon_bal_cur)) > 0.005 THEN 1 ELSE 0 END) AS diff_cnt "
+            "FROM dws.dwb_cust_asset_d"},
+    {"check": "recompute", "fields": ["cust_type_name"],
+     "purpose": "按表达式重算客户类型名称，与存量一致吗",
+     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN CASE WHEN cust_type = 'P' THEN '个人' "
+            "WHEN cust_type = 'C' THEN '企业' ELSE '未知' END <> cust_type_name THEN 1 ELSE 0 END) AS diff_cnt "
+            "FROM dws.dwb_cust_asset_d"},
     {"check": "other", "fields": [],
-     "purpose": "留证：各区域等级分布（给待裁决里「等级是否与区域相关」作材料）",
+     "purpose": "各区域等级分布（看客户等级与区域是否有关，给「变化轴」的描述作材料）",
      "sql": "SELECT region_lvl AS lvl, cust_lvl AS lvl2, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
             "GROUP BY region_lvl, cust_lvl ORDER BY n DESC"},
 ]
