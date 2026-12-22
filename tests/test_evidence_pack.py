@@ -352,3 +352,41 @@ class TestDefinitionalFacts:
         assert all(r["other_conditions"] == [] for r in ep.build_pack(_core(src))["relations"])
         assert ep._other_conditions("a.id = b.id AND a.amt > b.amt AND 1=1",
                                     [("a.id", "b.id")]) == ["a.amt > b.amt"]
+
+
+class TestColumnNameNormalization:
+    """真实资产的 SQL 里列名大小写、引号、别名写法不统一：查表前必须先归一。
+
+    用户内网实测踩到的 KeyError：关联条件拆出的列名直接拿去查 name_to_id——判断用的是小写名、
+    取值用的是原始名，`ON a.CUST_ID = c.CUST_ID` 一到就崩。
+    """
+
+    def _pack(self, tmp_path, query_sql):
+        sys.path.insert(0, str(PROJECT_ROOT / "tests" / "fixtures" / "analyzer"))
+        from _build_xlsx import build_xlsx
+        d = tmp_path / "case"
+        d.mkdir()
+        build_xlsx(str(d / "execution_tasks.xlsx"), rules=[{
+            "rule_code": "UR001", "rule_type": 1, "exec_sequence": 1,
+            "target_schema": "dws", "target_table": "dwb_mix_f", "delete_mode": "1",
+            "query_sql": query_sql, "rule_group_code": "GR001", "rule_group_en": "DWB_MIX_F",
+            "rule_name": "r"}])
+        return ep.build_pack(_core(d))
+
+    def test_mixed_case_join_columns_and_aliases(self, tmp_path):
+        pack = self._pack(tmp_path, "SELECT A.Cust_ID AS cust_id, B.Region_Name AS region_name "
+                                    "FROM ods.cust_t A INNER JOIN ods.region_t B ON A.CUST_ID = B.Cust_ID")
+        rel = pack["relations"][0]
+        cust_id = next(f["id"] for f in pack["fields"] if f["name"] == "cust_id")
+        assert rel["left"] == {"table": "ods.cust_t", "field": "cust_id"}
+        assert rel["right"] == {"table": "ods.region_t", "field": "cust_id"}
+        assert rel["carried_field_ids"] == [cust_id]            # 落到目标表的是 cust_id 这列
+
+    def test_quoted_join_columns(self, tmp_path):
+        pack = self._pack(tmp_path, 'SELECT a."Cust_ID" AS cust_id FROM ods.cust_t a '
+                                    'INNER JOIN ods.region_t b ON a."CUST_ID" = b.Cust_ID')
+        assert pack["relations"][0]["carried_field_ids"] == [pack["fields"][0]["id"]]
+        assert pack["relations"][0]["left"]["field"] == "cust_id"
+
+    def test_bare_helper(self):
+        assert [ep._bare(x) for x in ("CUST_ID", ' "Cust_ID" ', "`cust_id`", "cust_id")] == ["cust_id"] * 4

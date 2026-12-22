@@ -97,6 +97,15 @@ def _norm(name: str) -> str:
     return str(name or "").strip().lower()
 
 
+def _bare(name: str) -> str:
+    """列名 / 别名 → 查表键：小写、去空白、去引号。
+
+    SQL 里的写法不统一：CUST_ID / "Cust_ID" / `cust_id` 都是同一列。凡是拿 SQL 文本里拆出来的
+    名字去查表，都要先过这里——只小写不去引号的话，带引号的列名会静默查不到。
+    """
+    return _norm(name).strip('"`[]')
+
+
 def _tokens(name: str) -> list:
     return [t for t in _norm(name).split("_") if t]
 
@@ -211,12 +220,12 @@ def build_pack(core: dict, prior_understanding: str = "",
     join_key_names = set()
     for s in df_steps.values():
         for u in s.get("join_usage") or []:
-            usage[_norm(u.get("field"))]["join"] += 1
-            join_key_names.add(_norm(u.get("field")))
+            usage[_bare(u.get("field"))]["join"] += 1
+            join_key_names.add(_bare(u.get("field")))
         for u in s.get("where_usage") or []:
-            usage[_norm(u.get("field"))]["where"] += 1
+            usage[_bare(u.get("field"))]["where"] += 1
         for u in s.get("groupby_usage") or []:
-            usage[_norm(u.get("field"))]["group_by"] += 1
+            usage[_bare(u.get("field"))]["group_by"] += 1
 
     scopes = _build_scopes(df_steps)
     cte_names = {sid: {c.get("name") for c in s.get("ctes") or []} for sid, s in df_steps.items()}
@@ -268,7 +277,7 @@ def build_pack(core: dict, prior_understanding: str = "",
             "audit_like": False,
         }
         rec["type_kind"] = type_kind(rec["type"])
-        rec["is_partition"] = name in {c.lower() for c in (props.get("partition_columns") or [])}
+        rec["is_partition"] = name in {_bare(c) for c in (props.get("partition_columns") or [])}
         rec["role_hint"] = naming_role_hint(name, expr)
         rec["case_rules"] = extract_case_rules(expr) or None
         rec["aggregates"] = _aggregate_scope(lin, expr, f.get("producing_step"), cte_names)
@@ -364,7 +373,7 @@ def build_pack(core: dict, prior_understanding: str = "",
         identity[tuple(pk)]["bases"].add("pk")
         identity[tuple(pk)]["sources"].add("DDL 主键")
     for uk in props.get("unique_keys") or []:
-        cols = tuple(sorted(c for c in uk if c in by_name))
+        cols = tuple(sorted(c for c in (_bare(x) for x in uk) if c in by_name))
         if cols and cols != tuple(pk):
             identity[cols]["bases"].add("unique")
             identity[cols]["sources"].add("DDL 唯一键")
@@ -372,7 +381,7 @@ def build_pack(core: dict, prior_understanding: str = "",
         if not any(h in str(d.get("rule_name") or "") for h in _PK_NAME_HINTS):
             continue
         cols = _dq_unique_columns(str(d.get("sql") or ""))
-        cols = tuple(sorted({c.lower() for c in (cols or []) if c.lower() in by_name}))
+        cols = tuple(sorted({_bare(c) for c in (cols or []) if _bare(c) in by_name}))
         if cols:
             identity[cols]["bases"].add("dq_unique")
             identity[cols]["sources"].add(f"质量规则 {d.get('rule_number')}")
@@ -381,19 +390,19 @@ def build_pack(core: dict, prior_understanding: str = "",
         if str(step.get("delete_mode") or "") == "6":
             plan, _, _ = build_write_plan(step, str(df_steps[sid].get("raw_sql") or ""))
             # MERGE ON 两侧都是同名键（T.cust_id = T1.cust_id），落到目标表是同一列——去重
-            cols = tuple(sorted({c.split(".")[-1].lower()
+            cols = tuple(sorted({_bare(c.split(".")[-1])
                                  for c in (plan.get("condition_columns") or [])} & set(by_name)))
             if cols:
                 identity[cols]["bases"].add("merge_on")
                 identity[cols]["sources"].add("MERGE ON")
     for r in fields:
         for w in r["windows"]:
-            cols = tuple(sorted({c for c in w.get("partition_by") or [] if c in by_name}))
+            cols = tuple(sorted({_bare(c) for c in w.get("partition_by") or [] if _bare(c) in by_name}))
             if cols:
                 identity[cols]["bases"].add("window_partition")
                 identity[cols]["sources"].add(f"窗口分区列（{r['name']}）")
     for sid in final_step_ids:
-        gb = {_norm(u.get("field")) for u in df_steps[sid].get("groupby_usage") or []}
+        gb = {_bare(u.get("field")) for u in df_steps[sid].get("groupby_usage") or []}
         gb = tuple(sorted(c for c in gb if c and c in by_name))
         if gb:
             identity[gb]["bases"].add("group_by")
@@ -433,7 +442,8 @@ def build_pack(core: dict, prior_understanding: str = "",
     relations = []
     for sid in sorted(df_steps):
         s = df_steps[sid]
-        alias_table = {j.get("alias"): _norm(j.get("source_table"))
+        # 别名在引擎里按原文保留（FROM ods.t A 的别名是 "A"），条件里却可能写 a——查表前归一
+        alias_table = {_bare(j.get("alias")): _norm(j.get("source_table"))
                        for j in s.get("joins") or [] if j.get("alias")}
         for j in s.get("joins") or []:
             cond = j.get("join_condition") or ""
@@ -443,13 +453,14 @@ def build_pack(core: dict, prior_understanding: str = "",
             for left, right in pairs:
                 la, lf = left.rsplit(".", 1) if "." in left else ("", left)
                 ra, rf = right.rsplit(".", 1) if "." in right else ("", right)
+                la, lf, ra, rf = _bare(la), _bare(lf), _bare(ra), _bare(rf)
                 relations.append({
                     "step_id": sid, "join_type": j.get("join_type"), "condition": cond,
-                    "left": {"table": alias_table.get(la, la), "field": _norm(lf)},
-                    "right": {"table": alias_table.get(ra, ra), "field": _norm(rf)},
+                    "left": {"table": alias_table.get(la, la), "field": lf},
+                    "right": {"table": alias_table.get(ra, ra), "field": rf},
                     # 落到目标表的字段（模型据此判断这条关联是否被资产携带）
                     "carried_field_ids": sorted({name_to_id[x] for x in (lf, rf)
-                                                 if _norm(x) in name_to_id}),
+                                                 if x in name_to_id}),
                     "other_conditions": _other_conditions(cond, pairs),
                 })
 
