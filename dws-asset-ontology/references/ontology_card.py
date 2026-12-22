@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""semantic_card —— 本体卡（资产说明书·语义视角 的语义层）。
+"""ontology_card —— 本体卡（资产说明书·语义视角 的语义层；本体技能里「写」的这一侧）。
 
 卡由**模型从头写**：怎么归族、每列是什么角色、一行是什么、关于哪个对象，都是模型的判断。
 工具不替它搭架子，只做三件事：
@@ -27,8 +27,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from semantic_verify import (CHECK_LABELS, actual_values, field_flags, holds,
-                             mandatory_status, unique_verdict)
+from ontology_checks import (CHECK_LABELS, actual_values, field_flags, holds,
+                            mandatory_status, unique_verdict)
 
 CARD_SCHEMA_VERSION = "0.2"
 
@@ -63,7 +63,7 @@ def card_schema_doc() -> str:
     confs = "、".join(f"{k}（{v}）" for k, v in CONFIRMATION_LABELS.items())
     return f"""# 本体卡结构（schema_version {CARD_SCHEMA_VERSION}）
 
-一张资产一张卡，JSON 对象，由你从头写（`--stage pack` 会落一份空骨架 `card_skeleton.json`，
+一张资产一张卡，JSON 对象，由你从头写（`--stage prepare` 会落一份空骨架 `card_skeleton.json`，
 另存为 `card.json` 再填）。顶层字段：
 
 | 字段 | 必填 | 形态 | 说明 |

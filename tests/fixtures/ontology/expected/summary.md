@@ -26,16 +26,35 @@
 - step_1 INNER JOIN：a.cust_id = c.cust_id（ods.ods_acct_balance_di ↔ ods.ods_cust_info_di；落到目标表的列：cust_id）
 - step_2 INNER JOIN：t.region_id = r.region_id（dws.tmp_cust_asset_detail ↔ ods.dim_region；落到目标表的列：region_id）
 - step_2 过滤条件：t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')
+  - 条件原子：t.stat_cycle IN (CUR, M1, M3, M12)
 
-## 取值映射（事实：CASE 的字面量对）
-- cust_type_name（F005）：判断列 cust_type；P→个人，C→企业；否则→未知
-- is_hold_dep_12m（F113）：判断列 prod_code；DEP→1；否则→0
-- is_hold_wea_12m（F114）：判断列 prod_code；WEA→1；否则→0
-- is_hold_fnd_12m（F115）：判断列 prod_code；FND→1；否则→0
-- is_hold_loa_12m（F116）：判断列 prod_code；LOA→1；否则→0
-- is_hold_ins_12m（F117）：判断列 prod_code；INS→1；否则→0
-- is_hold_bon_12m（F118）：判断列 prod_code；BON→1；否则→0
-- is_risk_cust（F120）：判断列 risk_flag；1→Y；否则→N
+## CASE 规则（事实）
+- cust_type_name（F005）：WHEN t.cust_type（外包 MAX） = P → 个人；WHEN t.cust_type（外包 MAX） = C → 企业；否则 → 未知
+- is_hold_dep（F107）：WHEN t.stat_cycle = CUR AND t.prod_code = DEP → 1；否则 → 0
+- is_hold_wea（F108）：WHEN t.stat_cycle = CUR AND t.prod_code = WEA → 1；否则 → 0
+- is_hold_fnd（F109）：WHEN t.stat_cycle = CUR AND t.prod_code = FND → 1；否则 → 0
+- is_hold_loa（F110）：WHEN t.stat_cycle = CUR AND t.prod_code = LOA → 1；否则 → 0
+- is_hold_ins（F111）：WHEN t.stat_cycle = CUR AND t.prod_code = INS → 1；否则 → 0
+- is_hold_bon（F112）：WHEN t.stat_cycle = CUR AND t.prod_code = BON → 1；否则 → 0
+- is_hold_dep_12m（F113）：WHEN t.prod_code = DEP → 1；否则 → 0
+- is_hold_wea_12m（F114）：WHEN t.prod_code = WEA → 1；否则 → 0
+- is_hold_fnd_12m（F115）：WHEN t.prod_code = FND → 1；否则 → 0
+- is_hold_loa_12m（F116）：WHEN t.prod_code = LOA → 1；否则 → 0
+- is_hold_ins_12m（F117）：WHEN t.prod_code = INS → 1；否则 → 0
+- is_hold_bon_12m（F118）：WHEN t.prod_code = BON → 1；否则 → 0
+- cust_lvl（F119）：WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 5000000 → A；WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 1000000 → B；WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) > 0 → C；否则 → D；【规则不完整，以表达式原文为准】
+- is_risk_cust（F120）：WHEN t.risk_flag = 1 → Y；否则 → N
+- 另有 99 列是「条件取值」形态（THEN 是列或表达式，常见于行转列）：例 dep_bal_cur：WHEN t.stat_cycle = CUR AND t.prod_code = DEP 取 t.balance；否则 → 0
+
+## 聚合口径（事实）
+- 范围 `step_2`：步骤 2 主查询｜分组键：t.cust_id, t.region_id, r.region_name, r.region_lvl｜过滤：t.stat_cycle IN (CUR, M1, M3, M12)
+- SUM：27 列（范围 `step_2`）——参数都是表达式，例 SUM(CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'DEP' THEN t.balance ELSE 0 END) → dep_bal_cur、SUM(CASE WHEN t.stat_cycle = 'M1' AND t.prod_code = 'DEP' THEN t.balance ELSE 0 END) → dep_bal_m1
+- COUNT DISTINCT：25 列（范围 `step_2`）——参数是单列的 1 列：COUNT(DISTINCT t.acct_id) → acct_cnt；参数是表达式的 24 列，例 COUNT(DISTINCT CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'DEP' THEN t.acct_id END) → dep_cnt_cur、COUNT(DISTINCT CASE WHEN t.stat_cycle = 'M1' AND t.prod_code = 'DEP' THEN t.acct_id END) → dep_cnt_m1
+- AVG：24 列（范围 `step_2`）——参数都是表达式，例 AVG(CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'DEP' THEN t.balance END) → dep_avg_cur、AVG(CASE WHEN t.stat_cycle = 'M1' AND t.prod_code = 'DEP' THEN t.balance END) → dep_avg_m1
+- COUNT：24 列（范围 `step_2`）——参数都是表达式，例 COUNT(CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'DEP' THEN t.acct_id END) → dep_txn_cur、COUNT(CASE WHEN t.stat_cycle = 'M1' AND t.prod_code = 'DEP' THEN t.acct_id END) → dep_txn_m1
+- MAX：21 列（范围 `step_2`）——参数是单列的 8 列：MAX(t.cust_name) → cust_name、MAX(t.cust_type) → cust_type、MAX(t.cust_type) → cust_type_name、MAX(t.cert_no) → cert_no、MAX(t.branch_id) → branch_id、MAX(t.last_txn_date) → last_txn_date、MAX(t.mobile) → contact_phone、MAX(t.home_phone) → contact_phone；参数是表达式的 13 列，例 MAX(CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'DEP' THEN '1' ELSE '0' END) → is_hold_dep、MAX(CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'WEA' THEN '1' ELSE '0' END) → is_hold_wea
+- MIN：2 列（范围 `step_2`）——MIN(t.join_date) → join_date、MIN(t.first_txn_date) → first_txn_date
+- 窗口聚合 SUM：1 列（范围 `step_2`）——参数都是表达式，例 SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) OVER (…) → bal_rank_in_region
 
 ## 窗口函数（事实）
 - bal_rank_in_region（F123）：rank OVER (PARTITION BY region_id)

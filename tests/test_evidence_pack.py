@@ -1,14 +1,15 @@
-"""语义证据包（semantic_evidence.build_pack）测试。
+"""证据包（evidence_pack.build_pack——逆向技能交给本体技能的契约，schema 0.2）测试。
 
 在本地合成资产 DWB_CUST_ASSET_D（132 列宽表 + DDL + DQ + LTS）上验证：
 - 六维证据逐列齐备、编号稳定
 - 族：叉乘列成族（三依据坐实）、借来的属性块（同源+同形）、成员互斥
 - 骨架候选：身份候选的双依据坐实与超集剪枝、行类型线索、时间/引用/技术列
 - 关联、约束、资格；无 DDL 时的降级
-- 概要与探查
+- 定义性事实：聚合口径、聚合范围、CASE 规则、条件原子、关联里的非等值条件
+（概要与探查的渲染归 test_ontology_view.py——那是本体技能的事）
 
 运行:
-    pytest tests/test_semantic_evidence.py -v
+    pytest tests/test_evidence_pack.py -v
 """
 
 import shutil
@@ -19,11 +20,13 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ANALYZER_REF = PROJECT_ROOT / "dws-pipeline-analyzer" / "references"
-SEM_FIX = PROJECT_ROOT / "tests" / "fixtures" / "semantic"
+ONTOLOGY_REF = PROJECT_ROOT / "dws-asset-ontology" / "references"
+ONT_FIX = PROJECT_ROOT / "tests" / "fixtures" / "ontology"
 sys.path.insert(0, str(ANALYZER_REF))
-sys.path.insert(0, str(SEM_FIX))
+sys.path.insert(0, str(ONTOLOGY_REF))
+sys.path.insert(0, str(ONT_FIX))
 
-import semantic_evidence as ev  # noqa: E402
+import evidence_pack as ep  # noqa: E402
 from _golden import build_pack  # noqa: E402
 
 
@@ -38,7 +41,7 @@ def _fam_by_infix(pack, infix):
 
 class TestPackShape:
     def test_schema_and_ids(self, pack):
-        assert pack["schema_version"] == ev.PACK_SCHEMA_VERSION
+        assert pack["schema_version"] == ep.PACK_SCHEMA_VERSION
         ids = [f["id"] for f in pack["fields"]]
         assert ids == [f"F{i:03d}" for i in range(1, len(ids) + 1)]
         assert len(ids) == 132
@@ -198,18 +201,21 @@ class TestAssetRelationsConstraints:
         assert c["dq"][0]["unique_columns"] == ["cust_id", "data_date"]
         assert "unique_columns" not in c["dq"][2]
         assert pack["qualifiers"] == [{"step_id": "step_2",
-                                       "predicates": ["t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')"]}]
+                                "predicates": ["t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')"],
+                                "atoms": [{"column": "t.stat_cycle", "op": "IN",
+                                           "value": "CUR, M1, M3, M12", "value_kind": "list",
+                                           "raw": "t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')"}]}]
 
 
 class TestNoDdl:
     def test_degrades_without_ddl(self, tmp_path):
-        src = SEM_FIX / "dwb_cust_asset_d"
+        src = ONT_FIX / "dwb_cust_asset_d"
         dst = tmp_path / "no_ddl"
         dst.mkdir()
         for f in src.iterdir():
             if f.suffix == ".xlsx":
                 shutil.copy(f, dst / f.name)
-        with_pack = ev.build_pack(_core(dst))
+        with_pack = ep.build_pack(_core(dst))
         assert with_pack["constraints"]["ddl_present"] is False
         assert len(with_pack["fields"]) == 132
         assert all(f["type"] == "" or f["type"] for f in with_pack["fields"])   # 回退到制品包登记的类型
@@ -230,7 +236,7 @@ def _core(dir_path):
 
     from pipeline_core import run_from_dir
     with contextlib.redirect_stdout(io.StringIO()):
-        return run_from_dir(str(dir_path), include_dq=True, channel="semantic")
+        return run_from_dir(str(dir_path), include_dq=True, channel="evidence")
 
 
 class TestNamingHints:
@@ -241,7 +247,7 @@ class TestNamingHints:
         ("unique_flag", "flag"), ("tot_bal_cur", "measure"), ("whatever", ""),
     ])
     def test_role_hints(self, name, expected):
-        assert ev.naming_role_hint(name) == expected
+        assert ep.naming_role_hint(name) == expected
 
     @pytest.mark.parametrize("type_str,expected", [
         ("VARCHAR(64)", "string"), ("CHAR(1)", "char1"), ("NUMBER(10)", "number"),
@@ -249,78 +255,100 @@ class TestNamingHints:
         ("TIMESTAMP", "datetime"), ("INTEGER", "number"), ("BLOB", "binary"), ("", ""),
     ])
     def test_type_kind(self, type_str, expected):
-        assert ev.type_kind(type_str) == expected
+        assert ep.type_kind(type_str) == expected
 
 
-class TestSummary:
-    def test_facts_first_then_hints(self, pack):
-        md = ev.render_summary(pack)
-        for head in ("## 资产（事实）", "## 列的构成（事实）", "## 键与约束（事实）",
-                     "## 关联与资格（事实）", "## 取值映射（事实：CASE 的字面量对）",
-                     "## 工具线索（仅供参考"):
-            assert head in md, head
-        assert md.index("## 键与约束（事实）") < md.index("## 工具线索")      # 事实在前，线索在后
-        assert md.count("\n") <= 300
+class TestPackContract:
+    """逆向技能交出去的东西：自描述、不带本体的可变状态。"""
 
-    def test_facts_lines(self, pack):
-        md = ev.render_summary(pack)
-        assert "- 目标表：`dws.dwb_cust_asset_d`（客户资产日表）" in md
-        assert "按转换类型：直取 4 · 聚合/透视 122 · 窗口 1 · 常量/变量 5" in md
-        assert "ods.ods_acct_balance_di（117 列）" in md and "常量/变量（5 列）" in md
-        assert "- 出现在关联条件里的列：cust_id, region_id" in md
-        assert "data_src='DWS_EDW'" in md
-        assert "DDL 主键：cust_id, data_date｜唯一键：(cert_no, data_date)｜非空列：cust_id, data_date, region_id" in md
-        assert "step_2 过滤条件：t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')" in md
-        assert "cust_type_name（F005）：判断列 cust_type；P→个人，C→企业；否则→未知" in md
-        assert "is_risk_cust（F120）：判断列 risk_flag；1→Y；否则→N" in md
-        assert "bal_rank_in_region（F123）：rank OVER (PARTITION BY region_id ORDER BY " not in md
-        assert "还没有记录数据检查" in md
+    def _exported(self, **kw):
+        return ep.build_pack(_core(ONT_FIX / "dwb_cust_asset_d"), **kw)
 
-    def test_hints_are_labelled_as_hints(self, pack):
-        md = ev.render_summary(pack)
-        hints = md[md.index("## 工具线索"):]
-        assert "由你判断" in hints and "仅供参考" in hints
-        assert "行类型线索：observation" in hints
-        assert "被键/分组/窗口点名的列 [cust_id, data_date]：质量规则唯一检查、DDL 主键" in hints
-        assert "族候选 8 个" in hints and "G02：24 列，同源+同形+同名形态，固定词 bal" in hints
+    def test_exported_shape(self):
+        exported = self._exported()
+        assert exported["schema_version"] == "0.2" == ep.PACK_SCHEMA_VERSION
+        assert list(exported) == ["schema_version", "generated_at", "provenance", "vocab", "asset",
+                                  "fields", "families", "skeleton", "relations", "constraints",
+                                  "qualifiers", "scopes", "prior_understanding"]
+        assert "data_evidence" not in exported          # 数据检查记录是本体技能的 side-car，不在包里
+        assert exported["vocab"]["role_hint"]["measure"] == "度量"
+        assert exported["vocab"]["family_basis"]["same_shape"] == "同形"
+        assert exported["vocab"]["identity_base"]["dq_unique"] == "质量规则唯一检查"
+        assert exported["prior_understanding"] == {"present": False, "source_file": "", "text": ""}
 
-    def test_summary_truncates_when_too_long(self, pack):
-        md = ev.render_summary(pack, max_lines=20)
-        assert "概要超长已截断" in md and md.count("\n") <= 20
+    def test_prior_understanding_is_embedded_only_when_present(self):
+        pu = self._exported(prior_understanding="# 整体描述\n客户资产日表",
+                            prior_source="knowledge_ai.md")["prior_understanding"]
+        assert pu == {"present": True, "source_file": "knowledge_ai.md", "text": "# 整体描述\n客户资产日表"}
+        assert self._exported(prior_understanding="  \n ")["prior_understanding"]["present"] is False
 
 
-class TestFieldListing:
-    def test_filter_by_origin(self, pack):
-        rows = ev.filter_fields(pack, from_table="ods_cust_info_di")
-        assert [f["name"] for f in rows] == ["region_id", "cust_name", "cust_type", "cust_type_name",
-                                             "cert_no", "branch_id", "join_date", "bal_rank_in_region"]
+class TestDefinitionalFacts:
+    """定义性事实：聚合口径、聚合范围、CASE 规则、条件原子、关联里的非等值条件。"""
 
-    def test_filters_combine(self, pack):
-        assert [f["name"] for f in ev.filter_fields(pack, transform="window")] == ["bal_rank_in_region"]
-        assert [f["name"] for f in ev.filter_fields(pack, usage="join")] == ["cust_id", "region_id"]
-        assert len(ev.filter_fields(pack, type_kind="char1")) == 14
-        assert len(ev.filter_fields(pack, hint="measure")) == 99
-        assert len(ev.filter_fields(pack, transform="pivot", from_table="ods_acct_balance_di")) == 112
-        assert ev.filter_fields(pack, from_table="no_such_table") == []
+    def test_aggregate_of_plain_column(self, pack):
+        by = {f["name"]: f for f in pack["fields"]}
+        assert by["cust_name"]["aggregates"] == [
+            {"func": "MAX", "distinct": False, "argument": "t.cust_name", "window": False,
+             "scope_id": "step_2"}]
+        assert by["acct_cnt"]["aggregates"][0]["distinct"] is True
+        assert by["cust_id"]["aggregates"] == []               # 直取列没有聚合
 
-    def test_render_fields(self, pack):
-        md = ev.render_fields(ev.filter_fields(pack, usage="join"), total=132, expressions=True)
-        assert "# 字段清单（筛出 2 列，共 132 列）" in md
-        assert "| F002 | region_id | 区域编码 | VARCHAR(16) | direct | ods_cust_info_di | — | 关联2 分组1 | 标识 |" in md
-        assert "## 表达式" in md and "t.region_id AS region_id" in md
-        assert "| 唯 |" in ev.render_fields([next(f for f in pack["fields"] if f["name"] == "cert_no")])
-        truncated = ev.render_fields(pack["fields"], limit=5)
-        assert "另有 127 列未列出" in truncated
+    def test_repeated_aggregate_recorded_once(self, pack):
+        """透视列 MAX(t.cust_type) = 'P' … MAX(t.cust_type) = 'C'：同一个聚合只记一次。"""
+        assert len(next(f for f in pack["fields"] if f["name"] == "cust_type_name")["aggregates"]) == 1
 
-    def test_inspect_family_field_search(self, pack):
-        fam = ev.inspect_pack(pack, family="G02")
-        assert "# 族候选 G02（24 列）——仅供参考" in fam and "dep_bal_cur" in fam
-        fld = ev.inspect_pack(pack, field="F123")
-        assert "# 字段 F123：bal_rank_in_region" in fld and "PARTITION BY" in fld
-        assert "族候选：不在任何族里" in fld and "列名线索（仅供参考）：无" in fld
-        by_name = ev.inspect_pack(pack, field="cust_lvl")
-        assert "# 字段 F119：cust_lvl" in by_name and "族候选：" in by_name
-        hits = ev.inspect_pack(pack, search="hold")
-        assert "hold" in hits and "is_hold_dep" in hits and "字段清单" in hits
-        assert ev.inspect_pack(pack, family="G99").startswith("未找到")
-        assert ev.inspect_pack(pack, field="F999").startswith("未找到")
+    def test_sum_inside_window_flagged(self, pack):
+        agg = next(f for f in pack["fields"] if f["name"] == "bal_rank_in_region")["aggregates"]
+        assert agg == [{"func": "SUM", "distinct": False,
+                        "argument": "CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END",
+                        "window": True, "scope_id": "step_2"}]
+
+    def test_scopes(self, pack):
+        assert pack["scopes"] == [
+            {"id": "step_1", "step_id": "step_1", "cte": "", "group_by": [],
+             "filters": [{"column": "a.del_flag", "op": "=", "value": "0", "value_kind": "literal",
+                          "raw": "a.del_flag = '0'"}], "having": []},
+            {"id": "step_2", "step_id": "step_2", "cte": "",
+             "group_by": ["t.cust_id", "t.region_id", "r.region_name", "r.region_lvl"],
+             "filters": [{"column": "t.stat_cycle", "op": "IN", "value": "CUR, M1, M3, M12",
+                          "value_kind": "list", "raw": "t.stat_cycle IN ('CUR', 'M1', 'M3', 'M12')"}],
+             "having": []}]
+        # 每个聚合口径都指得到一个范围
+        ids = {s["id"] for s in pack["scopes"]}
+        assert all(a["scope_id"] in ids for f in pack["fields"] for a in f["aggregates"])
+
+    def test_aggregate_inside_cte_resolves_to_cte_scope(self):
+        """聚合发生在 CTE 里、主查询直取 CTE 的列：范围要指到那个 CTE，分组键从 CTE 查询体取。"""
+        pack = ep.build_pack(_core(PROJECT_ROOT / "tests" / "fixtures" / "analyzer" / "case_02_cte_basic"))
+        total = next(f for f in pack["fields"] if f["name"] == "total")
+        # 主查询里是直取 CTE 的列；引擎的 CTE 穿透把转换类型升成了 aggregate，这里补上「在哪个范围聚合」
+        assert total["transform_type"] == "aggregate"
+        assert total["aggregates"] == [{"func": "SUM", "distinct": False, "argument": "amount",
+                                        "window": False, "scope_id": "step_1/cte/agg"}]
+        scope = next(s for s in pack["scopes"] if s["id"] == "step_1/cte/agg")
+        assert scope["cte"] == "agg" and scope["group_by"] == ["region_id"]
+
+    def test_case_rules(self, pack):
+        by = {f["name"]: f for f in pack["fields"]}
+        risk = by["is_risk_cust"]["case_rules"]
+        assert risk["branches"] == [{"when": [{"column": "t.risk_flag", "op": "=", "value": "1",
+                                               "value_kind": "literal", "raw": "t.risk_flag = '1'"}],
+                                     "when_raw": "t.risk_flag = '1'", "then": "Y",
+                                     "then_kind": "literal", "nested": False}]
+        assert risk["else"] == "N" and risk["else_kind"] == "literal" and risk["partial"] is False
+        lvl = by["cust_lvl"]["case_rules"]
+        assert [b["then"] for b in lvl["branches"]] == ["A", "B", "C"] and lvl["else"] == "D"
+        # WHEN 是 SUM(...) >= 阈值：没有可指名的列——不硬凑结构，原文留着，并标明规则不完整
+        assert lvl["branches"][0]["when"] == [{"column": "", "op": ">=", "value": "", "value_kind": "expr",
+                                               "raw": "SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 5000000"}]
+        assert lvl["partial"] is True
+        assert by["dep_bal_cur"]["case_rules"]["branches"][0]["then_kind"] == "expr"   # 行转列：THEN 是列
+        assert by["cust_id"]["case_rules"] is None
+
+    def test_relations_keep_non_equality_conditions(self):
+        """关联条件里的非等值合取不丢：等值对照旧拆开，其余原文留在 other_conditions。"""
+        src = ONT_FIX / "dwb_cust_asset_d"
+        assert all(r["other_conditions"] == [] for r in ep.build_pack(_core(src))["relations"])
+        assert ep._other_conditions("a.id = b.id AND a.amt > b.amt AND 1=1",
+                                    [("a.id", "b.id")]) == ["a.amt > b.amt"]

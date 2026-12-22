@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""semantic_verify —— 数据证据层（模型主导，工具判主张、留证据）。
+"""ontology_checks —— 查数据：检查记录与判主张（本体技能里「查」的这一侧）。
 
 分工原则（用户定调 2026-12-18）：确定性的动作、能完全准确反映现状的，交给脚本；
 判断归模型。所以这一层只有两样东西是工具做的：
@@ -20,14 +20,16 @@
     recompute      diff_cnt                            按定义重算与存量值不一致的行数
     other          （不判）                              只留证的任意查询
 
-引擎不连库：SQL 由模型经库访问能力执行。这里不生成任何带判断的查询。
+本技能不连库：SQL 由模型经库访问能力执行。这里不生成任何带判断的查询；
+本模块只依赖标准库，只读证据包（pack.json 由逆向技能导出，这里从不改写它）。
 
 对外：
     build_profile_script(pack, dialect, scope)   可选基础画像脚本
     render_script_sql(script) / ensure_readonly(script)
     parse_result_text(text)                     结果文本（CSV/TSV/Markdown 表）→ [{columns, rows}]
     make_check(pack, check, fields, purpose, sql, tables, scope) → 记录条目
-    judge_checks(pack, entries)                 逐条判主张 → pack["data_evidence"]
+    judge_checks(pack, entries)                 逐条判主张 → pack["data_evidence"]（内存里；落盘由
+                                               ontology_view.save_data_evidence 写到 side-car）
     unique_verdict / holds / actual_values      校验层问「某主张有没有数据支撑」
     mandatory_status(pack, grain_ids)           必验门：行数 + 所声明粒度键的唯一性检查成立
     render_verification_report(pack, grain_ids)
@@ -76,10 +78,8 @@ CHECK_CONTRACT = """# 数据检查的记录约定
 结果文本：表头一行 + 数据行，CSV、制表符分隔或 Markdown 表格都认；一个文件里可以放多张表，
 用空行隔开（基础画像的多条语句结果可以放在一个文件里一次记）。
 
-例（记一次唯一性检查）：
-    python run.py semantic --dir … --output … --stage log --check unique --fields F001,F128 \\
-        --purpose "客户+日期是否唯一" --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" \\
-        --result-file result.txt
+例（记一次唯一性检查；命令写成一行，SQL 里有引号不好转义时用 --sql-file）：
+    python run.py --pack …/_internal/evidence/pack.json --stage log --check unique --fields F001,F128 --purpose "客户+日期是否唯一" --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" --result-file result.txt
 """
 
 _FIELD_METRIC_RE = re.compile(r"^(F\d{3})_(notnull|distinct|min|max)$", re.IGNORECASE)

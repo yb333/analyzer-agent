@@ -1,26 +1,39 @@
 #!/usr/bin/env python3
-"""semantic_evidence —— 语义证据包（资产说明书·语义视角 的证据层）。
+"""evidence_pack —— 证据包（逆向技能交给本体技能的唯一契约，schema 0.2）。
 
-定位：把装配核（pipeline_core.run_from_dir）已经算出的事实整理成「每个字段在六个
-维度上的证据」+ 骨架候选 + 族候选，供模型起草本体卡。本模块只做装配与判定，
-不碰 SQL/DDL 文本解析（结构提取一律走 engine 的纯 AST 函数，见 docs/13 铁律）。
+定位：把装配核（pipeline_core.run_from_dir）已经算出的事实整理成一份自描述的 JSON，
+交给 `dws-asset-ontology` 技能去出「资产说明书（语义视角）」。本模块只做装配与判定，
+不碰 SQL/DDL 文本解析——结构提取一律走 engine 的纯 AST 函数。
+
+包里是**事实**，不是判断：每列的来源、表达式、类型、约束、怎么被使用，以及定义性的逻辑
+（CASE 规则、聚合口径、分组键、过滤条件、关联条件）。族候选、角色线索、行类型线索
+只作参考，包里标明「仅供参考」。
 
 六个维度与取数来源：
     命名  表名/表注释/字段名/中文名/别名/备注   knowledge.meta + catalog + target_fields_raw
     结构  类型/可空/主键/唯一/分区/分布键       engine_ctx.table_catalog
-    定义  表达式/转换类型/CASE 取值对/窗口分区   field_mappings + engine.extract_*
+    定义  表达式/CASE 规则/聚合口径/窗口分区    field_mappings + engine.extract_*
     形态  写入方式/加载策略/调度周期/分区列     meta.load_strategy + meta.schedule
     约束  主键/唯一键/外键/非空/质量规则        catalog + dq_rules
     语境  分层/责任人/项目/上下游/关联          topology + data_flow + rules
 
-三值（静态部分）：坐实=两个以上独立依据一致；存疑=只有一个依据在说；矛盾=依据冲突。
-数据证据（semantic_verify 回填）进来后，确认程度再升一档——本模块不判数据。
+包的顶层键（schema_version = "0.2"）：
+    schema_version / generated_at / provenance    形态标记、生成时间、事实从哪来
+    vocab                                         显示词表（角色线索/族依据/身份依据）
+    asset                                         资产抬头：目标表、归属、步骤、写入、调度、分区
+    fields[]                                      每个目标列一条：事实 + case_pairs + case_rules
+                                                  + windows + aggregates + 线索
+    families[] / skeleton                         族候选、身份候选、行类型线索（仅供参考）
+    relations[] / constraints / qualifiers        关联、约束、过滤条件（含结构化原子）
+    scopes[]                                      聚合范围：分组键 + 过滤原子 + HAVING 原子
+    prior_understanding                           过程视角已形成的理解（假设，不是证据）
+
+契约纪律：本包由逆向技能写、本体技能只读；本体的可变状态（数据检查记录）不放在包里。
+改契约先升 schema_version，消费方按版本校验、不猜旧形态。
 
 对外：
-    build_pack(core)                 → pack dict
-    render_summary(pack, max_lines)  → 概要 markdown（模型每次都读的那一份）
-    inspect_pack(pack, **selector)   → 族详情/字段详情 markdown（按需读）
-    load_pack(path) / save_pack(pack, path)
+    build_pack(core, prior_understanding="", prior_source="")  → pack dict
+    raw_name(core) / save_pack(pack, path)
 
 Author: 院博
 """
@@ -34,12 +47,13 @@ from datetime import datetime
 from pathlib import Path
 
 from engine import (_normalize_table_name, _split_predicates,
-                    extract_case_literal_pairs, extract_equality_pairs,
+                    extract_aggregates, extract_case_literal_pairs, extract_case_rules,
+                    extract_equality_pairs, extract_group_keys, extract_predicate_atoms,
                     extract_window_partition, expression_signature)
 from schedule_recovery import infer_schedule_type
 from ts_export import _PK_NAME_HINTS, _dq_unique_columns, build_write_plan
 
-PACK_SCHEMA_VERSION = "0.1"
+PACK_SCHEMA_VERSION = "0.2"
 
 # ── 命名形态词表（只是线索；角色由命名 × 类型 × 定义交叉来定）──
 _TECHNICAL_NAMES = {"etl_time", "etl_date", "etl_cycle", "etl_batch", "batch_no", "batch_id",
@@ -156,7 +170,8 @@ def _field_id(n: int) -> str:
 # 证据包
 # ═══════════════════════════════════════════════════════════════
 
-def build_pack(core: dict) -> dict:
+def build_pack(core: dict, prior_understanding: str = "",
+              prior_source: str = "") -> dict:
     """装配核结果 → 语义证据包。
 
     Args:
@@ -203,6 +218,9 @@ def build_pack(core: dict) -> dict:
         for u in s.get("groupby_usage") or []:
             usage[_norm(u.get("field"))]["group_by"] += 1
 
+    scopes = _build_scopes(df_steps)
+    cte_names = {sid: {c.get("name") for c in s.get("ctes") or []} for sid, s in df_steps.items()}
+
     # ── 字段证据 ──
     fields = []
     by_name = {}
@@ -240,7 +258,9 @@ def build_pack(core: dict) -> dict:
             "origin_tables": origin_tables,
             "usage": dict(usage.get(name, {"join": 0, "where": 0, "group_by": 0})),
             "case_pairs": extract_case_literal_pairs(expr) or None,
+            "case_rules": None,
             "windows": windows,
+            "aggregates": [],
             "signature": expression_signature(expr),
             "role_hint": "",
             "variable_like": "${" in expr,
@@ -250,6 +270,8 @@ def build_pack(core: dict) -> dict:
         rec["type_kind"] = type_kind(rec["type"])
         rec["is_partition"] = name in {c.lower() for c in (props.get("partition_columns") or [])}
         rec["role_hint"] = naming_role_hint(name, expr)
+        rec["case_rules"] = extract_case_rules(expr) or None
+        rec["aggregates"] = _aggregate_scope(lin, expr, f.get("producing_step"), cte_names)
         # 批次变量/常量列：列名像审计列，或值纯粹是批次变量而类型又不是日期——算技术列候选
         rec["audit_like"] = rec["constant_like"] and (
             rec["role_hint"] == "technical"
@@ -417,7 +439,8 @@ def build_pack(core: dict) -> dict:
             cond = j.get("join_condition") or ""
             if not cond:
                 continue
-            for left, right in extract_equality_pairs(cond):
+            pairs = extract_equality_pairs(cond)
+            for left, right in pairs:
                 la, lf = left.rsplit(".", 1) if "." in left else ("", left)
                 ra, rf = right.rsplit(".", 1) if "." in right else ("", right)
                 relations.append({
@@ -427,6 +450,7 @@ def build_pack(core: dict) -> dict:
                     # 落到目标表的字段（模型据此判断这条关联是否被资产携带）
                     "carried_field_ids": sorted({name_to_id[x] for x in (lf, rf)
                                                  if _norm(x) in name_to_id}),
+                    "other_conditions": _other_conditions(cond, pairs),
                 })
 
     # ── 约束与资格 ──
@@ -449,9 +473,11 @@ def build_pack(core: dict) -> dict:
     }
     qualifiers = []
     for sid in final_step_ids:
-        preds = _split_predicates(df_steps[sid].get("where_clause") or "")
+        where = df_steps[sid].get("where_clause") or ""
+        preds = _split_predicates(where)
         if preds:
-            qualifiers.append({"step_id": sid, "predicates": preds})
+            qualifiers.append({"step_id": sid, "predicates": preds,
+                               "atoms": extract_predicate_atoms(where)})
 
     # ── 资产抬头 ──
     schedule_type, cron, task_name = "", "", ""
@@ -513,6 +539,9 @@ def build_pack(core: dict) -> dict:
             "warnings": [w.get("title", "") if isinstance(w, dict) else str(w)
                          for w in (knowledge.get("field_mappings", {}).get("warnings") or [])],
         },
+        # 词表随包走：消费方渲染时不用各抄一份（角色线索/族依据/身份依据的显示名）
+        "vocab": {"role_hint": dict(_ROLE_HINT_LABEL), "family_basis": dict(_BASIS_LABELS),
+                  "identity_base": dict(_IDENTITY_BASE_LABELS)},
         "asset": asset,
         "fields": fields,
         "families": families,
@@ -528,7 +557,13 @@ def build_pack(core: dict) -> dict:
         "relations": relations,
         "constraints": constraints,
         "qualifiers": qualifiers,
-        "data_evidence": None,
+        # 聚合范围：每个步骤主查询一条、每个 CTE 一条（fields[].aggregates[].scope_id 指到这里）
+        "scopes": scopes,
+        # 过程视角（/analyze 的 AI 增强）已经形成的理解——是假设，不是证据；没跑就没有
+        "prior_understanding": ({"present": True, "source_file": prior_source,
+                                 "text": prior_understanding}
+                                if str(prior_understanding or "").strip()
+                                else {"present": False, "source_file": "", "text": ""}),
     }
     return pack
 
@@ -570,10 +605,6 @@ def raw_name(core: dict) -> str:
                                                       .get("final_target_table") or "")
 
 
-def load_pack(path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
 def save_pack(pack: dict, path) -> Path:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -582,244 +613,60 @@ def save_pack(pack: dict, path) -> Path:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 概要（模型每次都读）与字段清单/探查（按需读）
+# 定义性事实：聚合口径、聚合范围、关联里的非等值条件
 # ═══════════════════════════════════════════════════════════════
 
-_SUMMARY_MAX_LINES = 300
-_TRANSFORM_GROUPS = (("直取", ("direct",)), ("聚合/透视", ("aggregate", "pivot")),
-                     ("窗口", ("window",)), ("条件/兜底/其它加工", ("case_when", "fallback", "expression")),
-                     ("常量/变量", ("value",)), ("未知", ("unknown", "")))
+def _build_scopes(df_steps: dict) -> list:
+    """聚合范围：每个步骤的主查询一条、每个 CTE 一条——分组键、过滤条件原子、HAVING 原子。
 
-
-def _names_of(pack: dict, ids) -> str:
-    by = {f["id"]: f["name"] for f in pack["fields"]}
-    return ", ".join(by.get(i, i) for i in (ids or []))
-
-
-def _count_by(items, key):
-    out = {}
-    for it in items:
-        out[key(it)] = out.get(key(it), 0) + 1
-    return out
-
-
-def render_summary(pack: dict, max_lines: int = _SUMMARY_MAX_LINES) -> str:
-    """概要 markdown：事实在前（资产、列的构成、键与约束、关联与资格、取值映射），
-    工具线索在后并标明「仅供参考」——判断由模型做。"""
-    a, c, sk = pack["asset"], pack["constraints"], pack["skeleton"]
-    fields = pack["fields"]
-    L = [f"# 语义证据概要：{a['name']}", "", "## 资产（事实）"]
-    L.append(f"- 目标表：`{a['target_full']}`" + (f"（{a['table_comment']}）" if a["table_comment"] else ""))
-    L.append(f"- 归属：项目 {a['project_code'] or '未知'} / 业务责任人 {a['business_owner'] or '未知'} / "
-             f"分层 {a['layer'] or '未知'} / 数据源 {a['data_source'] or '未知'}")
-    w = a["write"]
-    L.append(f"- 写入形态：{w['label'] or '未知'}（{w['detail'] or '—'}）")
-    if a.get("schedule"):
-        L.append(f"- 调度：{a['schedule']['type'] or '未知频率'}（cron `{a['schedule']['cron']}`，"
-                 f"任务 {a['schedule']['task_name']}）")
-    else:
-        L.append("- 调度：未提供 LTS 制品")
-    L.append(f"- 分区：{(a['partition']['method'] + ' ') if a['partition']['method'] else ''}"
-             f"{', '.join(a['partition']['columns']) or '无/未知'}｜分布键：{', '.join(a['distribute_columns']) or '无/未知'}")
-    multi = [f for f in fields if len(f.get("producing_steps") or []) > 1]
-    L.append(f"- 证据完备度：DDL {'有' if c['ddl_present'] else '无'} / DQ {'有' if c['dq_present'] else '无'} / "
-             f"字段 {len(fields)} 列" + (f"（其中 {len(multi)} 列由多个步骤写入：多场景或双链）" if multi else ""))
-    L.append("")
-    L.append("## 列的构成（事实）")
-    tg = _count_by(fields, lambda f: f["transform_type"])
-    L.append("- 按转换类型：" + " · ".join(f"{label} {sum(tg.get(t, 0) for t in types)}"
-                                         for label, types in _TRANSFORM_GROUPS
-                                         if sum(tg.get(t, 0) for t in types)))
-    og = _count_by(fields, lambda f: ", ".join(f["origin_tables"]) or "常量/变量")
-    L.append("- 按来源表：" + " · ".join(f"{k}（{v} 列）" for k, v in sorted(og.items(), key=lambda kv: -kv[1])))
-    kg = _count_by(fields, lambda f: f["type_kind"] or "未知")
-    L.append("- 按类型族：" + " · ".join(f"{k} {v}" for k, v in sorted(kg.items(), key=lambda kv: -kv[1])))
-    L.append(f"- 出现在关联条件里的列：{_names_of(pack, sk['reference_field_ids']) or '无'}")
-    gb = sorted(f["name"] for f in fields if f["usage"]["group_by"])
-    L.append(f"- 分组键列：{', '.join(gb) or '无'}")
-    const = [f for f in fields if f["constant_like"]]
-    if const:
-        L.append("- 常量/变量列：" + " · ".join(f"{f['name']}={f['expression'].split(' AS ')[0]}" for f in const))
-    L.append("")
-    L.append("## 键与约束（事实）")
-    L.append(f"- DDL 主键：{', '.join(c['pk']) or '无'}｜唯一键："
-             f"{'; '.join('(' + ', '.join(u) + ')' for u in c['unique_keys']) or '无'}｜"
-             f"非空列：{', '.join(c['not_null']) or '无'}")
-    for fk in c["foreign_keys"]:
-        L.append(f"- 外键：({', '.join(fk['columns'])}) → {fk['ref_table']} ({', '.join(fk['ref_columns'])})")
-    for d in c["dq"]:
-        extra = f"（唯一检查列：{', '.join(d['unique_columns'])}）" if d.get("unique_columns") else ""
-        L.append(f"- 质量规则 {d['rule_number']} {d['rule_name']}［{d['check_type']}/{d['alert_level']}］{extra}：`{d['sql']}`")
-    if not c["dq"]:
-        L.append("- 质量规则：未提供 DQ 制品")
-    L.append("")
-    L.append("## 关联与资格（事实）")
-    for r in pack.get("relations") or []:
-        L.append(f"- {r['step_id']} {r['join_type']}：{r['condition']}（{r['left']['table']} ↔ {r['right']['table']}；"
-                 f"落到目标表的列：{_names_of(pack, r['carried_field_ids']) or '无'}）")
-    for q in pack.get("qualifiers") or []:
-        L.append(f"- {q['step_id']} 过滤条件：{'；'.join(q['predicates'])}")
-    if not pack.get("relations") and not pack.get("qualifiers"):
-        L.append("- 无")
-    L.append("")
-    L.append("## 取值映射（事实：CASE 的字面量对）")
-    maps = [f for f in fields if f.get("case_pairs")]
-    for f in maps[:40]:
-        cp = f["case_pairs"]
-        pairs = "，".join(f"{p['value']}→{p['label']}" for p in cp["pairs"])
-        L.append(f"- {f['name']}（{f['id']}）：判断列 {cp['field']}；{pairs}" + (f"；否则→{cp['default']}" if cp["default"] else "")
-                 + ("；【只认出部分分支，取值可能不全】" if cp["partial"] else ""))
-    if not maps:
-        L.append("- 没有 CASE 字面量对")
-    wins = [f for f in fields if f.get("windows")]
-    if wins:
-        L.append("")
-        L.append("## 窗口函数（事实）")
-        for f in wins[:20]:
-            for wd in f["windows"]:
-                order = ", ".join(f"{c}{' DESC' if d else ''}" for c, d in zip(wd["order_by"], wd["order_desc"]))
-                L.append(f"- {f['name']}（{f['id']}）：{wd['func']} OVER (PARTITION BY {', '.join(wd['partition_by']) or '—'}"
-                         + (f" ORDER BY {order}" if order else "") + ")")
-    L.append("")
-    L.append("## 工具线索（仅供参考，可能不准——怎么归族、每列是什么角色、一行是什么，由你判断）")
-    hint = sk.get("row_type_hint") or {}
-    L.append(f"- 行类型线索：{hint.get('kind')}（依据：{'；'.join(hint.get('bases') or []) or '不足'}）")
-    for cand in sk["identity_candidates"]:
-        L.append(f"- 被键/分组/窗口点名的列 [{', '.join(cand['names'])}]：{'、'.join(cand['base_labels'])}"
-                 f"（{'；'.join(cand['sources'])}）")
-    rh = _count_by(fields, lambda f: f["role_hint"] or "无")
-    L.append("- 列名形态线索：" + " · ".join(f"{_ROLE_HINT_LABEL.get(k, k)} {v}" for k, v in sorted(rh.items(), key=lambda kv: -kv[1])))
-    L.append(f"- 族候选 {len(pack['families'])} 个（同源 / 同形 / 同名形态至少两条成立的聚在一起）：")
-    for fam in pack["families"][:20]:
-        fixed = "、".join(t.split(":", 1)[1] for t in fam["fixed_tokens"])
-        axis = " × ".join(x["label"] for x in fam["axis"])
-        L.append(f"  - {fam['id']}：{len(fam['member_ids'])} 列，{'+'.join(_BASIS_LABELS[b] for b in fam['basis'])}，"
-                 f"固定词 {fixed or '无'}，变化轴 {axis or '—'}，例 {fam['member_names'][0]}")
-    L.append("")
-    L.append("## 数据检查")
-    de = pack.get("data_evidence")
-    if de and de.get("checks"):
-        L.append(f"- 已记录 {len(de['checks'])} 笔检查，行数 {de.get('rows') if de.get('rows') is not None else '未取到'}"
-                 "——明细见 `verification_report.md`")
-    else:
-        L.append("- 还没有记录数据检查：以上全部只是静态证据")
-    L.append("")
-    L.append("## 下一步")
-    L.append("- 看列清单（可按来源表、转换类型、用法筛）：`--stage fields --from ods_cust --usage join`；加 `--json` 拿原始记录")
-    L.append("- 看单列全部证据：`--stage inspect --field F012`；看族候选成员：`--stage inspect --family G01`")
-    return _truncate(L, max_lines)
-
-
-def _truncate(lines: list, max_lines: int) -> str:
-    if len(lines) <= max_lines:
-        return "\n".join(lines) + "\n"
-    keep = lines[:max_lines - 4]
-    return ("\n".join(keep)
-            + f"\n\n（概要超长已截断：共 {len(lines)} 行，保留前 {max_lines - 4} 行；"
-              f"其余用 `--stage fields` / `--stage inspect` 定向下钻）\n")
-
-
-def filter_fields(pack: dict, from_table: str = "", transform: str = "", type_kind: str = "",
-                  usage: str = "", hint: str = "", search: str = "") -> list:
-    """按条件筛字段（都是对事实的筛选，不含判断）。条件之间是与的关系。"""
-    fr, tr, tk, us, ht, kw = (str(x or "").strip().lower() for x in
-                              (from_table, transform, type_kind, usage, hint, search))
+    一个聚合的口径 = 函数 + 参数 + 所在范围的分组键 + 该范围过滤掉什么（时间窗口多半在过滤里）。
+    主查询的分组键用引擎已落盘的 group_by；CTE 的分组键从 CTE 查询体原文取。
+    """
     out = []
-    for f in pack["fields"]:
-        if fr and not any(fr in t for t in f["origin_tables"]):
-            continue
-        if tr and f["transform_type"] != tr:
-            continue
-        if tk and (f["type_kind"] or "unknown") != tk:
-            continue
-        if us and not f["usage"].get(us):
-            continue
-        if ht and (f["role_hint"] or "none") != ht:
-            continue
-        if kw and not (kw in f["name"] or kw in f["comment"].lower() or kw in f["expression"].lower()):
-            continue
-        out.append(f)
+    for sid in sorted(df_steps):
+        s = df_steps[sid]
+        where = s.get("where_clause") or ""
+        out.append({"id": sid, "step_id": sid, "cte": "",
+                    "group_by": list(s.get("group_by") or []),
+                    "filters": extract_predicate_atoms(where),
+                    "having": extract_predicate_atoms(s.get("having_clause") or "")})
+        for c in s.get("ctes") or []:
+            out.append({"id": f"{sid}/cte/{c.get('name')}", "step_id": sid, "cte": c.get("name"),
+                        "group_by": extract_group_keys(c.get("raw_sql") or ""),
+                        "filters": extract_predicate_atoms(c.get("where_clause") or ""),
+                        "having": []})
     return out
 
 
-def render_fields(fields: list, total: int = None, expressions: bool = False, limit: int = 400) -> str:
-    """字段清单 markdown（一行一列的紧凑表；expressions=True 时每列附表达式）。"""
-    total = len(fields) if total is None else total
-    L = [f"# 字段清单（筛出 {len(fields)} 列" + (f"，共 {total} 列" if total != len(fields) else "") + "）"]
-    if fields:
-        L += ["| 编号 | 列名 | 中文名 | 类型 | 转换 | 来源表 | 键 | 使用 | 列名线索 |",
-              "|---|---|---|---|---|---|---|---|---|"]
-        for f in fields[:limit]:
-            keys = "".join(x for x, ok in (("主", f["is_pk"]), ("唯", f["is_unique"]),
-                                           ("分", f["is_partition"]), ("布", f["is_distribute"])) if ok) or "—"
-            use = " ".join(f"{label}{f['usage'][k]}" for label, k in
-                           (("关联", "join"), ("过滤", "where"), ("分组", "group_by")) if f["usage"].get(k)) or "—"
-            src = ", ".join(t.split(".")[-1] for t in f["origin_tables"]) or "常量/变量"
-            extra = []
-            if f.get("encryption"):
-                extra.append(f"加密 {f['encryption']}")
-            if f.get("case_pairs"):
-                extra.append("CASE")
-            if f.get("windows"):
-                extra.append("窗口")
-            if extra:
-                src += "（" + "；".join(extra) + "）"
-            L.append(f"| {f['id']} | {f['name']} | {f['comment']} | {f['type'] or '—'} | {f['transform_type']} | "
-                     f"{src} | {keys} | {use} | {_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '—'} |")
-        if len(fields) > limit:
-            L.append(f"| … | 另有 {len(fields) - limit} 列未列出，请缩小筛选条件 | | | | | | | |")
-    if expressions and fields[:limit]:
-        L += ["", "## 表达式"]
-        for f in fields[:limit]:
-            steps = f"（{len(f['producing_steps'])} 个步骤写入）" if len(f.get("producing_steps") or []) > 1 else ""
-            L.append(f"- {f['id']} {f['name']}{steps}：`{f['expression']}`")
-    L.append("")
-    return "\n".join(L)
+def _aggregate_scope(lin: dict, expr: str, step_id, cte_names: dict) -> list:
+    """字段的聚合口径：聚合函数 + 它所在的范围（主查询还是哪个 CTE）。
+
+    同一条表达式里重复出现的同一个聚合（透视列的 MAX(t.x) = 'P' … MAX(t.x) = 'C'）只记一次。
+    """
+    aggs, scope_id = extract_aggregates(expr), str(step_id)
+    if not aggs:
+        # 聚合发生在 CTE 里、主查询直取 CTE 的列（cte_expression 是 CTE 内的加工表达式）
+        cte = str(lin.get("cte_name") or "")
+        if cte and cte in (cte_names.get(step_id) or ()):
+            aggs = extract_aggregates(str(lin.get("cte_expression") or ""))
+            scope_id = f"{step_id}/cte/{cte}"
+    seen, out = set(), []
+    for a in aggs:
+        key = (a["func"], a["distinct"], a["argument"], a["window"])
+        if key not in seen:
+            seen.add(key)
+            out.append(dict(a, scope_id=scope_id))
+    return out
 
 
-def inspect_pack(pack: dict, family: str = "", field: str = "", search: str = "",
-                 limit: int = 60) -> str:
-    """按需探查：族候选成员 / 单列全部证据 / 关键字搜索。markdown。"""
-    by_id = {f["id"]: f for f in pack["fields"]}
-    if family:
-        fam = next((f for f in pack["families"] if f["id"] == family), None)
-        if not fam:
-            return f"未找到族 {family}"
-        lines = [f"# 族候选 {fam['id']}（{len(fam['member_ids'])} 列）——仅供参考",
-                 f"- 依据：{'、'.join(_BASIS_LABELS[b] for b in fam['basis'])}｜来源表：{', '.join(fam['origin_tables']) or '常量'}",
-                 f"- 固定词：{'、'.join(t.split(':', 1)[1] for t in fam['fixed_tokens']) or '无'}"
-                 f"｜变化轴：{' × '.join(x['label'] for x in fam['axis']) or '—'}",
-                 f"- 表达式模板：`{fam['example']}`", ""]
-        lines.append(render_fields([by_id[i] for i in fam["member_ids"]], expressions=True))
-        return "\n".join(lines) + "\n"
-    if field:
-        f = by_id.get(field) or next((x for x in pack["fields"] if x["name"] == _norm(field)), None)
-        if not f:
-            return f"未找到字段 {field}"
-        fam_ids = [fm["id"] for fm in pack["families"] if f["id"] in fm["member_ids"]]
-        steps = f.get("producing_steps") or [f.get("producing_step")]
-        phys = ", ".join(f"{p['table']}.{p['field']}" for p in f["physical_sources"]) or "无（常量/变量）"
-        lines = [f"# 字段 {f['id']}：{f['name']}",
-                 f"- 中文名：{f['comment'] or '无'}｜类型：{f['type'] or '未知'}（{f['type_kind'] or '未知'}）",
-                 f"- 主键 {f['is_pk']}｜唯一 {f['is_unique']}｜分区列 {f['is_partition']}｜"
-                 f"分布键 {f['is_distribute']}｜可空 {f['nullable']}",
-                 f"- 加密：{f['encryption'] or '无'}｜别名：{f['alias'] or '无'}｜备注：{f['remark'] or '无'}",
-                 f"- 转换类型：{f['transform_type']}｜写入步骤：{', '.join(steps)}"
-                 + ("（多场景或双链，各步表达式见下）" if len(steps) > 1 else ""),
-                 f"- 来源表字段：{phys}",
-                 f"- 使用：关联 {f['usage']['join']} / 过滤 {f['usage']['where']} / 分组 {f['usage']['group_by']}",
-                 f"- 列名线索（仅供参考）：{_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '无'}｜族候选：{', '.join(fam_ids) or '不在任何族里'}",
-                 f"- CASE 字面量对：{json.dumps(f['case_pairs'], ensure_ascii=False) if f['case_pairs'] else '无'}",
-                 f"- 窗口：{json.dumps(f['windows'], ensure_ascii=False) if f['windows'] else '无'}",
-                 f"- 表达式：`{f['expression']}`"]
-        for sid, expr in (f.get("expressions_by_step") or {}).items():
-            if sid != steps[0]:
-                lines.append(f"  - {sid} 的表达式：`{expr}`")
-        de = (pack.get("data_evidence") or {}).get("fields", {}).get(f["id"])
-        if de:
-            lines.append(f"- 数据证据（画像/取值）：{json.dumps(de, ensure_ascii=False)}")
-        return "\n".join(lines) + "\n"
-    if search:
-        hits = filter_fields(pack, search=search)
-        return render_fields(hits, total=len(pack["fields"]), expressions=True, limit=limit)
-    return render_summary(pack)
+def _other_conditions(cond: str, pairs: list) -> list:
+    """关联条件里等值对之外的合取（不等、OR、带函数的条件）——原文保留，不让条件被悄悄丢掉。"""
+    taken = {_norm(a) + "=" + _norm(b) for a, b in pairs}
+    taken |= {_norm(b) + "=" + _norm(a) for a, b in pairs}
+    out = []
+    for p in _split_predicates(cond):
+        key = re.sub(r"\s+", "", p).lower()
+        if key in taken or key == "1=1":
+            continue
+        out.append(p)
+    return out

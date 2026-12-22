@@ -14,12 +14,10 @@ Examples:
     python run.py facts --dir {制品目录} --output {asset_facts.json 绝对路径}
       （facts = 面向 agent 的存量资产事实包入口：目录直入、一次调用一次交卷，
         退出码 0=交卷 / 1=制品问题 / 2=参数错误，详见 docs/14 使用说明）
-    python run.py semantic --dir {制品目录} --output ./output/
-      （semantic = 资产说明书（语义视角）入口：工具出事实 → 模型分析、自己写 SQL 查数据并
-        逐笔记录（工具按别名判主张）→ 模型写本体卡 → 形式校验 → 说明书初稿；
-        分阶段 --stage pack|profile|fields|inspect|schema|checks|log|report|validate|render，
-        退出码 0=成功 / 1=制品问题或形式校验不过 / 2=参数错误（含检查记录不合约），
-        模型流程见 references/semantic_workflow.md）
+    python run.py evidence --dir {制品目录} --output ./output/
+      （evidence = 证据包导出入口：把制品解析成自描述的 pack.json（schema 0.2），交给本体技能
+        dws-asset-ontology 去出资产说明书（语义视角）；stdout 首行 `pack: {绝对路径}`，
+        退出码 0=成功 / 1=制品问题 / 2=参数错误。原 semantic 入口已整体迁到本体技能）
 """
 
 import sys

@@ -1,13 +1,12 @@
 ---
 name: dws-pipeline-analyzer
 description: |-
-  DWS ETL 制品包分析器：从制品包（execution_tasks.xlsx）或代码仓 yml 反向提取 ETL 知识，同一份制品两种视角。
-  过程视角（怎么加工的）：analyze → mapping.xlsx、asset_report.html、tech_design.md。
-  语义视角（这个资产是什么，给本体/语义用）：run.py semantic → asset_manual.md + 本体卡。
+  DWS ETL 制品包分析器：从制品包（execution_tasks.xlsx）或代码仓 yml 反向提取 ETL 知识。
+  过程视角"这个资产怎么加工的"：analyze → mapping.xlsx、asset_report.html、tech_design.md。
+  "这个资产是什么"不归本技能：先 run.py evidence 导出证据包，再交给 dws-asset-ontology 技能出说明书。
   触发——用户给了制品包/xlsx/yml，或说：分析这个表、ETL是干什么的、字段血缘、数据从哪来、生成mapping、
-  出报告、文档化、资产盘点、现状分析（→过程视角）；源端变更、字段变了、影响分析（→影响分析）；
-  本体、语义、这个资产到底是什么、一行是什么、对象/事件/观测（→语义视角）。
-  "资产说明书"默认指 asset_report.html；提了本体/语义才是 asset_manual.md。分不清先问用户。
+  出报告、文档化、资产盘点、现状分析；源端变更、字段变了、影响分析（→影响分析）。
+  "资产说明书"默认指过程视角的 asset_report.html。分不清先问用户。
 ---
 
 # DWS ETL 制品包分析器
@@ -19,7 +18,7 @@ description: |-
 | 用户要的是 | 入口 | 产出 |
 |------|------|------|
 | 这个资产**怎么加工的**（加工逻辑、字段血缘、mapping、技术设计文档） | `run.py analyze`，流程见下方"工作流程" | `mapping.xlsx`、`asset_report.html`、`tech_design.md` |
-| 这个资产**是什么**（一行是什么、关于哪个对象、有哪些属性——给本体/语义用） | `run.py semantic`，见下方"资产说明书（语义视角）入口"；动手前先读 `references/semantic_workflow.md` | `asset_manual.md`、本体卡 `card.json` |
+| 这个资产**是什么**（一行是什么、关于哪个对象、有哪些属性） | **不在本技能**：`run.py evidence` 导出证据包，再交给 `dws-asset-ontology` 技能 | 证据包 `pack.json`；说明书 `asset_manual.md` 由本体技能产出 |
 
 其余入口：`facts` / `spec`（面向 agent 的事实包、需求 SPEC）、`analyze-chain`（资产集合目录建全图）、
 `batch`（多制品包批量）、`impact_analyzer`（影响分析，要先有 analyze 的产物）、`inspect`（只读探查
@@ -27,8 +26,8 @@ knowledge 草稿）、`field_search`（多规则组按关键字搜字段使用�
 参数用 `python {skill_dir}/run.py <入口> -h` 查。
 
 用户通常怎么说——过程视角："分析这个制品包""这个表是干什么的""生成mapping""出个技术设计文档"；
-语义视角："这张表到底是什么（给本体/语义用）""出本体卡""给本体/语义出说明书"；
-影响分析："源端字段变了，对我的资产有什么影响"。
+影响分析："源端字段变了，对我的资产有什么影响"；
+"这张表到底是什么（给本体/语义用）""出本体卡"：导出证据包后交给 `dws-asset-ontology`。
 
 ## 依赖检查（首次执行前）
 
@@ -174,31 +173,22 @@ dws-reverser 等 agent 调用用 facts 入口（目录直入、一次调用一�
 python {skill_dir}/run.py facts --dir {制品目录} --output {ts_draft.json 绝对路径}
 ```
 
-## 资产说明书（语义视角）入口（semantic）
+## 证据包导出（evidence）
 
-回答"这个资产**是什么**"（上面的 /analyze 回答的是"怎么加工的"）：用本体的词汇——对象、
-事件或观测、属性、关系、枚举、约束——出一份带证据的说明书初稿 `asset_manual.md`。
-给人看，也给本体/语义消费。
-
-**模型是分析师，工具只出事实、判主张、守形式。** 确定性的动作、能完全准确反映现状的交给脚本；
-怎么归族、每列是什么角色、一行是什么、查什么数据，都由模型判断。
+"这个资产**是什么**"不归本技能（上面的 /analyze 回答的是"怎么加工的"）。本技能只负责把制品解析成
+一份自描述的**证据包** `pack.json`，交给本体技能 `dws-asset-ontology` 去出资产说明书（语义视角）。
+证据包里只有事实：每列的来源、表达式、类型、约束、怎么被使用，以及定义性的逻辑——CASE 规则、
+聚合口径（函数、参数、分组键、过滤）、关联条件。不做任何语义判断。
 
 ```bash
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/                 # 取证：概要 + 可选画像脚本 + 空卡骨架
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage fields --from 表名 --expressions   # 按来源/转换/用法筛着看列
-python {skill_dir}/run.py semantic --stage checks           # 数据检查的记录约定（模型自己写 SQL，工具按别名判主张）
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage log --check unique --fields F001,F128 --purpose "…" --sql "…" --result-file r.txt
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage validate # 本体卡的形式校验
-python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --stage render   # 出 asset_manual.md
+ANALYZER_CALLER=agent python {skill_dir}/run.py evidence --dir {制品目录} --output ./output/
 ```
 
-**数据验证必须做，由模型决定查什么**：模型整理到有疑问的地方，自己写 SQL、经库访问能力执行，
-把每次检查记一笔；工具从原始数字判断主张成不成立并留证。没查过数据的卡只能停在草稿。
-
-完整流程、硬规则与常见退回原因见 `{skill_dir}/references/semantic_workflow.md`（动手前先读）。
-退出码：0 成功 / 1 制品问题或形式校验不过 / 2 参数错误（含检查记录不合约）。
-本入口不依赖斜杠命令：移植时把技能目录整体放到目标平台的技能目录（如 `.agents/skills/`、
-`.dsh/skills/`）即可。
+成功时 stdout 首行 `pack: {output}/{规则组英文名}/_internal/evidence/pack.json`——把这个路径告诉
+本体技能（`python {dws-asset-ontology 技能目录}/run.py --pack {pack.json}`）。
+退出码：0 成功 / 1 制品问题 / 2 参数错误（与 `facts` 同一范式）。
+同目录下若已有 /analyze 精修步骤写的 `_internal/knowledge_ai.md`，导出时会把它的原文嵌进证据包当"假设"——
+想带上这一层，就先把 /analyze（含精修）跑完再导出；没跑不影响。
 
 ## 命令参数
 
@@ -244,4 +234,4 @@ python {skill_dir}/run.py semantic --dir {制品目录} --output ./output/ --sta
 - 修改 L1-L3 的任何事实数据（脚本产出）
 - 跳过脚本直接用 AI 分析 SQL
 - AI 增强时自己写 python/jq 读 knowledge_draft.json（用 `run.py inspect`）
-- 语义说明书里替数据说话：没实际执行过检查、没有检查记录，不得填结果或写"数据坐实"
+- 不在本技能里替本体技能干活：要"这个资产是什么"的说明书，导出证据包后交给 `dws-asset-ontology`

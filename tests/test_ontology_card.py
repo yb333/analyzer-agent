@@ -1,11 +1,11 @@
-"""本体卡（semantic_card）测试：空骨架、六条形式校验、状态、渲染。
+"""本体卡（ontology_card，本体技能）测试：空骨架、六条形式校验、状态、渲染。
 
 卡由模型从头写。参考卡（_reference_card：我充当模型手写的卡）静态时必须 0 错误、是草稿；
 做完数据检查后把有检查支撑的判断升到「数据坐实」，必须 0 错误、是已验证；渲染结果与
 expected/ 下的黄金快照逐行一致。六条不变量各自有正反用例。
 
 运行:
-    pytest tests/test_semantic_card.py -v
+    pytest tests/test_ontology_card.py -v
 """
 
 import copy
@@ -17,16 +17,18 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ANALYZER_REF = PROJECT_ROOT / "dws-pipeline-analyzer" / "references"
-SEM_FIX = PROJECT_ROOT / "tests" / "fixtures" / "semantic"
+ONTOLOGY_REF = PROJECT_ROOT / "dws-asset-ontology" / "references"
+ONT_FIX = PROJECT_ROOT / "tests" / "fixtures" / "ontology"
 sys.path.insert(0, str(ANALYZER_REF))
-sys.path.insert(0, str(SEM_FIX))
+sys.path.insert(0, str(ONTOLOGY_REF))
+sys.path.insert(0, str(ONT_FIX))
 
-import semantic_card as sc  # noqa: E402
+import ontology_card as oc  # noqa: E402
 from _golden import build_pack, log_all_checks  # noqa: E402
 from _reference_card import reference_card  # noqa: E402
 from _sqlite_sim import make_db  # noqa: E402
 
-EXPECTED = SEM_FIX / "expected"
+EXPECTED = ONT_FIX / "expected"
 
 
 @pytest.fixture
@@ -53,11 +55,11 @@ def _fid(pack, name):
 
 
 def _rules(card, pack):
-    return sorted({e["rule"] for e in sc.validate_card(card, pack)})
+    return sorted({e["rule"] for e in oc.validate_card(card, pack)})
 
 
 def _of_rule(card, pack, rule):
-    return [e for e in sc.validate_card(card, pack) if e["rule"] == rule]
+    return [e for e in oc.validate_card(card, pack) if e["rule"] == rule]
 
 
 def _norm(md: str) -> str:
@@ -66,7 +68,7 @@ def _norm(md: str) -> str:
 
 class TestSkeleton:
     def test_skeleton_is_empty_but_well_formed(self, pack):
-        sk = sc.card_skeleton(pack)
+        sk = oc.card_skeleton(pack)
         assert sk["asset"] == "DWB_CUST_ASSET_D" and sk["one_sentence"] == ""
         assert sk["row_type"] == {"kind": "unknown", "grain_fields": [], "time_basis": "",
                                   "evidence": [], "confirmation": "proposal"}
@@ -77,7 +79,7 @@ class TestSkeleton:
         assert len(_of_rule(sk, pack, "守恒")) == 132
 
     def test_schema_doc(self):
-        doc = sc.card_schema_doc()
+        doc = oc.card_schema_doc()
         for token in ("proposal（提议）", "static（静态坐实）", "data（数据坐实）", "n:1", "observation",
                       "unknown", "守恒", "--stage checks", "自己把几列归成一族"):
             assert token in doc, token
@@ -86,8 +88,8 @@ class TestSkeleton:
 class TestReferenceCard:
     def test_static_card_passes_as_draft(self, pack):
         card = reference_card(pack)
-        assert sc.validate_card(card, pack) == []
-        st = sc.card_status(card, pack)
+        assert oc.validate_card(card, pack) == []
+        st = oc.card_status(card, pack)
         assert st["status"] == "draft" and st["valid"]
         assert st["mandatory"] == {"rows": False, "grain_unique": None, "grain_done": False,
                                    "verified": False, "check_count": 0}
@@ -101,19 +103,19 @@ class TestReferenceCard:
 
     def test_data_card_passes_as_verified(self, verified):
         card = reference_card(verified, with_data=True)
-        assert sc.validate_card(card, verified) == []
-        st = sc.card_status(card, verified)
+        assert oc.validate_card(card, verified) == []
+        st = oc.card_status(card, verified)
         assert st["status"] == "verified" and st["mandatory"]["check_count"] == 10
 
     def test_data_card_without_checks_is_rejected(self, pack):
         card = reference_card(pack, with_data=True)
         assert set(_rules(card, pack)) == {"等级不可升"}            # 没有检查记录，data 一律退回
-        assert {e["where"] for e in sc.validate_card(card, pack)} >= {
+        assert {e["where"] for e in oc.validate_card(card, pack)} >= {
             "row_type", "objects[0]", "relations[0]", "constraints[0]", "constraints[2]"}
         # 枚举取值同样只认检查记录里记下的实际取值
         card["enums"].append({"field": _fid(pack, "cust_lvl"), "name": "客户等级", "source": "data",
                               "values": [{"value": "A", "label": "A"}], "confirmation": "static"})
-        assert [e["rule"] for e in sc.validate_card(card, pack) if e["where"] == "enums[1]"] == ["名实"]
+        assert [e["rule"] for e in oc.validate_card(card, pack) if e["where"] == "enums[1]"] == ["名实"]
 
 
 class TestConservation:
@@ -161,9 +163,9 @@ class TestConservation:
     def test_property_needs_family_or_fields(self, pack):
         card = reference_card(pack)
         card["properties"].append({"role": "measure", "name": "孤儿", "confirmation": "static"})
-        assert any("family 与 fields 必须且只能填一个" in e["message"] for e in sc.validate_card(card, pack))
+        assert any("family 与 fields 必须且只能填一个" in e["message"] for e in oc.validate_card(card, pack))
         card["properties"][-1]["fields"] = []
-        assert any("字段清单不能为空" in e["message"] for e in sc.validate_card(card, pack))
+        assert any("字段清单不能为空" in e["message"] for e in oc.validate_card(card, pack))
 
 
 class TestReferences:
@@ -194,12 +196,12 @@ class TestNoUpgrade:
         errs = _of_rule(card, refuted, "等级不可升")
         assert {e["where"] for e in errs} == {"row_type", "objects[0]", "constraints[0]", "constraints[1]"}
         assert all("被数据否证" in e["message"] for e in errs)      # 重复行的证件号也重复
-        assert sc.card_status(card, refuted, errors=[])["status"] == "draft"
+        assert oc.card_status(card, refuted, errors=[])["status"] == "draft"
 
     def test_human_is_not_open_to_model(self, pack):
         card = reference_card(pack)
         card["objects"][0]["confirmation"] = "human"
-        assert any("定案由人" in e["message"] for e in sc.validate_card(card, pack))
+        assert any("定案由人" in e["message"] for e in oc.validate_card(card, pack))
 
     def test_property_cannot_be_data(self, pack):
         card = reference_card(pack)
@@ -257,7 +259,7 @@ class TestEnumsAndShapes:
         card = reference_card(pack)
         card["enums"][0]["values"] = []
         card["enums"][0]["source"] = "guess"
-        errs = sc.validate_card(card, pack)
+        errs = oc.validate_card(card, pack)
         assert {e["where"] for e in errs} >= {"enums[0].values", "enums[0].source"}
 
     @pytest.mark.parametrize("path,value,where", [
@@ -282,30 +284,30 @@ class TestEnumsAndShapes:
         card["pending"].append({"kind": "question", "text": ""})
         card["one_sentence"] = ""
         del card["objects"][0]["identity_fields"]
-        errs = sc.validate_card(card, pack)
+        errs = oc.validate_card(card, pack)
         assert {e["where"] for e in errs} == {"pending[2].kind", "pending[3].text",
                                               "one_sentence", "objects[0].identity_fields"}
 
 
 class TestRender:
     def test_static_manual_matches_golden(self, pack):
-        md = _norm(sc.render_manual(reference_card(pack), pack))
+        md = _norm(oc.render_manual(reference_card(pack), pack))
         assert md == _norm((EXPECTED / "asset_manual.static.md").read_text(encoding="utf-8"))
         assert "> 状态：**草稿**" in md and "尚未记录任何数据检查" in md
 
     def test_verified_manual_matches_golden(self, verified):
-        md = _norm(sc.render_manual(reference_card(verified, with_data=True), verified))
+        md = _norm(oc.render_manual(reference_card(verified, with_data=True), verified))
         assert md == _norm((EXPECTED / "asset_manual.verified.md").read_text(encoding="utf-8"))
         assert "> 状态：**已验证**" in md and "C008 非空（contact_phone）" in md
 
     def test_nine_blocks_present(self, pack):
-        md = sc.render_manual(reference_card(pack), pack)
+        md = oc.render_manual(reference_card(pack), pack)
         for head in ("## 抬头", "## 事件或观测", "## 对象", "## 属性", "## 关系", "## 枚举",
                      "## 约束", "### 数据检查", "### 待裁决"):
             assert head in md, head
         assert "客户基本信息（借来的） | 描述 |" in md and "cust_name, cust_type, cert_no, branch_id" in md
 
     def test_format_errors(self):
-        assert sc.format_errors([]) == "形式校验通过"
-        text = sc.format_errors([{"rule": "守恒", "where": "F001", "message": "没有归属"}])
+        assert oc.format_errors([]) == "形式校验通过"
+        text = oc.format_errors([{"rule": "守恒", "where": "F001", "message": "没有归属"}])
         assert "形式校验未通过：1 处" in text and "[守恒] F001：没有归属" in text

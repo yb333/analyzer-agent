@@ -2,7 +2,7 @@
 
 DWS 数据仓库 ETL 资产理解工具——帮你快速理解一个 ETL 资产的数据从哪来、怎么加工的、字段怎么映射的，自动生成文档。
 
-在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。安装时会同步装到 dsh（DeepSeek Harness），那边用 `/dws-pipeline-analyzer` 或自然语言触发。
+在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。安装时会同步装到 dsh（DeepSeek Harness），那边用 `/dws-pipeline-analyzer` 或自然语言触发。仓库里有两个技能：`dws-pipeline-analyzer`（过程视角：怎么加工的）和 `dws-asset-ontology`（语义视角：这个资产是什么）。
 
 > 📋 **[更新日志](更新日志.md)** — 每次更新了什么，看这里
 
@@ -49,7 +49,7 @@ git pull
 
 （knowledge 过程文件在同级 `_internal/` 子目录里，一般不用管它。）
 
-> **用 dsh（DeepSeek Harness）的话**：技能已同步装到 `~/.agents/skills/`，dsh 会自动发现。输入 `/dws-pipeline-analyzer` 再带上制品路径，或直接用自然语言说需求（"分析这个制品包"）。`/analyze` 这类斜杠命令在 dsh 里暂不可用。
+> **用 dsh（DeepSeek Harness）的话**：技能已同步装到 `~/.agents/skills/`，dsh 会自动发现。输入 `/dws-pipeline-analyzer` 再带上制品路径，或直接用自然语言说需求（"分析这个制品包"）；要"这个资产是什么"的说明书用 `/dws-asset-ontology`。`/analyze` 这类斜杠命令在 dsh 里暂不可用。
 
 就这么简单！下面是更多能力的说明。
 
@@ -67,7 +67,8 @@ git pull
 | 跨资产影响分析 | `/impact-analysis --cross-asset` | 按表名自动定位代码仓目录，批量分析受影响资产 |
 | 需求 SPEC 导出 | `/export-spec` | 术加制品 → 需求SPEC.xlsx：数据源/表关联/需求字段自动填，业务背景人工位留给人补 |
 | 资产事实包导出 | `/export-facts` | 存量资产 → asset_facts.json 纯物理事实包（给 design-dev-agent 优化场景当输入） |
-| 资产说明书（语义视角） | `run.py semantic` | 回答"这个资产是什么"：工具出事实，模型做分析、自己查数据，出本体卡与说明书初稿 |
+| 证据包导出 | `run.py evidence` | 制品目录 → `pack.json`（自描述的事实包），交给本体技能当输入 |
+| 资产说明书（语义视角） | **另一个技能** `dws-asset-ontology`：`run.py --pack …` | 回答"这个资产是什么"：读证据包，模型做分析、自己查数据，出本体卡与说明书初稿 |
 
 ---
 
@@ -179,16 +180,29 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 /export-facts 制品目录
 ```
 
-### 8. 资产说明书·语义视角（`run.py semantic`）
+### 8. 资产说明书·语义视角（本体技能 `dws-asset-ontology`）
 
-上面的 `/analyze` 回答"这个资产**怎么加工的**"；这个入口回答"这个资产**是什么**"——用本体的
+上面的 `/analyze` 回答"这个资产**怎么加工的**"；本体技能回答"这个资产**是什么**"——用本体的
 词汇（对象、事件或观测、属性、关系、枚举、约束）出一份带证据的说明书初稿 `asset_manual.md`。
 给人看，也给本体/语义消费。
+
+这是**第二个技能**：仓库里的 `dws-asset-ontology/` 目录，安装时与本技能一起装（dsh 里是
+`/dws-asset-ontology`）。两个技能各自独立，之间只有一个文件：
+
+```
+制品目录 ──(dws-pipeline-analyzer：run.py evidence)──> _internal/evidence/pack.json
+         ──(dws-asset-ontology：run.py --pack …)──────> asset_manual.md + 本体卡
+```
+
+- **逆向技能导出证据包**（只出事实，不做语义判断）：每列的来源、表达式、类型、约束、怎么被使用，
+  以及定义性的逻辑——CASE 规则、聚合口径（函数、参数、分组键、过滤）、关联条件。
+- **本体技能读证据包**：零第三方依赖、不带引擎；`pack.json` 只读，本体的可变状态放旁边的
+  `data_evidence.json`。
 
 **模型是分析师，工具只出事实、判主张、守形式。** 一条原则：确定性的动作、能完全准确反映现状的，
 交给脚本；判断归模型。
 
-- **工具出事实**：每列的来源、表达式、类型、约束、怎么被使用；族、角色、行类型只作线索。
+- **工具出事实**：每列的来源、表达式、类型、约束、怎么被使用，以及 CASE 规则、聚合口径；族、角色、行类型只作线索。
 - **模型做分析**：读概要、按来源表/转换类型/用法筛着看列，自己判断怎么归族、每列是什么角色、
   一行是什么、关于哪个对象，从头写本体卡。
 - **数据验证必须做，由模型决定查什么**：模型整理到有疑问的地方，自己写 SQL、经库访问能力执行，
@@ -197,15 +211,13 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 - **守形式**：字段不漏不重、引用真实存在、枚举取值有依据；没查过数据的卡只能停在"草稿"。
 
 ```
-python run.py semantic --dir 制品目录 --output ./output/                 # 取证 + 概要 + 可选画像脚本 + 空卡骨架
-python run.py semantic --stage checks                                     # 数据检查的记录约定
-python run.py semantic --dir 制品目录 --output ./output/ --stage log --check unique --fields F001,F128 --purpose "…" --sql "…" --result-file r.txt
-python run.py semantic --dir 制品目录 --output ./output/ --stage validate # 本体卡的形式校验
-python run.py semantic --dir 制品目录 --output ./output/ --stage render   # 出 asset_manual.md
+python dws-pipeline-analyzer/run.py evidence --dir 制品目录 --output ./output/        # 逆向技能：导出证据包
+python dws-asset-ontology/run.py --pack output/DWB_XXX/_internal/evidence/pack.json    # 本体技能：概要 + 空卡骨架 + 可选画像脚本
+python dws-asset-ontology/run.py --pack … --stage log --check unique --fields F001,F128 --purpose "…" --sql "…" --result-file r.txt
+python dws-asset-ontology/run.py --pack … --stage render                              # 出 asset_manual.md
 ```
 
-这个入口不依赖斜杠命令，只依赖 `run.py` 和文件读写，可以直接搬到其他 agent 平台
-（如 `.agents/skills/`、`.dsh/skills/`）。模型流程见 `dws-pipeline-analyzer/references/semantic_workflow.md`。
+两个技能都不依赖斜杠命令。模型流程见 `dws-asset-ontology/references/ontology_workflow.md`。
 
 ---
 

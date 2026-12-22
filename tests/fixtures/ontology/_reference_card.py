@@ -11,7 +11,7 @@
     reference_card(pack, with_data=True) 做完数据检查后的卡（把有检查支撑的判断升到「数据坐实」）
 """
 
-import semantic_card as sc
+import ontology_card as oc
 
 _METRIC_FAMILIES = [
     ("avg", "各产品户均余额", "按产品 × 统计口径的户均余额（AVG）"),
@@ -96,7 +96,7 @@ def reference_card(pack: dict, with_data: bool = False) -> dict:
     ]
     data = "data" if with_data else "static"
     card = {
-        "schema_version": sc.CARD_SCHEMA_VERSION,
+        "schema_version": oc.CARD_SCHEMA_VERSION,
         "asset": pack["asset"]["name"],
         "one_sentence": ("这是关于「客户」的日度观测表：每个客户在每个数据日期一行，"
                          "汇总其各产品的余额、账户数、交易笔数与持有情况。"),

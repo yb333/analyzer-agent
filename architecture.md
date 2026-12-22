@@ -436,18 +436,31 @@ dws-pipeline-analyzer/
 │   ├── view_generator.py 文档化渲染
 │   ├── field_search.py   字段检索（复用engine）
 │   ├── impact_analyzer.py 关联影响分析
-│   ├── semantic.py       ★ 资产说明书（语义视角）入口 run.py semantic（分阶段：
-│   │                     pack/profile/fields/inspect/schema/checks/log/report/validate/render）
-│   ├── semantic_evidence.py 语义证据包（每列六维证据；族/骨架/行类型只作线索。只装配事实，
-│   │                     SQL/DDL 结构提取走 engine 的纯 AST 函数）
-│   ├── semantic_verify.py  数据证据层（可选基础画像是纯统计；模型自己写 SQL 做检查、按别名
-│   │                     记一笔，工具从原始数字判主张并留证；必验门；引擎不连库）
-│   ├── semantic_card.py     本体卡（空骨架/六条形式校验/状态/Markdown 渲染；卡由模型从头写）
-│   ├── semantic_workflow.md 模型流程文档（模型主导；平台无关，不依赖斜杠命令）
-│   │                     分工原则：确定性动作与能准确反映现状的交给脚本，判断归模型
+│   ├── evidence.py      ★ 证据包导出入口 run.py evidence（逆向技能交给本体技能的唯一契约；
+│   │                     与 facts 同一范式：目录直入、一次调用一次交卷、stdout `pack:` 定位行）
+│   ├── evidence_pack.py   证据包投影（schema 0.2；每列事实 + 定义性逻辑：CASE 规则、聚合口径、
+│   │                     聚合范围、条件原子、关联条件。只装配事实，SQL 结构提取走 engine 的
+│   │                     纯 AST 函数 extract_*；族/骨架/行类型只作线索）
 ├── vendor/ts_draft/      消费方 ts 草稿契约交付包 vendor（权威在消费方，方向与 asset_facts 相反；
 │                         test_vendor_sync 指纹联锁）
 ├── run.py                脚本调度器（dispatch到references/*.py）
+
+dws-asset-ontology/       ★ 第二个技能：资产本体（回答「这个资产是什么」，出资产说明书·语义视角）
+├── SKILL.md              触发条件 + 入口路由（描述 ≤500 字符：dsh 技能目录只渲染前 500）
+├── run.py                入口：run.py --pack {pack.json} --stage …（零第三方依赖，无依赖自检）
+├── references/
+│   ├── ontology.py        CLI（prepare/summary/fields/inspect/profile/schema/checks/log/report/
+│   │                     validate/render）
+│   ├── ontology_view.py   看证据：证据包加载与校验、只读契约、概要/字段清单/探查的渲染
+│   ├── ontology_checks.py 查数据：可选基础画像、检查记录、按别名判主张、必验门
+│   ├── ontology_card.py   本体卡：空骨架/六条形式校验/状态/Markdown 渲染（卡由模型从头写）
+│   └── ontology_workflow.md 模型流程文档（平台无关，不依赖斜杠命令）
+
+两个技能的边界（v1.35 起拆开）：
+  dws-pipeline-analyzer（引擎，过程视角）──run.py evidence──> {资产目录}/_internal/evidence/pack.json
+  dws-asset-ontology（零依赖，语义视角）<--run.py --pack------  pack.json 只读；本体的可变状态
+  （数据检查记录）写在同目录的 data_evidence.json。两边各自独立安装，互相不 import。
+  分工原则：确定性动作与能准确反映现状的交给脚本，判断归模型。
 
 commands/（每个command = 一个完整任务工作流）
 ├── analyze.md            资产文档化工作流

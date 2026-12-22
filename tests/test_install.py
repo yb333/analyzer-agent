@@ -20,7 +20,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from install import copy_skill, install_files, install_targets
+from install import collect_requirements, copy_skill, install_files, install_targets, scan_skills
 
 
 def _fake_repo(tmp_path: Path) -> Path:
@@ -125,3 +125,22 @@ class TestRealSkillShape:
             assert (skill_dir / "run.py").exists()
             front = (skill_dir / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
             assert "name: dws-pipeline-analyzer" in front
+
+    def test_dws_asset_ontology_is_discovered_and_installed_alongside(self, tmp_path):
+        """第二个技能（资产本体）不用改安装器：按目录自动发现、装到同样两处、不额外带依赖。"""
+        assert "dws-asset-ontology" in scan_skills(PROJECT_ROOT)
+        targets = install_targets("global", home=tmp_path / "home")
+
+        install_files(PROJECT_ROOT, scan_skills(PROJECT_ROOT), targets)
+
+        assert [s["name"] for s in targets] == ["codeagent", "dsh"]
+        for target in targets:
+            skill_dir = target["skills"] / "dws-asset-ontology"
+            assert (skill_dir / "SKILL.md").exists()
+            assert (skill_dir / "run.py").exists()
+            assert (skill_dir / "references" / "ontology.py").exists()
+            front = (skill_dir / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
+            assert "name: dws-asset-ontology" in front
+        # 本体技能零第三方依赖：合并后的依赖清单不会因为多了它而变长
+        assert collect_requirements(PROJECT_ROOT, scan_skills(PROJECT_ROOT)) == collect_requirements(
+            PROJECT_ROOT, ["dws-pipeline-analyzer"])

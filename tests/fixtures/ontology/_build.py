@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """生成本地测试资产 DWB_CUST_ASSET_D（客户资产日表，约 130 列的宽表）。
 
-资产说明书（语义视角，run.py semantic）的端到端测试资产。全部内容为合成数据，
+资产说明书（语义视角）的端到端测试资产（逆向技能导出证据包 → 本体技能出说明书）。全部内容为合成数据，
 不含任何真实业务口径；形态对齐真实制品：术加制品包 + LTS 调度 + DQ 质量规则 +
-DDL 放同一目录（`run.py semantic --dir` 直入，类型自动识别；DDL 按后缀收录，
+DDL 放同一目录（`run.py evidence --dir` 直入，类型自动识别；DDL 按后缀收录，
 所以必须放在目录顶层，不能放子目录）。
 
 列按族生成（验证「先骨架、再成族、例外单看」）：
@@ -14,7 +14,7 @@ DDL 放同一目录（`run.py semantic --dir` 直入，类型自动识别；DDL 
   - 审计与常量列
   - 例外：归不进族的 3 个单独口径
 
-重新生成：python3 tests/fixtures/semantic/_build.py
+重新生成：python3 tests/fixtures/ontology/_build.py
 """
 
 import sys

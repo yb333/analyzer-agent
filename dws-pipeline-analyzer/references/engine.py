@@ -3126,6 +3126,295 @@ def extract_equality_pairs(condition_sql: str) -> list:
     return pairs
 
 
+# ── 定义性事实提取（聚合口径 / 分组键 / 条件原子 / CASE 规则）──
+# 与上面几个函数同一纪律：只认 AST 里能确定的形态；认不出的保留原文（raw）、不猜。
+
+_CMP_OP_TEXT = {exp.EQ: "=", exp.NEQ: "<>", exp.GT: ">", exp.GTE: ">=", exp.LT: "<", exp.LTE: "<=",
+                exp.Like: "LIKE", exp.ILike: "ILIKE"}
+_NOT_CMP_OP_TEXT = {exp.EQ: "<>", exp.NEQ: "=", exp.GT: "<=", exp.GTE: "<", exp.LT: ">=", exp.LTE: ">"}
+# 占位符经 _replace_placeholders 后是字符串字面量，内容形如 ${XXX} 或 #var = value#
+_PARAM_LITERAL_RE = re.compile(r"^(?:\$\{[^}]+\}|#.*#)$", re.DOTALL)
+_OUTER_JOIN_MARK_RE = re.compile(r"\s*\(\+\)")
+
+
+def _clean_for_ast(text: str) -> str:
+    """SQL 原文 → 可解析文本：去注释、去 DWS 专有子句、占位符转字符串字面量。
+
+    与 parse_single_sql 同一套预处理（知识草稿里存的是原文，占位符是裸的 ${XXX}）。
+    """
+    clean = _strip_sql_comments(str(text or ""))
+    clean = _strip_dws_clauses(clean)
+    clean = _replace_placeholders(clean)
+    return clean.strip().rstrip(";").strip()
+
+
+def _parse_clean(text: str):
+    """原文清洗后按表达式解析（走缓存；解析失败返回 None）。"""
+    return _parse_expression(_clean_for_ast(text))
+
+
+def _node_text(node) -> str:
+    """节点 → 去多余空白的原文（oracle 方言）。"""
+    return " ".join(node.sql(dialect="oracle").split()) if node is not None else ""
+
+
+def _and_conjuncts(node) -> list:
+    """条件按顶层 AND 拆成合取项，保持原顺序；括号包住的 OR 整体保留。"""
+    conjuncts, stack = [], [node]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, exp.Paren) and isinstance(n.this, exp.And):
+            n = n.this
+        if isinstance(n, exp.And):
+            stack.extend([n.expression, n.this])   # 右侧先入栈，左侧先出
+        else:
+            conjuncts.append(n)
+    return conjuncts
+
+
+def _side(node) -> tuple:
+    """比较的一侧 → (类别, 文本, 外包函数)；类别 column / null / literal / expr。
+
+    包了一层函数的单列（透视里的 MAX(t.status)、SUBSTR(x, 1, 2)）按列处理并记下外包函数：
+    规则说的是"这一列等于某个值"，函数只是写法。
+    """
+    if isinstance(node, exp.Column):
+        return "column", _OUTER_JOIN_MARK_RE.sub("", _node_text(node)), ""
+    if isinstance(node, exp.Null):
+        return "null", "NULL", ""
+    text = _literal_text(node)
+    if text is not None:
+        return "literal", text, ""
+    cols = list(node.find_all(exp.Column)) if isinstance(node, exp.Func) else []
+    if len(cols) == 1:
+        return ("column", _OUTER_JOIN_MARK_RE.sub("", _node_text(cols[0])),
+                _node_text(node).split("(", 1)[0].strip().upper())   # 按原文记函数名（SUBSTR 不改写成 SUBSTRING）
+    return "expr", _node_text(node), ""
+
+
+def _in_window(node) -> bool:
+    """聚合节点是否落在窗口函数里（SUM(x) OVER (...)，含写在 OVER 的 ORDER BY 里的）。"""
+    p = node.parent
+    while p is not None:
+        if isinstance(p, exp.Window):
+            return True
+        if isinstance(p, (exp.Select, exp.Subquery, exp.CTE)):
+            return False
+        p = p.parent
+    return False
+
+
+def _value_kind(kind: str, value: str) -> str:
+    """字面量里形如 ${XXX} 的是平台变量——时间口径多半靠它表达。"""
+    if kind == "literal" and _PARAM_LITERAL_RE.match(value):
+        return "parameter"
+    return kind
+
+
+def _conjunct_atom(c) -> dict:
+    """单个合取项 → 条件原子 {column, op, value, value_kind, raw}。
+
+    认得出的形态：列 比较运算 值、IN 列表 / 子查询、IS [NOT] NULL、BETWEEN、[NOT] EXISTS，
+    以及它们外面套一层 NOT。认不出时 column 留空、value_kind 记 other，原文在 raw 里。
+    """
+    atom = {"column": "", "op": "", "value": "", "value_kind": "other",
+            "raw": _OUTER_JOIN_MARK_RE.sub("", _node_text(c))}
+    negate = False
+    if isinstance(c, exp.Not):
+        negate, c = True, c.this
+    while isinstance(c, exp.Paren) and not isinstance(c.this, (exp.And, exp.Or)):
+        c = c.this
+    if type(c) in _CMP_OP_TEXT:
+        (lk, lv, lw), (rk, rv, rw) = _side(c.this), _side(c.expression)
+        op = _CMP_OP_TEXT[type(c)]
+        if negate:
+            op = _NOT_CMP_OP_TEXT[type(c)] if type(c) in _NOT_CMP_OP_TEXT else "NOT " + op
+        if lk == "column" or rk == "column":
+            if rk == "column" and lk != "column":       # 列在右侧：换到左侧
+                (lk, lv, lw), (rk, rv, rw) = (rk, rv, rw), (lk, lv, lw)
+            atom.update(column=lv, op=op, value=rv, value_kind=_value_kind(rk, rv))
+            if lw:
+                atom["wrapped"] = lw                     # 列外包了一层函数（MAX(t.status) = '1'）
+        else:
+            atom.update(op=op, value_kind="expr")
+        return atom
+    col_text = _OUTER_JOIN_MARK_RE.sub("", _node_text(c.this)) if isinstance(c.this, exp.Column) else ""
+    if isinstance(c, exp.In):
+        items = c.args.get("expressions") or []
+        query = c.args.get("query")
+        op = "NOT IN" if negate else "IN"
+        if col_text and items:
+            vals = [_literal_text(x) for x in items]
+            if all(v is not None for v in vals):
+                atom.update(column=col_text, op=op, value=", ".join(vals), value_kind="list")
+            else:
+                atom.update(column=col_text, op=op, value_kind="expr")
+        elif col_text and query is not None:
+            atom.update(column=col_text, op=op, value=_node_text(query), value_kind="subquery")
+        else:
+            atom.update(op=op)
+        return atom
+    if isinstance(c, exp.Is) and isinstance(c.expression, exp.Null) and col_text:
+        atom.update(column=col_text, op="IS NOT NULL" if negate else "IS NULL", value_kind="null")
+        return atom
+    if isinstance(c, exp.Between) and col_text:
+        (lok, lov, _), (hok, hov, _) = _side(c.args.get("low")), _side(c.args.get("high"))
+        atom.update(column=col_text, op="NOT BETWEEN" if negate else "BETWEEN",
+                    value=f"{lov} AND {hov}",
+                    value_kind="range" if lok == hok == "literal" else "expr")
+        return atom
+    if isinstance(c, exp.Exists):
+        atom.update(op="NOT EXISTS" if negate else "EXISTS", value=_node_text(c.this),
+                    value_kind="subquery")
+        return atom
+    return atom
+
+
+def _is_structured(atom: dict) -> bool:
+    return bool(atom["column"]) and atom["value_kind"] not in ("other", "")
+
+
+def _inside_case(node) -> bool:
+    """节点是否嵌在另一个 CASE 里（嵌套 CASE 的分支归外层记录，不单独成规则）。"""
+    p = node.parent
+    while p is not None:
+        if isinstance(p, exp.Case):
+            return True
+        p = p.parent
+    return False
+
+
+def extract_aggregates(expr_sql: str) -> list:
+    """表达式里的聚合调用 → [{func, distinct, argument, window}]。
+
+        SUM(t.bal)                     → {"func": "SUM",  "distinct": False, "argument": "t.bal", "window": False}
+        COUNT(DISTINCT cust_id)        → {"func": "COUNT", "distinct": True,  "argument": "cust_id", ...}
+        SUM(x) OVER (PARTITION BY ...) → window=True（窗口聚合：口径是"组内累计"而不是"全组合计"）
+    只认 sqlglot 认作聚合函数的节点（SUM/COUNT/AVG/MAX/MIN/STDDEV…）；解析失败或没有聚合返回 []。
+    """
+    tree = _parse_clean(expr_sql)
+    if tree is None:
+        return []
+    out = []
+    for n in tree.walk():
+        # 排序类窗口函数（RANK/DENSE_RANK/NTILE/CUME_DIST）在 sqlglot 里也算聚合函数，但不是聚合
+        if not isinstance(n, exp.AggFunc) or isinstance(n, (exp.Rank, exp.Ntile, exp.CumeDist)):
+            continue
+        arg = n.this
+        distinct = isinstance(arg, exp.Distinct)
+        parts = list(arg.expressions) if distinct else [arg]
+        out.append({"func": str(n.sql_name() or "").upper(),
+                    "distinct": distinct,
+                    "argument": ", ".join(_node_text(p) for p in parts if p is not None),
+                    "window": _in_window(n)})
+    return out
+
+
+def extract_group_keys(sql_text: str) -> list:
+    """一条 SELECT（可带 WITH）的顶层分组键，按原文顺序。
+
+    给聚合口径用：一个聚合的"分组键"就是它所在查询的 GROUP BY——主查询传整条 SQL，
+    CTE 内的聚合传该 CTE 的查询体原文。集合操作（UNION）没有统一的顶层分组，返回 []——不猜。
+    解析失败返回 []。
+    """
+    text = _clean_for_ast(sql_text)
+    if not text:
+        return []
+    try:
+        tree = _parse_sqlglot_cached(text, "oracle")
+    except Exception:
+        return []
+    while isinstance(tree, exp.Paren):
+        tree = tree.this
+    if not isinstance(tree, exp.Select):
+        return []
+    group = tree.args.get("group")
+    return [_node_text(g) for g in group.expressions] if group is not None else []
+
+
+def extract_predicate_atoms(where_text: str) -> list:
+    """WHERE 条件 → 条件原子列表，按顶层 AND 拆、保持原顺序。
+
+        data_date >= ${bizdate} AND t.id = b.id AND amt > 100
+        → [{"column": "data_date", "op": ">=", "value": "${bizdate}", "value_kind": "parameter", "raw": ...},
+           {"column": "t.id", "op": "=", "value": "b.id", "value_kind": "column", ...},
+           {"column": "amt", "op": ">", "value": "100", "value_kind": "literal", ...}]
+    value_kind：literal 字面量 / parameter 平台变量 / column 另一列 / list / range / null /
+    subquery / expr 表达式 / other 认不出（原文在 raw 里）。
+    整段解析失败时退回按 AND 切文本，每个原子记 other。
+    """
+    text = re.sub(r"(?i)^where\s+", "", _clean_for_ast(where_text)).strip()
+    if not text:
+        return []
+    tree = _parse_expression(text)
+    if tree is None:
+        return [{"column": "", "op": "", "value": "", "value_kind": "other", "raw": p}
+                for p in _split_predicates(where_text)]
+    while isinstance(tree, exp.Paren):
+        tree = tree.this
+    atoms = [_conjunct_atom(c) for c in _and_conjuncts(tree)]
+    return [a for a in atoms if a["raw"].replace(" ", "").lower() != "1=1"]
+
+
+def extract_case_rules(expr_sql: str) -> dict:
+    """CASE WHEN 的规则形态——比 extract_case_literal_pairs 宽：阈值、AND 复合条件都记。
+
+        CASE WHEN amt > 100 THEN 'A'
+             WHEN amt > 50 AND flag = '1' THEN 'B'
+             ELSE 'C' END
+        → {"branches": [{"when": [{column: amt, op: >, value: 100, ...}],
+                         "when_raw": "amt > 100", "then": "A", "then_kind": "literal", "nested": False}, ...],
+           "else": "C", "else_kind": "literal", "partial": False}
+
+    每个分支的 when 是条件原子列表（同 extract_predicate_atoms）；THEN 是字面量记 literal，
+    是表达式（含列）记 expr。简单 CASE（CASE status WHEN '1' THEN …）折算成 status = '1'。
+    partial=True 表示规则不完整：有分支的条件认不出、THEN/ELSE 是嵌套 CASE、或没有 ELSE。
+    解析不了或没有 CASE 返回 {}。
+    """
+    tree = _parse_clean(expr_sql)
+    if tree is None:
+        return {}
+    cases = [c for c in tree.find_all(exp.Case) if not _inside_case(c)]
+    if not cases:
+        return {}
+    out = {"branches": [], "else": "", "else_kind": "none", "partial": False}
+    for case in cases:
+        operand = _node_text(case.this) if case.this is not None else ""
+        for cond, res in _case_branches(case):
+            branch = {"when": [], "when_raw": _node_text(cond), "then": "", "then_kind": "expr",
+                      "nested": isinstance(res, exp.Case)}
+            if operand and not isinstance(cond, exp.And):
+                # 简单 CASE：拿操作数与 WHEN 值做等值判断
+                kind, value, _ = _side(cond)
+                if kind == "literal":
+                    branch["when"] = [{"column": operand, "op": "=", "value": value,
+                                       "value_kind": _value_kind(kind, value),
+                                       "raw": branch["when_raw"]}]
+                else:
+                    branch["when"] = [{"column": operand, "op": "=", "value": value,
+                                       "value_kind": "expr", "raw": branch["when_raw"]}]
+            else:
+                while isinstance(cond, exp.Paren):
+                    cond = cond.this
+                branch["when"] = [_conjunct_atom(c) for c in _and_conjuncts(cond)]
+            lit = _literal_text(res)
+            branch["then"] = lit if lit is not None else _node_text(res)
+            branch["then_kind"] = "literal" if lit is not None else "expr"
+            if branch["nested"] or not branch["when"] or not all(_is_structured(a) for a in branch["when"]):
+                out["partial"] = True
+            out["branches"].append(branch)
+        default = case.args.get("default")
+        lit = _literal_text(default) if default is not None else None
+        if lit is None:
+            # 没有 ELSE：未列出的情况落 NULL——规则不完整；ELSE 是表达式时原文在 else 里
+            out["partial"] = True
+            out["else_kind"] = "none" if default is None else "expr"
+            out["else"] = _node_text(default)
+        else:
+            out["else"], out["else_kind"] = lit, "literal"
+    return out
+
+
 # ═══════════════════════════════════════════════════════════════
 # Step 4: build_topology() — 双图 + 场景分组
 # ═══════════════════════════════════════════════════════════════
