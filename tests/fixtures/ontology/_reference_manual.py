@@ -1,7 +1,8 @@
 """参考说明书：我充当模型，对测试资产 DWB_CUST_ASSET_D **从头写**的资产说明书（manual.json，schema 2.0）。
 
 作用有二：
-    1. 证明「模型读知识草稿 → 写说明书 → 提醒 → 渲染」这条链走得通（静态版与数据验证版都 0 缺口 0 提醒）
+    1. 证明「模型读知识草稿 → 写说明书 → 提醒 → 渲染」这条链走得通（静态版与数据验证版都 0 缺口 0 提醒）；
+       数据验证版带一条矛盾——合成数据里客户等级是随机生成的，与分档表达式不符，靠重算比对发现
     2. 渲染出的说明书作为黄金快照（expected/ 之下），也是给人看的样例
 
 写法体现模型主导、少设限：工具给的「表达式模板相同的列」只是一条事实——有的照用成员（各产品余额），
@@ -90,11 +91,12 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                ["MAX(CASE WHEN … THEN '1' ELSE '0' END)", "来源 ods.ods_acct_balance_di"], axis="产品"),
         _group("P10", "客户类型名称", "category", "客户类型代码翻译：P→个人、C→企业，其余→未知",
                [ids["cust_type_name"]],
-               ["表达式里的 CASE 字面量"] + (["C007：实际取值只有 个人/企业", "C009：按表达式重算与存量一致"] if with_data else []),
+               ["表达式里的 CASE 字面量"] + (["C008：实际取值只有 个人/企业", "C010：按表达式重算与存量一致"] if with_data else []),
                confirmation="data" if with_data else "static"),
         _group("P11", "客户等级", "category", "按当期总余额分档：≥500 万 A、≥100 万 B、>0 C、其余 D",
                [ids["cust_lvl"]],
-               ["表达式里的阈值 CASE（不是字面量对）"] + (["C003：实际取值 A/B/C/D"] if with_data else []),
+               ["表达式里的阈值 CASE（不是字面量对）"] + (["C003：实际取值 A/B/C/D", "C004：按分档规则重算 303 行不符——实际口径与表达式对不上"]
+                                                   if with_data else []),
                confirmation="data" if with_data else "static"),
         _group("P12", "是否风险客户", "flag", "risk_flag = 1 记 Y，否则 N",
                [ids["is_risk_cust"]], ["表达式里的 CASE 字面量；与 12 月持有标志表达式同模板，但不是一族"]),
@@ -105,13 +107,13 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                [ids["bal_rank_in_region"]], ["RANK() OVER (PARTITION BY region_id …)"]),
         _group("P15", "联系电话", "descriptive", "优先手机号，其次固话，最后 N/A；加密列",
                [ids["contact_phone"]], ["COALESCE(MAX(mobile), MAX(home_phone), 'N/A')", "制品包登记加密方式 SM4"]
-               + (["C005：null_cnt = 36，约一成为空"] if with_data else []),
+               + (["C006：null_cnt = 36，约一成为空"] if with_data else []),
                nullable_meaning="约一成客户为空：不是必有属性" if with_data else "",
                confirmation="data" if with_data else "static"),
         _group("P16", "账户总数", "measure", "去重账户数", [ids["acct_cnt"]], ["COUNT(DISTINCT t.acct_id)"], unit="个"),
         _group("P17", "总余额", "measure", "当期全部产品余额之和",
                [ids["tot_bal"]], ["SUM(CASE WHEN stat_cycle = 'CUR' …)"]
-               + (["C008：按定义重算（当期各产品余额之和）与存量逐行一致"] if with_data else []),
+               + (["C009：按定义重算（当期各产品余额之和）与存量逐行一致"] if with_data else []),
                unit="元", confirmation="data" if with_data else "static"),
         _group("P18", "逾期贷款余额", "measure", "逾期 30 天以上的贷款余额",
                [ids["overdue_loa_bal"]], ["SUM(CASE WHEN prod_code = 'LOA' AND overdue_days > 30 …)"], unit="元"),
@@ -151,16 +153,16 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                  "filters": ["只统计当期（stat_cycle = 'CUR'）的账户余额"],
                  "time_window": "当期",
                  "additive": "跨数据日期不可加（每日都是全量快照）；可按客户加总",
-                 "unit": "元", "evidence": ["表达式原文"] + (["C008：重算比对成立"] if with_data else []),
+                 "unit": "元", "evidence": ["表达式原文"] + (["C009：重算比对成立"] if with_data else []),
                  "confirmation": "data" if with_data else "static"},
             ],
             "enums": [
                 {"field": ids["cust_type_name"], "name": "客户类型名称",
                  "values": [{"value": "个人", "label": "个人"}, {"value": "企业", "label": "企业"}],
-                 "evidence": ["表达式里的 CASE 字面量"] + (["C007：实际取值", "C009：重算比对成立"] if with_data else []),
+                 "evidence": ["表达式里的 CASE 字面量"] + (["C008：实际取值", "C010：重算比对成立"] if with_data else []),
                  "confirmation": "data" if with_data else "static"},
                 {"field": ids["cust_lvl"], "name": "客户等级", "values": [{"value": v, "label": v} for v in "ABCD"],
-                 "evidence": ["表达式里的阈值 CASE"] + (["C003：实际取值"] if with_data else []),
+                 "evidence": ["表达式里的阈值 CASE"] + (["C003：实际取值 A/B/C/D"] if with_data else []),
                  "confirmation": "data" if with_data else "static"},
                 {"field": ids["is_risk_cust"], "name": "是否风险客户",
                  "values": [{"value": "Y", "label": "是"}, {"value": "N", "label": "否"}],
@@ -169,9 +171,16 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
             "rules": [{"name": "客户等级分档", "fields": [ids["cust_lvl"]],
                        "text": "按当期总余额分档：≥500 万 A、≥100 万 B、>0 C、其余 D",
                        "template": next(iter(_expr(dossier, "cust_lvl").values())).split(" AS ")[0],
-                       "evidence": ["表达式原文"]}],
+                       "evidence": ["表达式原文"] + (["C004：按这条规则重算不成立（diff_cnt=303）"] if with_data else []),
+                       "confirmation": "data" if with_data else "static"}],
         },
-        "conflicts": [],
+        "conflicts": ([{
+            "kind": "规则与数据不符",
+            "text": "客户等级按表达式里的分档规则（≥500 万 A、≥100 万 B、>0 C、其余 D）重算，400 行里 303 行与落表值不符；"
+                    "全表总余额最大约 60.6 万，按规则应全是 C，实际 A–D 都有——等级列的实际口径与表达式对不上",
+            "fields": [ids["cust_lvl"], ids["tot_bal"]],
+            "evidence": ["step_2 cust_lvl 表达式原文", "C004：重算不成立（diff_cnt=303）"],
+        }] if with_data else []),
     }
     return manual
 

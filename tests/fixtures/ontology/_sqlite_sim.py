@@ -69,7 +69,7 @@ def _row(cust: int, day: str, rnd: random.Random) -> dict:
         elif n == "del_flag":
             v = "0"                          # 与逻辑一致：常量 '0'
         elif n == "cust_lvl":
-            v = rnd.choice("ABCD")
+            v = rnd.choice("ABCD")         # 故意与分档表达式不符（按 tot_bal 重算应全为 C）：留给模型靠数据验证发现
         elif n == "bal_rank_in_region":
             v = 1 + cust % 40
         elif n == "contact_phone":
@@ -170,6 +170,11 @@ MODEL_CHECKS = [
     {"kind": "取值", "fields": ["cust_lvl"], "claim": "v in ('A', 'B', 'C', 'D')",
      "purpose": "客户等级是按阈值分的，看实际取值有哪些",
      "sql": "SELECT cust_lvl AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d GROUP BY cust_lvl ORDER BY n DESC"},
+    {"kind": "重算", "fields": ["cust_lvl"], "claim": "diff_cnt = 0",
+     "purpose": "客户等级是不是按表达式里的分档规则算出来的（按 tot_bal 重算一遍）",
+     "sql": "SELECT SUM(CASE WHEN CASE WHEN tot_bal >= 5000000 THEN 'A' WHEN tot_bal >= 1000000 THEN 'B' "
+            "WHEN tot_bal > 0 THEN 'C' ELSE 'D' END <> cust_lvl THEN 1 ELSE 0 END) AS diff_cnt "
+            "FROM dws.dwb_cust_asset_d"},
     {"kind": "非空", "fields": ["cust_name"], "claim": "null_cnt = 0",
      "purpose": "客户名称真的非空吗（质量规则 DQ_0003 的声明）",
      "sql": "SELECT SUM(CASE WHEN cust_name IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM dws.dwb_cust_asset_d"},

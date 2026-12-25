@@ -203,8 +203,9 @@ class TestShapeAndVocabulary:
         m["metrics"]["rules"][0]["text"] = ""
         result = om.check_manual(m, dossier)
         for where in ("metrics.measures[0].group", "metrics.measures[0].name", "metrics.measures[0].definition",
-                      "metrics.measures[1].fields", "metrics.rules[0].text"):
+                      "metrics.rules[0].text"):
             assert _at(result, "reminders", where), where
+        assert not _at(result, "reminders", "metrics.measures[1].fields")     # 度量的列可以跨族（试跑反馈）
         assert result["gaps"] == []
 
 
@@ -214,7 +215,7 @@ class TestDataHonesty:
         assert om.check_manual(m, checked)["reminders"] == []
         m["row"]["evidence"] = ["DDL 主键 (cust_id, data_date)"]       # 去掉引用 → 提醒
         assert "没有引用" in _at(om.check_manual(m, checked), "reminders", "row")[0]
-        m["row"]["evidence"] = ["C999 不存在", "C010 只留证"]           # 不存在的编号、没结论的检查都不算
+        m["row"]["evidence"] = ["C999 不存在", "C011 只留证"]           # 不存在的编号、没结论的检查都不算
         result = om.check_manual(m, checked)
         assert len(_at(result, "reminders", "row")) == 2
         assert "C999 不存在" in _at(result, "reminders", "row")[0] and "没有引用" in _at(result, "reminders", "row")[1]
@@ -223,9 +224,13 @@ class TestDataHonesty:
         """「联系电话不是必有属性」的依据正是一笔不成立的非空检查——否证也是数据验证。"""
         m = reference_manual(checked, with_data=True)
         p15 = next(g for g in m["catalog"]["groups"] if g["id"] == "P15")
-        assert p15["confirmation"] == "data" and "C005" in p15["evidence"][2]
+        assert p15["confirmation"] == "data" and "C006" in p15["evidence"][2]
         assert om.check_manual(m, checked)["reminders"] == []
-        assert "数据验证过（C005）" in om.render_manual(m, checked)
+        assert "数据验证过（C006）" in om.render_manual(m, checked)
+        # 规则被数据否证：规则条目自己也能标 data 并引用那笔不成立的检查
+        rule = m["metrics"]["rules"][0]
+        assert rule["confirmation"] == "data" and "C004" in rule["evidence"][1]
+        assert "｜确认程度：数据验证过（C004）" in om.render_manual(m, checked)
 
     def test_status_follows_the_grain_check(self, dossier, manual, checked):
         assert om.check_manual(manual, dossier)["status"] == "draft"              # 没查数据
@@ -254,7 +259,8 @@ class TestRemindersOnly:
         m = copy.deepcopy(manual)
         m["metrics"]["enums"][0]["values"].append({"value": "政府", "label": "政府"})
         note = _at(om.check_manual(m, dossier), "reminders", "metrics.enums[0]")[0]
-        assert note == "枚举取值 ['政府'] 在 cust_type_name 的表达式原文和记下的实际取值里都找不到——没有依据"
+        assert note.startswith("枚举取值 ['政府'] 在 cust_type_name 的表达式原文和记下的实际取值里都找不到——没有依据。"
+                               "查一次实际取值就能坐实（--stage log --kind 取值")
         assert om.check_manual(manual, dossier)["reminders"] == []                 # 原来的取值都在表达式里
 
     def test_literal_matching_is_on_literals_not_substrings(self):
@@ -321,7 +327,8 @@ class TestRenderAndFormat:
         assert "- 粒度键：cust_id, data_date｜数据验证：未验证" in md
         v = om.render_manual(reference_manual(checked, with_data=True), checked, round_no=2)
         assert "> 状态：**已验证**｜第 2 轮" in v and "数据验证：成立（C001）" in v
-        assert "- C005 非空（contact_phone）：联系电话是不是每行都有（决定它算不算必有属性）｜主张 `null_cnt = 0` → 不成立" in v
+        assert "- C006 非空（contact_phone）：联系电话是不是每行都有（决定它算不算必有属性）｜主张 `null_cnt = 0` → 不成立" in v
+        assert v.count("## 矛盾提示\n- 规则与数据不符：客户等级按表达式里的分档规则") == 1      # 合成数据里故意埋的矛盾
         assert "只留证，不下结论" in v and "## 背景资料" not in v
         m = reference_manual(checked, with_data=True)
         m["background"] = [{"source": "设计说明.docx", "readable": True, "used_for": ["一行是什么"]},

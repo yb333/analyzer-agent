@@ -264,8 +264,8 @@ class TestFullFlow:
         # 只读契约：记了画像和 10 笔检查，知识草稿一个字节没变；可变状态在 _internal/ontology/ 的 side-car
         assert draft.read_bytes() == before
         de = json.loads(_read(_work(out) / "data_evidence.json"))
-        assert de["rows"] == 400 and len(de["checks"]) == 10 and de["checks"][4]["holds"] is False
-        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 11
+        assert de["rows"] == 400 and len(de["checks"]) == 11 and de["checks"][3]["holds"] is False
+        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 12
         assert _read(_work(out) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
 
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir), with_data=True))
@@ -277,8 +277,8 @@ class TestFullFlow:
         expected = _read(EXPECTED / "asset_manual.verified.md").replace("第 1 轮", "第 2 轮")
         assert _norm_md(_read(_manual(out))) == _norm_md(expected)
         full = json.loads(_read(_manual(out).with_suffix(".json")))
-        assert full["status"] == "verified" and len(full["data_checks"]) == 10 and full["rows"] == 400
-        assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 10 笔检查（成立 8｜不成立 1") == 1
+        assert full["status"] == "verified" and len(full["data_checks"]) == 11 and full["rows"] == 400
+        assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 11 笔检查（成立 8｜不成立 2") == 1
 
     def test_log_prints_verdict_and_grain_line(self, fresh, con, tmp_path):
         out, asset_dir = fresh
@@ -290,10 +290,12 @@ class TestFullFlow:
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
         r = _ont(asset_dir, "--stage", "report")
         assert r.returncode == 0 and "粒度键（cust_id, data_date）：成立（C001）" in r.stdout
-        r = _log(asset_dir, con, MODEL_CHECKS[4], tmp_path)                 # 联系电话非空：不成立
+        r = _log(asset_dir, con, MODEL_CHECKS[5], tmp_path)                 # 联系电话非空：不成立
         assert "→ 不成立（null_cnt=36）" in r.stdout
-        r = _log(asset_dir, con, MODEL_CHECKS[9], tmp_path)                 # 只留证
-        assert "已记录 C003 分布 → 只留证，不判" in r.stdout
+        r = _log(asset_dir, con, MODEL_CHECKS[3], tmp_path)                 # 客户等级按分档规则重算：不成立
+        assert "→ 不成立（diff_cnt=303）" in r.stdout
+        r = _log(asset_dir, con, MODEL_CHECKS[-1], tmp_path)                # 只留证
+        assert "已记录 C004 分布 → 只留证，不判" in r.stdout
 
     def test_log_contract_errors_exit_2(self, fresh, con, tmp_path):
         out, asset_dir = fresh

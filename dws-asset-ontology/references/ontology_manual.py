@@ -92,10 +92,11 @@ ITEMS = {
                       "role（" + " / ".join(f"{k} {v}" for k, v in ROLE_LABELS.items()) + "）、"
                       "fields（成员列的字段编号）、axis（变化轴）、unit（单位）、"
                       "nullable_meaning（空值是什么意思）、evidence、confirmation",
-    "metrics.measures": "每项 name、group（挂在哪个族上，填族编号）、fields、definition、template（算法模板）、"
-                        "filters、time_window、additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation",
+    "metrics.measures": "每项 name、group（想挂在哪个族上展示就填它的编号，可省；度量的列不必都在这个族里）、"
+                        "fields、definition、template（算法模板）、filters、time_window、"
+                        "additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation",
     "metrics.enums": "每项 field、name、values（每项 value、label）、evidence、confirmation",
-    "metrics.rules": "每项 name、fields、text（规则内容）、template、evidence",
+    "metrics.rules": "每项 name、fields、text（规则内容）、template、evidence、confirmation（这条规则有没有被数据验证过）",
     "conflicts": "每项 kind（随手写是什么矛盾）、text、fields、evidence（哪两件事对不上、各自从哪看到）",
 }
 # 没写就算缺口的必填项（其余必填项没写只提醒）
@@ -366,12 +367,10 @@ def check_manual(manual, dossier: dict) -> dict:
             remind(w + ".name", "度量名没写")
         if not str(m.get("definition") or "").strip():
             remind(w + ".definition", "度量的定义没写")
-        fids = ids_ok(m.get("fields"), w + ".fields")
+        ids_ok(m.get("fields"), w + ".fields")
         gid = str(m.get("group") or "")
-        if gid not in group_fields:
-            remind(w + ".group", f"度量要挂在某个族上，{gid!r} 不是已定义的族编号")
-        elif not set(fids) <= set(group_fields[gid]):
-            remind(w + ".fields", f"度量的列不在它所属的族 {gid} 里")
+        if gid and gid not in group_fields:
+            remind(w + ".group", f"度量挂的族编号 {gid!r} 没有定义")      # 度量的列可以跨族，不提醒
         if not _strs(m.get("evidence")):
             no_evidence.append(str(m.get("name") or w))
         support(m, w)
@@ -389,7 +388,8 @@ def check_manual(manual, dossier: dict) -> dict:
                     and not _literal_in(str((v or {}).get("value")), logic)
                     and str((v or {}).get("value")) not in actual]
             if lost:
-                remind(w, f"枚举取值 {lost} 在 {by[fid]['name']} 的表达式原文和记下的实际取值里都找不到——没有依据")
+                remind(w, f"枚举取值 {lost} 在 {by[fid]['name']} 的表达式原文和记下的实际取值里都找不到——没有依据。"
+                          "查一次实际取值就能坐实（--stage log --kind 取值 --claim \"v in (…)\"），或删掉没有依据的取值")
         if not _strs(e.get("evidence")):
             no_evidence.append(str(e.get("name") or w))
         support(e, w)
@@ -399,6 +399,7 @@ def check_manual(manual, dossier: dict) -> dict:
             remind(w + ".text", "规则内容没写")
         if not _strs(r.get("evidence")):
             no_evidence.append(str(r.get("name") or w))
+        support(r, w)
 
     # ── 矛盾：每条带依据 ──
     for n, c in enumerate(_items(manual, "conflicts")):
@@ -636,6 +637,7 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
         L.append(f"- **{_cell(r.get('name'))}**（{_names(by, [i for i in _list(r.get('fields')) if i in by])}）："
                  f"{_cell(r.get('text'))}"
                  + (f"｜模板：`{_cell(r.get('template'))}`" if r.get("template") else "")
+                 + (f"｜确认程度：{_c(r, cmap)}" if r.get("confirmation") else "")
                  + (f"｜依据：{_ev(r.get('evidence'))}" if _strs(r.get("evidence")) else ""))
     if not rules:
         L.append("- 无")

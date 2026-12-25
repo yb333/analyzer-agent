@@ -200,7 +200,7 @@
 | 是否风险客户 | is_risk_cust | Y=是、N=否 | 从草稿事实得出 |
 
 ### 分类规则
-- **客户等级分档**（cust_lvl）：按当期总余额分档：≥500 万 A、≥100 万 B、>0 C、其余 D｜模板：`CASE WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 5000000 THEN 'A' WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 1000000 THEN 'B' WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) > 0 THEN 'C' ELSE 'D' END`｜依据：表达式原文
+- **客户等级分档**（cust_lvl）：按当期总余额分档：≥500 万 A、≥100 万 B、>0 C、其余 D｜模板：`CASE WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 5000000 THEN 'A' WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) >= 1000000 THEN 'B' WHEN SUM(CASE WHEN t.stat_cycle = 'CUR' THEN t.balance ELSE 0 END) > 0 THEN 'C' ELSE 'D' END`｜确认程度：从草稿事实得出｜依据：表达式原文
 
 ## 依据与数据检查
 - 粒度键唯一性：未验证｜行数 未取到｜检查 0 笔

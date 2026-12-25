@@ -45,6 +45,9 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage fields --from ods_c
 python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F012                    # 单列 / --template T02 / --step step_1
 ```
 
+筛列参数的取值：`--from` 表名子串；`--usage` join / where / group_by；`--lineage` pass_through / derived /
+constant；`--transform` direct / aggregate / window / pivot…；`--hint` identity / measure / category / flag / time。
+
 读的时候带着这些问题：
 
 - **全链路**：`pass_through` 是全链路直取（含义是借来的，看上游）；`derived` 是有加工（含义在这里定义，

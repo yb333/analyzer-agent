@@ -29,9 +29,9 @@
 | `catalog` | 是 | 列目录 |
 | `catalog.groups` | 是 | 族：**每一列恰好属于一个族**，技术列单独成族。每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、role（identity 标识 / measure 度量 / category 分类 / flag 标志 / time 时间 / technical 技术 / descriptive 描述）、fields（成员列的字段编号）、axis（变化轴）、unit（单位）、nullable_meaning（空值是什么意思）、evidence、confirmation |
 | `metrics` | 是 | 度量口径 |
-| `metrics.measures` | 否 | 度量。每项 name、group（挂在哪个族上，填族编号）、fields、definition、template（算法模板）、filters、time_window、additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation |
+| `metrics.measures` | 否 | 度量。每项 name、group（想挂在哪个族上展示就填它的编号，可省；度量的列不必都在这个族里）、fields、definition、template（算法模板）、filters、time_window、additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation |
 | `metrics.enums` | 否 | 枚举。每项 field、name、values（每项 value、label）、evidence、confirmation |
-| `metrics.rules` | 否 | 分类规则。每项 name、fields、text（规则内容）、template、evidence |
+| `metrics.rules` | 否 | 分类规则。每项 name、fields、text（规则内容）、template、evidence、confirmation（这条规则有没有被数据验证过） |
 | `conflicts` | 是 | 矛盾：只放事实之间对不上的地方，没有就留空数组。每项 kind（随手写是什么矛盾）、text、fields、evidence（哪两件事对不上、各自从哪看到） |
 
 ## 工具只守两条底线，其余只提醒（不拦出稿）

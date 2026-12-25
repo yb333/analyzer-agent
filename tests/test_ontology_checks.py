@@ -204,12 +204,13 @@ class TestJudge:
     def test_every_model_check_is_judged_by_its_own_claim(self, asset_dir):
         d, _, _ = _checked(asset_dir)
         checks = d["data_evidence"]["checks"]
-        assert [c["id"] for c in checks] == [f"C{n:03d}" for n in range(1, 11)]
+        assert [c["id"] for c in checks] == [f"C{n:03d}" for n in range(1, len(MODEL_CHECKS) + 1)]
         assert [c["check_kind"] for c in checks] == [c["kind"] for c in MODEL_CHECKS]
-        assert [c["holds"] for c in checks] == [True, True, True, True, False, True, True, True, True, None]
+        # C004 客户等级按分档规则重算不成立（合成数据故意埋的矛盾）；C006 联系电话非空不成立
+        assert [c["holds"] for c in checks] == [True, True, True, False, True, False, True, True, True, True, None]
         assert d["data_evidence"]["errors"] == []
         assert checks[0]["claim"] == "key_cnt = row_cnt" and checks[0]["columns"] == ["key_cnt", "row_cnt"]
-        assert checks[9]["claim"] == "" and checks[9]["note"] == ""                # 只留证，不判
+        assert checks[-1]["claim"] == "" and checks[-1]["note"] == ""                # 只留证，不判
 
     def test_profile_facts_per_column(self, asset_dir):
         d, _, _ = _checked(asset_dir)
@@ -320,9 +321,10 @@ class TestReport:
         d, _, _ = _checked(asset_dir)
         report = ovc.render_verification_report(d, [_fid(d, "cust_id"), _fid(d, "data_date")])
         assert "- 画像：行数 400｜528 个列指标" in report and "- 粒度键（cust_id, data_date）：成立（C001）" in report
-        assert "- 检查 10 笔：成立 8｜不成立 1｜其余只留证或判不了" in report
-        assert "| C005 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | `null_cnt = 0` | 不成立（null_cnt=36） |" in report
-        assert "| C010 | 分布 | — |" in report and "只留证，不判 |" in report
+        assert "- 检查 11 笔：成立 8｜不成立 2｜其余只留证或判不了" in report
+        assert "| C004 | 重算 | cust_lvl |" in report and "| 不成立（diff_cnt=303） |" in report
+        assert "| C006 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | `null_cnt = 0` | 不成立（null_cnt=36） |" in report
+        assert "| C011 | 分布 | — |" in report and "只留证，不判 |" in report
         assert "常量列：region_lvl, etl_cycle, etl_time, data_src, del_flag" in report
         assert "判不了的记录" not in report and "400.0" not in report
         refuted = _checked(make_asset_dir(), dup=True)[0]
