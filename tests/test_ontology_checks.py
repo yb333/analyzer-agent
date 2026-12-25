@@ -1,12 +1,13 @@
-"""数据检查记录（ontology_checks，本体技能）测试——模型主导的数据验证。
+"""数据检查（ontology_checks，本体技能）测试——模型写主张，工具算真假。
 
-工具不生成带判断的查询：只起草一份纯统计的基础画像，并按别名判模型记下的检查。
-在 sqlite 假库上验证：
+工具不生成带判断的查询、不约定别名：只起草一份纯统计的基础画像，并把模型记下的每笔检查
+按它自己写的那句主张对着结果算成 成立 / 不成立 / 判不了。在 sqlite 假库上验证：
 - 基础画像脚本只含事实（行数 + 各列非空数/去重数/最小最大），只读、可限定范围
 - 结果文本解析：CSV / 制表符 / Markdown 表格 / 多表
-- 检查记录的合约：类型、字段数、结果列别名
-- 判主张：唯一性、非空、实际取值、引用完整性、重算、留证；基础画像逐列记事实
-- 校验层的查询接口（有没有数据支撑）与必验门（行数 + 所声明粒度键的唯一性成立）
+- 主张：认什么写法（含 SQL 习惯的 = 和 <>）、逐行全真才算成立、什么情况判不了、危险写法一律拒绝
+- 记录：缺目的/SQL/结果、字段不存在、主张的列不在结果里 → CheckError；画像多表并成一行
+- 整体重算：每笔检查的结论、画像逐列事实、坏记录隔离、可重复执行
+- 说明书这一侧的查询：引用的检查编号、恰好针对某组列的检查、粒度键是否被验证、实际取值
 
 运行:
     pytest tests/test_ontology_checks.py -v
@@ -31,6 +32,7 @@ from _golden import log_all_checks, make_asset_dir  # noqa: E402
 from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv  # noqa: E402
 
 T = "dws.dwb_cust_asset_d"
+EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
 
 
 @pytest.fixture(scope="module")
@@ -40,7 +42,7 @@ def asset_dir(tmp_path_factory) -> Path:
 
 @pytest.fixture
 def dossier(asset_dir) -> dict:
-    return ov.load_dossier(asset_dir)
+    return ov.load_dossier(asset_dir, with_data=False)
 
 
 @pytest.fixture
@@ -48,8 +50,8 @@ def con():
     return make_db()
 
 
-def _checked(dup=False, asset_dir=None):
-    d = ov.load_dossier(asset_dir or make_asset_dir(), with_data=False)
+def _checked(asset_dir, dup=False):
+    d = ov.load_dossier(asset_dir, with_data=False)
     c = make_db(dup=dup)
     entries = log_all_checks(d, c)
     return d, c, entries
@@ -59,20 +61,24 @@ def _fid(d, name):
     return next(f["id"] for f in d["fields"] if f["name"] == name)
 
 
+def _table(columns, rows):
+    return {"columns": columns, "rows": rows}
+
+
 class TestProfileScriptIsFactsOnly:
     def test_rows_and_column_chunks_only(self, dossier):
         script = ovc.build_profile_script(dossier)
         kinds = [s["kind"] for s in script["statements"]]
         assert kinds[0] == "rows" and kinds.count("columns") == 7 and len(kinds) == 8
-        assert {s["check"] for s in script["statements"]} == {"row_count", "profile"}
         covered = [i for s in script["statements"] if s["kind"] == "columns" for i in s["field_ids"]]
         assert covered == [f["id"] for f in dossier["fields"]]
 
-    def test_no_judgement_queries(self, dossier):
+    def test_no_judgement_queries_and_header_says_how_to_log(self, dossier):
         """不含粒度检查、不含取值 Top-N：那些是模型按自己的疑问决定要不要查的。"""
         sql = ovc.render_script_sql(ovc.build_profile_script(dossier))
         for word in ("DISTINCT cust_id, data_date", "GROUP BY", "ORDER BY", "LIMIT", "FETCH"):
             assert word not in sql, word
+        assert "-- 再 --stage log-profile --result-file 记下" in sql and "dbkit" in sql
 
     def test_readonly_single_statement_and_scope(self, dossier):
         script = ovc.build_profile_script(dossier, scope="data_date = '2026-12-18'")
@@ -84,6 +90,7 @@ class TestProfileScriptIsFactsOnly:
             ovc.ensure_readonly({"statements": [{"id": "X", "sql": "DELETE FROM t"}]})
         with pytest.raises(ValueError):
             ovc.ensure_readonly({"statements": [{"id": "X", "sql": "SELECT 1; DROP TABLE t"}]})
+
 
 class TestParseResultText:
     def test_csv_tsv_markdown(self):
@@ -106,171 +113,195 @@ class TestParseResultText:
         assert ovc.parse_result_text(to_csv(table))[0]["rows"] == [["400"]]
 
 
-class TestMakeCheckContract:
-    def test_rejects_bad_input(self, dossier):
-        one = [{"columns": ["x"], "rows": [[1]]}]
-        with pytest.raises(ovc.CheckError, match="不认识"):
-            ovc.make_check(dossier, "grain", [], "", "SELECT 1", one)
-        with pytest.raises(ovc.CheckError, match="不存在"):
-            ovc.make_check(dossier, "unique", ["F999"], "", "SELECT 1", one)
-        with pytest.raises(ovc.CheckError, match="缺列"):
-            ovc.make_check(dossier, "unique", ["F001"], "", "SELECT 1", one)
-        with pytest.raises(ovc.CheckError, match="只带 1 个字段"):
-            ovc.make_check(dossier, "not_null", ["F001", "F002"], "", "SELECT 1",
-                          [{"columns": ["null_cnt"], "rows": [[0]]}])
-        with pytest.raises(ovc.CheckError, match="至少要带 1 个字段"):
-            ovc.make_check(dossier, "unique", [], "", "SELECT 1",
-                          [{"columns": ["key_cnt"], "rows": [[1]]}])
+class TestClaim:
+    def test_comparisons_and_sql_habits(self):
+        t = _table(["key_cnt", "row_cnt"], [["400", "400"]])
+        assert ovc.evaluate_claim("key_cnt = row_cnt", t) is True            # SQL 习惯的单个 =
+        assert ovc.evaluate_claim("key_cnt == row_cnt", t) is True
+        assert ovc.evaluate_claim("key_cnt = row_cnt", _table(["key_cnt", "row_cnt"], [["400", "402"]])) is False
+        assert ovc.evaluate_claim("key_cnt <> row_cnt", _table(["key_cnt", "row_cnt"], [["400", "402"]])) is True
+        assert ovc.evaluate_claim("n >= 1 and n <= 5", _table(["n"], [["3"]])) is True
+        assert ovc.evaluate_claim("diff_cnt = 0", _table(["diff_cnt"], [["0.0"]])) is True
+        assert ovc.evaluate_claim("rate < 0.01", _table(["rate"], [["0.09"]])) is False
+        assert ovc.evaluate_claim("a + b = 3 and not a = 2", _table(["a", "b"], [["1", "2"]])) is True
+        assert ovc.evaluate_claim("a / 2 >= 0.5", _table(["a"], [["1"]])) is True
+
+    def test_strings_in_and_case_insensitive_columns(self):
+        t = _table(["V", "n"], [["个人", "5"], ["企业", "6"]])
+        assert ovc.evaluate_claim("v in ('个人', '企业')", t) is True          # 列名不分大小写
+        assert ovc.evaluate_claim("v in ('个人', '企业')", _table(["v"], [["个人"], ["其他"]])) is False
+        assert ovc.evaluate_claim("v = 'x' or v = 'y'", _table(["v"], [["y"]])) is True
+        assert ovc.evaluate_claim("v = 'a=b'", _table(["v"], [["a=b"]])) is True   # 引号里的 = 不动
+        assert ovc.evaluate_claim("v not in ('x')", _table(["v"], [["y"]])) is True
+
+    def test_every_row_must_hold(self):
+        t = _table(["v", "n"], [["个人", "5"], ["企业", "0"]])
+        assert ovc.evaluate_claim("n > 0", t) is False
+        assert ovc.evaluate_claim("n >= 0", t) is True
+
+    def test_undecidable_is_not_false(self):
+        assert ovc.evaluate_claim("a = 1", _table(["a"], [])) is None             # 结果为空
+        assert ovc.evaluate_claim("a = 1", _table(["b"], [["1"]])) is None         # 列不在结果里
+        assert ovc.evaluate_claim("a = 1", _table(["a"], [[None]])) is None        # 单元是空值
+        assert ovc.evaluate_claim("a = 1", _table(["a"], [["NULL"]])) is None
+        assert ovc.evaluate_claim("a > 1", _table(["a"], [["x"]])) is None         # 数与字符串比不出大小
+        assert ovc.evaluate_claim("a / b = 1", _table(["a", "b"], [["1", "0"]])) is None
+        assert ovc.evaluate_claim("", _table(["a"], [["1"]])) is None              # 没写主张
+
+    @pytest.mark.parametrize("bad", [
+        '__import__("os").system("x")', "a.__class__", "a[0] = 1", "a[0]", "lambda: 1", "f'{a}'", "a if b else c",
+        "a := 1", "a ** 3", "[x for x in a]", "a; b", "a = 1; import os", "open('x')", "a.b.c"])
+    def test_dangerous_or_unknown_syntax_is_rejected(self, bad):
+        with pytest.raises(ovc.CheckError):
+            ovc.compile_claim(bad)
+
+    def test_compile_and_names(self):
+        assert ovc.compile_claim("  ") is None and ovc.claim_names("") == []
+        assert ovc.claim_names("Key_Cnt = row_CNT and v in ('a')") == ["Key_Cnt", "row_CNT", "v"]
+
+
+class TestMakeCheck:
+    def test_requires_purpose_sql_and_result(self, dossier):
+        one = [_table(["x"], [[1]])]
+        with pytest.raises(ovc.CheckError, match="目的"):
+            ovc.make_check(dossier, "", "SELECT 1", one)
+        with pytest.raises(ovc.CheckError, match="SQL"):
+            ovc.make_check(dossier, "目的", "", one)
         with pytest.raises(ovc.CheckError, match="结果为空"):
-            ovc.make_check(dossier, "row_count", [], "", "SELECT 1", [])
+            ovc.make_check(dossier, "目的", "SELECT 1", [])
 
-    def test_fields_by_name_or_id_and_entry_shape(self, dossier):
-        entry = ovc.make_check(dossier, "unique", ["cust_id", "F128"], "粒度", "SELECT …",
-                              [{"columns": ["key_cnt", "row_cnt"], "rows": [["400", "400"]]}])
-        assert entry["fields"] == ["F001", "F128"]
-        assert set(entry) == {"check", "fields", "purpose", "scope", "sql", "columns", "rows", "logged_at"}
+    def test_fields_by_name_or_id_optional_and_entry_shape(self, dossier):
+        entry = ovc.make_check(dossier, "粒度", "SELECT …", [_table(["key_cnt", "row_cnt"], [["400", "400"]])],
+                               fields=["cust_id", "F128"], kind="唯一性", claim="key_cnt = row_cnt")
+        assert entry == {"type": "check", "check_kind": "唯一性", "fields": ["F001", "F128"], "purpose": "粒度",
+                         "scope": "", "sql": "SELECT …", "claim": "key_cnt = row_cnt",
+                         "columns": ["key_cnt", "row_cnt"], "rows": [["400", "400"]], "note": "",
+                         "logged_at": entry["logged_at"]}
+        bare = ovc.make_check(dossier, "留证", "SELECT …", [_table(["n"], [[1]])])
+        assert bare["fields"] == [] and bare["claim"] == "" and bare["check_kind"] == ""
+        with pytest.raises(ovc.CheckError, match="不存在"):
+            ovc.make_check(dossier, "x", "SELECT …", [_table(["n"], [[1]])], fields=["F999"])
 
-    def test_profile_merges_tables(self, dossier):
-        tables = [{"columns": ["F001_notnull", "F001_distinct"], "rows": [["400", "100"]]},
-                  {"columns": ["F002_notnull"], "rows": [["400"]]}]
-        entry = ovc.make_check(dossier, "profile", [], "", "SELECT …", tables)
-        assert entry["columns"] == ["F001_notnull", "F001_distinct", "F002_notnull"]
-        assert entry["rows"] == [["400", "100", "400"]]
+    def test_claim_columns_must_be_in_the_result(self, dossier):
+        with pytest.raises(ovc.CheckError, match="列 \\['key_cnt', 'row_cnt'\\] 不在结果里"):
+            ovc.make_check(dossier, "粒度", "SELECT …", [_table(["n"], [[1]])], claim="key_cnt = row_cnt")
+        with pytest.raises(ovc.CheckError, match="写法认不出"):
+            ovc.make_check(dossier, "粒度", "SELECT …", [_table(["n"], [[1]])], claim="n = = 1")
+        two = [_table(["n"], [[1]]), _table(["m"], [[2]])]
+        assert "只对第一张判" in ovc.make_check(dossier, "x", "SELECT …", two)["note"]
 
-    def test_other_needs_no_fields(self, dossier):
-        entry = ovc.make_check(dossier, "other", [], "留证", "SELECT 1", [{"columns": ["n"], "rows": [[1]]}])
-        assert entry["fields"] == []
+    def test_profile_merges_tables(self):
+        tables = [_table(["row_cnt"], [["400"]]), _table(["F001_notnull", "F001_distinct"], [["400", "100"]]),
+                  _table(["F002_notnull"], [["400"]])]
+        entry = ovc.make_profile(tables, "profile.sql", scope="data_date = '2026-12-18'")
+        assert entry["type"] == "profile" and entry["columns"] == ["row_cnt", "F001_notnull", "F001_distinct", "F002_notnull"]
+        assert entry["rows"] == [["400", "400", "100", "400"]] and entry["scope"] == "data_date = '2026-12-18'"
+        with pytest.raises(ovc.CheckError, match="画像结果为空"):
+            ovc.make_profile([_table(["row_cnt"], [])])
 
 
-class TestJudgeChecks:
-    def test_every_model_check_executes_and_judges(self, asset_dir):
-        d, _, _ = _checked(asset_dir=asset_dir)
+class TestJudge:
+    def test_every_model_check_is_judged_by_its_own_claim(self, asset_dir):
+        d, _, _ = _checked(asset_dir)
         checks = d["data_evidence"]["checks"]
-        assert [c["check"] for c in checks] == ["row_count", "profile"] + [c["check"] for c in MODEL_CHECKS]
+        assert [c["id"] for c in checks] == [f"C{n:03d}" for n in range(1, 11)]
+        assert [c["check_kind"] for c in checks] == [c["kind"] for c in MODEL_CHECKS]
+        assert [c["holds"] for c in checks] == [True, True, True, True, False, True, True, True, True, None]
         assert d["data_evidence"]["errors"] == []
-        assert checks[0]["verdict"] == {"row_cnt": 400.0}
-        assert checks[1]["verdict"] == {"columns_profiled": 528}        # 132 列 × 4 个指标
-        assert checks[2]["verdict"] == {"key_cnt": 400.0, "row_cnt": 400.0, "unique": True}
-        assert checks[8]["verdict"]["values"] == ["个人", "企业"]
-        assert checks[5]["verdict"]["holds"] is True
-        assert checks[6]["verdict"] == {"null_cnt": 36.0, "row_cnt": 400.0, "holds": False, "null_rate": 0.09}
-        assert checks[7]["verdict"] == {"orphan_cnt": 0.0, "holds": True}
-        assert checks[9]["verdict"] == {"diff_cnt": 0.0, "row_cnt": 400.0, "holds": True}
-        assert checks[11]["verdict"] == {} and checks[11]["id"] == "C012"
+        assert checks[0]["claim"] == "key_cnt = row_cnt" and checks[0]["columns"] == ["key_cnt", "row_cnt"]
+        assert checks[9]["claim"] == "" and checks[9]["note"] == ""                # 只留证，不判
 
     def test_profile_facts_per_column(self, asset_dir):
-        d, _, _ = _checked(asset_dir=asset_dir)
+        d, _, _ = _checked(asset_dir)
         de = d["data_evidence"]
-        assert de["rows"] == 400
-        assert len(de["fields"]) == 132
+        assert de["profile"] == {"rows": 400, "columns_profiled": 528, "logged_at": de["profile"]["logged_at"]}
+        assert de["rows"] == 400 and len(de["fields"]) == 132
         f001 = de["fields"]["F001"]
         assert {"notnull": 400, "distinct": 100, "null_rate": 0.0}.items() <= f001.items()
         assert f001["min"] == "C00001" and f001["max"] == "C00100"
-        assert de["fields"]["F006"]["distinct"] == 100             # 证件号 100 个不同值（每天重复）
+        assert de["fields"]["F126"]["min"] == 12196 and de["fields"]["F129"]["max"] == "20261218"   # 数值列转数、文本列留原文
+        assert de["fields"]["F124"]["null_rate"] == 0.09
         flags = ovc.field_flags(d)
         by = {f["name"]: flags.get(f["id"]) for f in d["fields"]}
         assert by["etl_cycle"] == "constant" and by["del_flag"] == "constant" and by["region_lvl"] == "constant"
         assert by["cust_type"] == "binary" and by["is_hold_dep"] == "binary"
         assert "all_null" not in flags.values()
 
-    def test_unique_uses_known_row_count_when_absent(self, dossier, con):
-        entry = ovc.make_check(dossier, "row_count", [], "", "SELECT …",
-                              [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")])
-        ovc.judge_checks(dossier, [entry])
-        alone = ovc.make_check(dossier, "unique", ["cust_id"], "", "SELECT …",
-                              [{"columns": ["key_cnt"], "rows": [["100"]]}])
-        ovc.judge_checks(dossier, [entry, alone])
-        assert dossier["data_evidence"]["checks"][1]["verdict"] == {"key_cnt": 100.0, "row_cnt": 400.0, "unique": False}
+    def test_refuted_by_data(self, asset_dir):
+        """声明的主键在数据里重复：同一句主张对着新的数据算出来就是不成立。"""
+        d, _, _ = _checked(asset_dir, dup=True)
+        assert d["data_evidence"]["checks"][0]["holds"] is False and d["data_evidence"]["rows"] == 402
+        assert ovc.grain_status(d, ["F001", "F128"]) == {"done": True, "holds": False, "check_id": "C001"}
 
-    def test_data_refutes_declared_grain(self, asset_dir):
-        """数据否证：声明的主键在数据里重复——唯一性检查给出「不成立」，必验门过不了。"""
-        d, _, _ = _checked(dup=True, asset_dir=asset_dir)
-        checks = d["data_evidence"]["checks"]
-        assert checks[2]["verdict"]["unique"] is False
-        assert checks[2]["verdict"]["key_cnt"] == 400 and d["data_evidence"]["rows"] == 402
-        assert ovc.mandatory_status(d, ["F001", "F128"])["verified"] is False
-        assert "不成立" in ovc.render_verification_report(d, ["F001", "F128"])
+    def test_bad_entries_are_isolated_and_results_from_text_or_db_agree(self, dossier, con):
+        good = ovc.make_check(dossier, "行数", f"SELECT COUNT(*) AS row_cnt FROM {T}",
+                              [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")], claim="row_cnt > 0")
+        undecidable = dict(good, columns=["nothing"], rows=[["x"]], claim="nothing > 1")
+        hand = {"type": "check", "purpose": "手写进日志的记录", "sql": "…", "claim": "a = 1", "columns": ["a"],
+                "rows": [], "fields": []}
+        broken = {"type": "profile", "rows": []}                                    # 手写坏的画像记录
+        de = ovc.judge(dossier, [good, undecidable, broken, hand])
+        assert de["checks"][0]["holds"] is True and de["checks"][0]["id"] == "C001"
+        assert de["checks"][1]["holds"] is None and "判不了" in de["checks"][1]["note"]   # 列对不上：判不了，不是不成立
+        assert de["checks"][2]["id"] == "C003" and de["checks"][2]["holds"] is None      # 坏记录不拖垮整体
+        assert [e["id"] for e in de["errors"]] == ["C003"] and "没有数据行" in de["errors"][0]["error"]
+        text = ovc.make_check(dossier, "行数", "…", ovc.parse_result_text("row_cnt\n400\n"), claim="row_cnt > 0")
+        ovc.judge(dossier, [text])
+        assert dossier["data_evidence"]["checks"][0]["holds"] is True            # 文本来的结果一样能判
 
-    def test_recompute_that_fails(self, dossier, con):
-        entry = ovc.make_check(dossier, "recompute", ["acct_cnt"], "重算账户总数", "SELECT …",
-                              [run_sql(con, "SELECT COUNT(*) AS diff_cnt FROM "
-                                             "(SELECT cust_id, data_date, acct_cnt FROM dws.dwb_cust_asset_d) t")])
-        ovc.judge_checks(dossier, [entry])
-        assert dossier["data_evidence"]["checks"][0]["verdict"] == {"diff_cnt": 400.0, "row_cnt": None, "holds": False}
-
-    def test_bad_entry_is_isolated(self, dossier, con):
-        good = ovc.make_check(dossier, "row_count", [], "", "SELECT …",
-                             [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")])
-        bad = dict(good, check="unique", fields=["F001"], columns=["nothing"], rows=[["x"]])
-        de = ovc.judge_checks(dossier, [good, bad])
-        assert de["rows"] == 400 and len(de["errors"]) == 1 and de["errors"][0]["id"] == "C002"
-        assert "缺列 ['key_cnt']" in de["errors"][0]["error"]
-        assert dossier["data_evidence"]["checks"][1]["verdict"] == {}
-        assert "判不了的记录" in ovc.render_verification_report(dossier)
-
-    def test_judging_is_idempotent(self, asset_dir):
-        d, _, entries = _checked(asset_dir=asset_dir)
+    def test_latest_profile_wins_and_judging_is_idempotent(self, dossier):
+        first = ovc.make_profile([_table(["row_cnt"], [["400"]]), _table(["F001_notnull"], [["400"]])])
+        second = ovc.make_profile([_table(["row_cnt"], [["100"]]), _table(["F001_notnull"], [["100"]])])
+        ovc.judge(dossier, [first, second])
+        assert dossier["data_evidence"]["rows"] == 100 and dossier["data_evidence"]["fields"]["F001"]["notnull"] == 100
+        d, _, entries = _checked(make_asset_dir())
         before = d["data_evidence"]
-        ovc.judge_checks(d, entries)
+        ovc.judge(d, entries)
         assert d["data_evidence"] == before
+
+    def test_no_evidence_before_any_record(self, dossier):
+        assert ovc.judge(dossier, []) == EMPTY and dossier["data_evidence"] == EMPTY
 
 
 class TestSupportQueries:
-    def test_unique_holds_values(self, asset_dir):
-        d, _, _ = _checked(asset_dir=asset_dir)
-        grain = [_fid(d, "cust_id"), _fid(d, "data_date")]
-        assert ovc.unique_verdict(d, grain) is True
-        assert ovc.unique_verdict(d, [_fid(d, "cert_no"), _fid(d, "data_date")]) is True
-        assert ovc.unique_verdict(d, [_fid(d, "cust_id")]) is None          # 没单独查过
-        assert ovc.unique_verdict(d, ["F999"]) is None
-        assert ovc.holds(d, "not_null", [_fid(d, "cust_name")]) is True
-        assert ovc.holds(d, "not_null", [_fid(d, "contact_phone")]) is False
-        assert ovc.holds(d, "ref_integrity", [_fid(d, "region_id")]) is True
-        assert ovc.holds(d, "recompute", [_fid(d, "tot_bal")]) is True
-        assert ovc.actual_values(d, _fid(d, "cust_lvl")) == ["A", "D", "C", "B"]
+    def test_holds_on_and_cited_ids(self, asset_dir):
+        d, _, _ = _checked(asset_dir)
+        assert ovc.holds_on(d, ["F001", "F128"]) is True and ovc.holds_on(d, ["F001"]) is False
+        assert ovc.holds_on(d, ["F124"]) is False                                   # 联系电话非空：不成立
+        assert ovc.holds_on(d, []) is False
+        assert ovc.cited_ids(["C003：实际取值", "见 C005", "C005 再次出现", "C1234 不是编号", 7]) == ["C003", "C005"]
+        assert ovc.cited_ids("C001") == ["C001"] and ovc.cited_ids(None) == []
+
+    def test_actual_values_from_single_column_checks(self, asset_dir):
+        d, _, _ = _checked(asset_dir)
+        assert sorted(ovc.actual_values(d, _fid(d, "cust_lvl"))) == ["A", "B", "C", "D"]
+        assert ovc.actual_values(d, _fid(d, "cust_type_name")) == ["个人", "企业"]    # 按次数降序记下
+        assert ovc.actual_values(d, _fid(d, "tot_bal")) == []                          # 重算比对的 diff_cnt 不是取值
         assert ovc.actual_values(d, _fid(d, "cust_name")) == []
 
-    def test_latest_check_wins(self, dossier):
-        first = ovc.make_check(dossier, "unique", ["cust_id"], "", "SELECT …",
-                              [{"columns": ["key_cnt"], "rows": [["1"]]}])
-        second = ovc.make_check(dossier, "unique", ["cust_id"], "", "SELECT …",
-                               [{"columns": ["key_cnt", "row_cnt"], "rows": [["400", "400"]]}])
-        ovc.judge_checks(dossier, [first])
-        assert ovc.unique_verdict(dossier, ["F001"]) is None
-        ovc.judge_checks(dossier, [first, second])
-        assert ovc.unique_verdict(dossier, ["F001"]) is True
-
-    def test_no_evidence_before_any_check(self, dossier):
-        de = ovc.judge_checks(dossier, [])
-        assert de == {"checks": [], "rows": None, "fields": {}, "errors": []}
-        assert ovc.mandatory_status(dossier, ["F001", "F128"]) == {
-            "rows": False, "grain_unique": None, "grain_done": False, "verified": False, "check_count": 0}
-        assert dossier["data_evidence"] == de
-
-
-class TestMandatoryGate:
-    def test_needs_rows_and_grain_uniqueness(self, asset_dir):
-        d, _, _ = _checked(asset_dir=asset_dir)
-        grain = [_fid(d, "cust_id"), _fid(d, "data_date")]
-        assert ovc.mandatory_status(d, grain) == {
-            "rows": True, "grain_unique": True, "grain_done": True, "verified": True, "check_count": 12}
-        assert ovc.mandatory_status(d, [_fid(d, "cust_id")])["verified"] is False   # 没查过这组键
-
-    def test_rows_alone_are_not_enough(self, dossier, con):
-        entry = ovc.make_check(dossier, "row_count", [], "", "SELECT …",
-                              [run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")])
-        ovc.judge_checks(dossier, [entry])
-        ms = ovc.mandatory_status(dossier, ["F001", "F128"])
-        assert ms["rows"] is True and ms["verified"] is False
+    def test_grain_status(self, dossier):
+        assert ovc.grain_status(dossier, ["F001", "F128"]) == {"done": False, "holds": None, "check_id": None}
+        assert ovc.grain_status(dossier, []) == {"done": False, "holds": None, "check_id": None}
+        entry = ovc.make_check(dossier, "粒度", "…", [_table(["key_cnt", "row_cnt"], [["400", "400"]])],
+                               fields=["cust_id", "data_date"], claim="key_cnt = row_cnt")
+        ovc.judge(dossier, [entry])
+        assert ovc.grain_status(dossier, ["F001", "F128"]) == {"done": True, "holds": True, "check_id": "C001"}
+        # 不带主张的记录不算验证；针对别的列的检查也不算
+        loose = ovc.make_check(dossier, "留证", "…", [_table(["key_cnt"], [["400"]])], fields=["cust_id", "data_date"])
+        ovc.judge(dossier, [loose])
+        assert ovc.grain_status(dossier, ["F001", "F128"])["done"] is False
+        other = ovc.make_check(dossier, "别的列", "…", [_table(["key_cnt"], [["1"]])], fields=["cert_no"], claim="key_cnt = 1")
+        ovc.judge(dossier, [other])
+        assert ovc.grain_status(dossier, ["F001", "F128"])["done"] is False
 
 
 class TestLogFile:
     def test_append_and_read(self, tmp_path):
         log = tmp_path / "ontology" / "data_log.jsonl"
         assert ovc.read_log(log) == []
-        assert ovc.append_log(log, {"check": "row_count", "note": "中文"}) == 1
-        assert ovc.append_log(log, {"check": "unique"}) == 2
-        assert ovc.read_log(log) == [{"check": "row_count", "note": "中文"}, {"check": "unique"}]
+        assert ovc.append_log(log, {"type": "check", "note": "中文"}) == 1
+        assert ovc.append_log(log, {"type": "profile"}) == 2
+        assert ovc.read_log(log) == [{"type": "check", "note": "中文"}, {"type": "profile"}]
 
     def test_invalid_line(self, tmp_path):
         log = tmp_path / "data_log.jsonl"
@@ -281,20 +312,25 @@ class TestLogFile:
 
 class TestReport:
     def test_report_matches_golden(self, asset_dir):
-        d, _, _ = _checked(asset_dir=asset_dir)
+        d, _, _ = _checked(asset_dir)
         report = ovc.render_verification_report(d, [_fid(d, "cust_id"), _fid(d, "data_date")])
         assert report == (ONT_FIX / "expected" / "verification_report.md").read_text(encoding="utf-8")
 
     def test_report_content(self, asset_dir):
-        d, _, _ = _checked(asset_dir=asset_dir)
+        d, _, _ = _checked(asset_dir)
         report = ovc.render_verification_report(d, [_fid(d, "cust_id"), _fid(d, "data_date")])
-        assert "已记录检查 12 笔｜行数：400" in report and "**已验证**" in report
-        assert "| C007 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | 不成立（null_cnt=36） |" in report
-        assert "| C012 | 留证 | — | 各区域等级分布（看客户等级与区域是否有关，给「变化轴」的描述作材料） | 不判（留证） |" in report
+        assert "- 画像：行数 400｜528 个列指标" in report and "- 粒度键（cust_id, data_date）：成立（C001）" in report
+        assert "- 检查 10 笔：成立 8｜不成立 1｜其余只留证或判不了" in report
+        assert "| C005 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | `null_cnt = 0` | 不成立（null_cnt=36） |" in report
+        assert "| C010 | 分布 | — |" in report and "只留证，不判 |" in report
         assert "常量列：region_lvl, etl_cycle, etl_time, data_src, del_flag" in report
-        assert "400.0" not in report
+        assert "判不了的记录" not in report and "400.0" not in report
+        refuted = _checked(make_asset_dir(), dup=True)[0]
+        assert "不成立（C001）" in ovc.render_verification_report(refuted, ["F001", "F128"])
+        assert "## 判不了的记录" not in ovc.render_verification_report(_checked(make_asset_dir())[0], ["F001"])
 
-    def test_report_before_any_check(self, dossier):
-        ovc.judge_checks(dossier, [])
+    def test_report_before_any_record(self, dossier):
+        ovc.judge(dossier, [])
         report = ovc.render_verification_report(dossier, ["F001"])
-        assert "还没有记录任何数据检查" in report and "未检查" in report and "没有基础画像记录" in report
+        assert "- 画像：行数 未取到（没记画像）" in report and "- 粒度键（cust_id）：未检查" in report
+        assert "- 还没有记录任何数据检查" in report and "没有基础画像记录" in report

@@ -1,13 +1,14 @@
 -- profile 脚本：dws.dwb_cust_asset_d
 -- 方言：dws｜范围：全表｜生成时间：<T>
--- 可选的基础画像：只有行数与各列的非空数/去重数/最小最大，不含任何判断
--- 跑不跑由你决定；跑完把每条语句的结果记成一笔检查（S001 记 row_count，其余记 profile）
+-- 基础画像：数据验证的第一步。只有行数与各列的非空数/去重数/最小最大，不含任何判断
+-- 用 dbkit 逐条执行，把全部结果存进一个文件（每条语句一张表，表与表之间空一行），
+-- 再 --stage log-profile --result-file 记下
 
--- [S001] 范围内的总行数（记为 row_count）
+-- [S001] 范围内的总行数
 SELECT COUNT(*) AS row_cnt
 FROM dws.dwb_cust_asset_d;
 
--- [S002] 列画像：cust_id … dep_txn_m1（记为 profile）
+-- [S002] 列画像：cust_id … dep_txn_m1
 SELECT
   COUNT(cust_id) AS F001_notnull,
   COUNT(DISTINCT cust_id) AS F001_distinct,
@@ -91,7 +92,7 @@ SELECT
   MAX(dep_txn_m1) AS F020_max
 FROM dws.dwb_cust_asset_d;
 
--- [S003] 列画像：dep_txn_m3 … wea_avg_m1（记为 profile）
+-- [S003] 列画像：dep_txn_m3 … wea_avg_m1
 SELECT
   COUNT(dep_txn_m3) AS F021_notnull,
   COUNT(DISTINCT dep_txn_m3) AS F021_distinct,
@@ -175,7 +176,7 @@ SELECT
   MAX(wea_avg_m1) AS F040_max
 FROM dws.dwb_cust_asset_d;
 
--- [S004] 列画像：wea_avg_m3 … loa_bal_m1（记为 profile）
+-- [S004] 列画像：wea_avg_m3 … loa_bal_m1
 SELECT
   COUNT(wea_avg_m3) AS F041_notnull,
   COUNT(DISTINCT wea_avg_m3) AS F041_distinct,
@@ -259,7 +260,7 @@ SELECT
   MAX(loa_bal_m1) AS F060_max
 FROM dws.dwb_cust_asset_d;
 
--- [S005] 列画像：loa_bal_m3 … ins_cnt_m1（记为 profile）
+-- [S005] 列画像：loa_bal_m3 … ins_cnt_m1
 SELECT
   COUNT(loa_bal_m3) AS F061_notnull,
   COUNT(DISTINCT loa_bal_m3) AS F061_distinct,
@@ -343,7 +344,7 @@ SELECT
   MAX(ins_cnt_m1) AS F080_max
 FROM dws.dwb_cust_asset_d;
 
--- [S006] 列画像：ins_cnt_m3 … bon_txn_m1（记为 profile）
+-- [S006] 列画像：ins_cnt_m3 … bon_txn_m1
 SELECT
   COUNT(ins_cnt_m3) AS F081_notnull,
   COUNT(DISTINCT ins_cnt_m3) AS F081_distinct,
@@ -427,7 +428,7 @@ SELECT
   MAX(bon_txn_m1) AS F100_max
 FROM dws.dwb_cust_asset_d;
 
--- [S007] 列画像：bon_txn_m3 … is_risk_cust（记为 profile）
+-- [S007] 列画像：bon_txn_m3 … is_risk_cust
 SELECT
   COUNT(bon_txn_m3) AS F101_notnull,
   COUNT(DISTINCT bon_txn_m3) AS F101_distinct,
@@ -511,7 +512,7 @@ SELECT
   MAX(is_risk_cust) AS F120_max
 FROM dws.dwb_cust_asset_d;
 
--- [S008] 列画像：first_txn_date … del_flag（记为 profile）
+-- [S008] 列画像：first_txn_date … del_flag
 SELECT
   COUNT(first_txn_date) AS F121_notnull,
   COUNT(DISTINCT first_txn_date) AS F121_distinct,

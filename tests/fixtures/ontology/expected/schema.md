@@ -1,0 +1,72 @@
+# 资产说明书结构（schema 2.0）
+
+一张资产一份说明书，JSON 对象，由你从头写（`prepare` 阶段会落一份空骨架 `manual_skeleton.json`，另存为 `manual.json` 再填）。五个要素：一行是什么、取数规则、列目录（按族）、度量口径、矛盾。
+
+| 字段 | 必填 | 写什么 |
+|---|---|---|
+| `schema_version` | 是 | 固定写 "2.0" |
+| `asset` | 是 | 资产目录名（概要抬头里的名字），原样填 |
+| `background` | 否 | 背景资料（可选）：建设背景、设计思路等，能读就读。每项 source（资料名）、readable（true/false）、used_for（用在了哪些信息上） |
+| `row` | 是 | 一行是什么 |
+| `row.one_sentence` | 是 | 一句话说清这张表 |
+| `row.subject` | 是 | 关于哪个业务对象 |
+| `row.kind` | 是 | 类型：object（对象当前态） / event（事件） / observation（观测） / unknown（未定（证据不足））；建议值，可自己写 |
+| `row.grain_fields` | 是 | 粒度键：哪几列唯一确定一行（字段编号） |
+| `row.time_basis` | 否 | 时间口径（快照还是流水、按什么时间） |
+| `row.update_frequency` | 否 | 更新频率 |
+| `row.evidence` | 否 | 依据：指向概要 / 列清单里的事实；数据验证过的写检查编号（如 C003） |
+| `row.confirmation` | 否 | 确认程度：static（从草稿里的事实得出）或 data（数据验证过，evidence 里要引用检查编号，如 C003；成立或不成立都算）；不写按 static |
+| `access_rules` | 是 | 取数规则 |
+| `access_rules.must_filters` | 否 | 必带条件。每项 condition（条件原文）、why（为什么必带）、fields（涉及的列）、evidence |
+| `access_rules.partition` | 否 | 分区 |
+| `access_rules.partition.column` | 否 | 分区列（字段编号） |
+| `access_rules.partition.how_to_pick_latest` | 否 | 怎么取最新一期 |
+| `access_rules.partition.data_range` | 否 | 数据范围 |
+| `access_rules.partition.evidence` | 否 | 依据 |
+| `access_rules.freshness` | 否 | 数据新鲜度 |
+| `access_rules.counting_notes` | 否 | 计数和加总的注意点 |
+| `access_rules.evidence` | 否 | 依据 |
+| `catalog` | 是 | 列目录 |
+| `catalog.groups` | 是 | 族：**每一列恰好属于一个族**，技术列单独成族。每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、role（identity 标识 / measure 度量 / category 分类 / flag 标志 / time 时间 / technical 技术 / descriptive 描述）、fields（成员列的字段编号）、axis（变化轴）、unit（单位）、nullable_meaning（空值是什么意思）、evidence、confirmation |
+| `metrics` | 是 | 度量口径 |
+| `metrics.measures` | 否 | 度量。每项 name、group（挂在哪个族上，填族编号）、fields、definition、template（算法模板）、filters、time_window、additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation |
+| `metrics.enums` | 否 | 枚举。每项 field、name、values（每项 value、label）、evidence、confirmation |
+| `metrics.rules` | 否 | 分类规则。每项 name、fields、text（规则内容）、template、evidence |
+| `conflicts` | 是 | 矛盾：只放事实之间对不上的地方，没有就留空数组。每项 kind（随手写是什么矛盾）、text、fields、evidence（哪两件事对不上、各自从哪看到） |
+
+## 工具只守两条底线，其余只提醒（不拦出稿）
+
+1. **列要全**：每一列恰好属于一个族（`catalog.groups[].fields`），技术列单独成族。没归的列是缺口，`--stage check` 会列出来。
+2. **查没查数据要如实**：状态升到「已验证」，要求你声明的粒度键恰好被一笔成立的检查验证过（`--stage log --fields <粒度键> --claim …`）。写了 `data` 的信息要在 evidence 里引用检查编号（成立或不成立都算）。
+
+其余都只是提醒：用词不在建议范围、枚举取值在表达式原文和记下的实际取值里都找不到、必带条件没提到所列的列、没写依据、矛盾没带依据。说明书照样出，提醒写在抬头。
+族怎么归、每列是什么角色、一行是什么，由你判断；概要里「表达式模板相同的列」只是一条事实。
+**没有待确认清单**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才进 `conflicts`。
+
+# 怎么记一笔数据检查
+
+查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
+（表头一行 + 数据行；CSV、制表符、Markdown 表格都认），然后记一笔：
+
+    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.txt
+
+- `--kind` 随手填一个词（唯一性 / 非空 / 取值 / 重算 / 分布…），只用于展示
+- `--fields` 这次检查涉及哪些列（编号或列名，可省）
+- `--claim` 一句能判真假的主张，工具按结果逐行算，全部为真才算「成立」；不写就只留证、不判
+- 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in 都认
+- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」
+- 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `C003`，成立或不成立都算）
+
+常见写法：
+    唯一性        SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM t)) AS key_cnt,
+                        (SELECT COUNT(*) FROM t) AS row_cnt            -- 两个数分别从原表算，别在同一个子查询里数两遍
+                  --claim "key_cnt = row_cnt"
+    非空          SELECT SUM(CASE WHEN col IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM t
+                  --claim "null_cnt = 0"
+    实际取值      SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col
+                  --claim "v in ('个人', '企业')"
+    按定义重算    SELECT SUM(CASE WHEN ABS(a - (b + c)) > 0.01 THEN 1 ELSE 0 END) AS diff_cnt FROM t
+                  --claim "diff_cnt = 0"
+    引用完整性    SELECT COUNT(*) AS orphan_cnt FROM t LEFT JOIN dim d ON t.k = d.k WHERE d.k IS NULL
+                  --claim "orphan_cnt = 0"
+

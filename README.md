@@ -195,29 +195,31 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
          ──(dws-asset-ontology：run.py --asset-dir …)──> {资产目录}/asset_manual.md + asset_manual.json
 ```
 
-**引擎负责追和拼，模型负责读懂和解释，工具只组卷、记账、守形式。** 一条原则：确定性的动作、
-能完全准确反映现状的，交给脚本；判断归模型。
+**引擎负责追和拼，模型负责读懂和解释，工具只组卷、记账、提提醒。** 一条原则：确定性的动作、
+能完全准确反映现状的，交给脚本；判断归模型。技能给模型一个基本流程（读 → 写 → 查数据），
+内容上少设限：工具只守两条底线，其余只提醒、不拦出稿。
 
 - **引擎是单一真相**：知识草稿是引擎产出的完整事实——每列的血缘、全链路标记（直取/有加工/常量）、
   表达式签名，每一步的全范围关联，DDL 声明的表结构、调度、质量规则。它只承载确定性的内容；
   需要查数据才能知道的事不在草稿里。本体技能不解析 SQL，草稿缺的事实由引擎补。
 - **模型当分析师**：读概要，按来源表 / 全链路 / 用法筛着看列，自己判断怎么归族、每列是什么角色、
   一行是什么，从头写说明书的结构化内容 `manual.json`（五个要素：一行是什么、取数规则、列目录按族、
-  度量口径、矛盾）。族候选、角色、行类型只是工具给的线索。
-- **数据验证必须做，由模型决定查什么**：模型整理到有疑问的地方，自己写 SQL、经库访问能力执行，
-  把每次检查记一笔（`--stage log`）；工具按结果列别名从原始数字判断主张成不成立并留证。
-  工具另起草一份可选的基础画像 SQL（行数、各列非空数/去重数，纯统计），跑不跑模型定。
-- **守形式**：每一列恰好属于一个族、引用真实存在、枚举取值有依据、确认程度不能自己升；
-  没查过数据（或粒度键唯一性被数据否证）的说明书只能停在"草稿"。没有待确认清单——只有矛盾才提醒。
+  度量口径、矛盾）。概要里"表达式模板相同的列"只是一条事实，角色、行类型只是线索。
+- **数据验证必做，由模型决定查什么**：先跑工具起草的基础画像（行数、各列非空数/去重数，纯统计，
+  `--stage log-profile` 记下）；再把自己的疑问写成 SQL、用库访问能力（内网是 dbkit）执行，
+  每次检查写一句能判真假的主张（如 `key_cnt = row_cnt`），`--stage log --claim` 记一笔，工具按结果算真假并留证。
+- **只守两条底线，其余只提醒**：列要全（没归族的列是缺口）；查没查数据要如实（"已验证"要求粒度键
+  恰好被一笔成立的检查验证过）。说明书随时能出，缺口和提醒写在抬头；没有待确认清单——只有矛盾才提醒。
 
 ```
 python dws-pipeline-analyzer/run.py analyze --input 制品目录 --output ./output/      # 逆向技能：落知识草稿，打印「输出目录」
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 空骨架 + 可选画像脚本
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage log --check unique --fields F001,F128 --purpose "…" --sql "…" --result-file r.txt
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 空骨架 + 基础画像脚本（并打印下一步）
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage log --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --purpose "…" --sql "…" --result-file r.txt
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.md（与 asset_report.html 同级）
 ```
 
-两个技能都不依赖斜杠命令。完整的端到端过程、分工的逻辑与硬规则写在 `dws-asset-ontology/SKILL.md`。
+两个技能都不依赖斜杠命令。三步流程、分工、一个样例写在 `dws-asset-ontology/SKILL.md`；
+说明书的结构与记检查的写法用 `--stage schema` 看。
 
 ---
 

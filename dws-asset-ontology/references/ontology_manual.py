@@ -1,31 +1,28 @@
 #!/usr/bin/env python3
-"""ontology_manual —— 资产说明书的结构化内容（manual.json）：空骨架、形式校验、状态、渲染。
+"""ontology_manual —— 资产说明书的结构化内容（manual.json）：结构说明、空骨架、提醒、渲染。
 
-说明书由**模型从头写**：一行是什么、取数规则、每列是什么含义、度量口径，都是模型的判断。
-工具不替它搭架子，只做四件事：
-    manual_skeleton(dossier)      一张空骨架（只有资产名和空结构），省得手敲括号
-    validate_manual(m, dossier)   形式校验（六条不变量），不改内容、只报带定位的错误
-    materialize(m, dossier)       补全逐列明细（模型只写族，逐列事实由工具从知识草稿拼上）
+说明书由模型从头写：一行是什么、取数规则、每列是什么含义、度量口径，都是模型的判断。
+工具只做四件事，而且前三件同出一个结构定义（SPEC）——说明文档、空骨架、形状检查不会对不上：
+    manual_schema_doc()          结构说明 + 怎么记检查（`--stage schema` 打给模型看）
+    manual_skeleton(dossier)      一张空骨架，省得手敲括号
+    check_manual(m, dossier)      提醒（不拦）：只守两条底线，其余只提醒
     render_manual(m, dossier)     渲染成 Markdown 说明书（与 asset_report.html 同级）
 
-结构（schema 1.0，五个要素 + 矛盾 + 背景）：
+两条底线（用户定的）：
+    列要全        每一列都要归进一个族（技术列单独成族）——没归的算缺口
+    查没查数据如实 状态升到「已验证」，要求所声明的粒度键恰好被一笔成立的检查验证过；
+                  写了 data（数据验证过）的信息要引用一笔有结论的检查编号，否则提醒
+其余一律是提醒：确认程度用词、角色用词、枚举取值在表达式里找得到吗、依据写了吗、矛盾带依据了吗……
+说明书永远能出，缺口和提醒写在抬头。**没有待确认清单**：输入的事实是稳定的，产出就是确定的，
+只有事实之间对不上才进 conflicts。
+
+结构（schema 2.0，五个要素 + 矛盾 + 背景）：
     row           一行是什么：一句话、关于谁、类型、粒度键、时间口径、更新频率
     access_rules  取数规则：必带条件及原因、分区与取数范围、新鲜度、计数加总的注意点
     catalog       列目录：按族（业务名、同义说法、含义、角色、成员列、变化轴、单位…）
-    metrics       度量口径：度量（定义、算法模板、过滤、时间窗、可加性）、枚举、分类规则
-    conflicts     矛盾：只有矛盾才提醒，每条带依据（没有"待确认清单"）
+    metrics       度量口径：度量（定义、算法模板、过滤、时间窗、能否加总）、枚举、分类规则
+    conflicts     矛盾：只放事实之间对不上的地方，每条带依据
     background    背景资料：建设背景、设计思路等，记下用在了哪条信息上
-
-每条信息都带依据（evidence）和确认程度（proposal 提议 / static 静态坐实 / data 数据坐实）。
-
-六条不变量：
-    形状      必需的字段、枚举取值、族编号不重复
-    守恒      每一列恰好属于一个族
-    引用完整  所有 F/P 编号必须真实存在；度量的列必须在它所属的族里
-    等级不可升 模型只能写 proposal / static；写 data 必须有工具判过、结论成立的检查记录支撑
-    名实      枚举取值必须能在表达式原文或数据检查记下的实际取值里找到；必带条件必须提到它所列的列
-    必验门    状态升到"已验证"要求有行数记录，且粒度键做过唯一性检查并成立
-   （定案由人：human 不开放）
 
 Author: 院博
 """
@@ -33,14 +30,15 @@ Author: 院博
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
-from ontology_checks import (CHECK_LABELS, actual_values, field_flags, holds,
-                             mandatory_status, unique_verdict)
+from ontology_checks import (CLAIM_DOC, actual_values, check_map, cited_ids, field_flags,
+                             grain_status)
 from ontology_view import LINEAGE_LABELS
 
-MANUAL_SCHEMA_VERSION = "1.0"
+MANUAL_SCHEMA_VERSION = "2.0"
 
 ROLES = ("identity", "measure", "category", "flag", "time", "technical", "descriptive")
 ROLE_LABELS = {"identity": "标识", "measure": "度量", "category": "分类", "flag": "标志",
@@ -48,72 +46,98 @@ ROLE_LABELS = {"identity": "标识", "measure": "度量", "category": "分类", 
 ROW_KINDS = ("object", "event", "observation", "unknown")
 ROW_KIND_LABELS = {"object": "对象当前态", "event": "事件", "observation": "观测",
                    "unknown": "未定（证据不足）"}
-CONFIRMATIONS = ("proposal", "static", "data")
-CONFIRMATION_LABELS = {"proposal": "提议", "static": "静态坐实", "data": "数据坐实"}
-ENUM_SOURCES = ("logic", "data", "both")
-CONFLICT_KINDS = ("name_vs_logic", "logic_vs_data", "background_vs_logic",
-                  "declaration_vs_data", "inner_conflict", "other")
-CONFLICT_LABELS = {"name_vs_logic": "名字与逻辑不符", "logic_vs_data": "逻辑与数据不符",
-                   "background_vs_logic": "背景资料与逻辑不符",
-                   "declaration_vs_data": "声明与数据不符", "inner_conflict": "资产内部不一致",
-                   "other": "其他矛盾"}
-ADDITIVE = ("yes", "no", "unknown")
-ADDITIVE_LABELS = {"yes": "跨时间可加", "no": "跨时间不可加", "unknown": "跨时间可加性未知"}
+CONFIRMATIONS = ("static", "data")
+CONFIRMATION_LABELS = {"static": "从草稿事实得出", "data": "数据验证过"}
+CONF_DOC = ("确认程度：static（从草稿里的事实得出）或 data（数据验证过，evidence 里要引用检查编号，"
+            "如 C003；成立或不成立都算）；不写按 static")
 
-_REQUIRED_TOP = ("schema_version", "asset", "row", "access_rules", "catalog", "metrics", "conflicts")
+# ── 结构的唯一出处：说明文档、空骨架、形状检查都从这里生成 ──
+# (路径, 类型, 必填, 说明)   类型：str / str[] / obj / obj[]；必填的数组可以是为空的
+SPEC = [
+    ("schema_version", "str", True, f'固定写 "{MANUAL_SCHEMA_VERSION}"'),
+    ("asset", "str", True, "资产目录名（概要抬头里的名字），原样填"),
+    ("background", "obj[]", False, "背景资料（可选）：建设背景、设计思路等，能读就读"),
+    ("row", "obj", True, "一行是什么"),
+    ("row.one_sentence", "str", True, "一句话说清这张表"),
+    ("row.subject", "str", True, "关于哪个业务对象"),
+    ("row.kind", "str", True,
+     "类型：" + " / ".join(f"{k}（{v}）" for k, v in ROW_KIND_LABELS.items()) + "；建议值，可自己写"),
+    ("row.grain_fields", "str[]", True, "粒度键：哪几列唯一确定一行（字段编号）"),
+    ("row.time_basis", "str", False, "时间口径（快照还是流水、按什么时间）"),
+    ("row.update_frequency", "str", False, "更新频率"),
+    ("row.evidence", "str[]", False, "依据：指向概要 / 列清单里的事实；数据验证过的写检查编号（如 C003）"),
+    ("row.confirmation", "str", False, CONF_DOC),
+    ("access_rules", "obj", True, "取数规则"),
+    ("access_rules.must_filters", "obj[]", False, "必带条件"),
+    ("access_rules.partition", "obj", False, "分区"),
+    ("access_rules.partition.column", "str", False, "分区列（字段编号）"),
+    ("access_rules.partition.how_to_pick_latest", "str", False, "怎么取最新一期"),
+    ("access_rules.partition.data_range", "str", False, "数据范围"),
+    ("access_rules.partition.evidence", "str[]", False, "依据"),
+    ("access_rules.freshness", "str", False, "数据新鲜度"),
+    ("access_rules.counting_notes", "str", False, "计数和加总的注意点"),
+    ("access_rules.evidence", "str[]", False, "依据"),
+    ("catalog", "obj", True, "列目录"),
+    ("catalog.groups", "obj[]", True, "族：**每一列恰好属于一个族**，技术列单独成族"),
+    ("metrics", "obj", True, "度量口径"),
+    ("metrics.measures", "obj[]", False, "度量"),
+    ("metrics.enums", "obj[]", False, "枚举"),
+    ("metrics.rules", "obj[]", False, "分类规则"),
+    ("conflicts", "obj[]", True, "矛盾：只放事实之间对不上的地方，没有就留空数组"),
+]
+ITEMS = {
+    "background": "每项 source（资料名）、readable（true/false）、used_for（用在了哪些信息上）",
+    "access_rules.must_filters": "每项 condition（条件原文）、why（为什么必带）、fields（涉及的列）、evidence",
+    "catalog.groups": "每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、"
+                      "role（" + " / ".join(f"{k} {v}" for k, v in ROLE_LABELS.items()) + "）、"
+                      "fields（成员列的字段编号）、axis（变化轴）、unit（单位）、"
+                      "nullable_meaning（空值是什么意思）、evidence、confirmation",
+    "metrics.measures": "每项 name、group（挂在哪个族上，填族编号）、fields、definition、template（算法模板）、"
+                        "filters、time_window、additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation",
+    "metrics.enums": "每项 field、name、values（每项 value、label）、evidence、confirmation",
+    "metrics.rules": "每项 name、fields、text（规则内容）、template、evidence",
+    "conflicts": "每项 kind（随手写是什么矛盾）、text、fields、evidence（哪两件事对不上、各自从哪看到）",
+}
+# 没写就算缺口的必填项（其余必填项没写只提醒）
+CORE = ("row.one_sentence", "row.subject", "row.kind", "row.grain_fields", "catalog.groups")
+_TYPE_LABEL = {"str": "字符串", "str[]": "字符串数组", "obj": "对象", "obj[]": "对象数组"}
 
 
 # ═══════════════════════════════════════════════════════════════
-# 结构说明与空骨架
+# 结构说明与空骨架（都从 SPEC 生成）
 # ═══════════════════════════════════════════════════════════════
 
 def manual_schema_doc() -> str:
-    """说明书的结构说明（markdown）——`--stage schema` 打印给模型看。"""
-    return f"""# 资产说明书结构（schema_version {MANUAL_SCHEMA_VERSION}）
-
-一张资产一份说明书，JSON 对象，由你从头写（`prepare` 阶段会落一份空骨架 `manual_skeleton.json`，
-另存为 `manual.json` 再填）。每条信息都带 `evidence`（依据：指向概要/列详情里的事实、数据检查编号、
-背景资料名）和 `confirmation`（`proposal` / `static`；`data` 必须有工具判过、结论成立的检查支撑）。
-
-| 顶层字段 | 必填 | 形态 | 说明 |
-|---|---|---|---|
-| schema_version | 是 | 字符串 | 固定 `"{MANUAL_SCHEMA_VERSION}"` |
-| asset | 是 | 字符串 | 资产目录名（概要抬头里的名字），原样填 |
-| background | 否 | 数组 | 每项：`source`（资料名）、`readable`（true/false）、`used_for`（用在了哪些信息上） |
-| row | 是 | 对象 | 一行是什么：`one_sentence`、`subject`（关于谁）、`kind`（{'/'.join(ROW_KINDS)}）、`grain_fields`（粒度键的字段编号）、`time_basis`、`update_frequency`、`evidence`、`confirmation` |
-| access_rules | 是 | 对象 | 取数规则：`must_filters`［每项 `condition`、`why`、`fields`、`evidence`］、`partition`（`column`、`how_to_pick_latest`、`data_range`、`evidence`）、`freshness`、`counting_notes`、`evidence` |
-| catalog | 是 | 对象 | `groups`［每项：`id`（P01…）、`name`、`aliases`、`meaning`、`role`、`fields`、`axis`、`unit`、`nullable_meaning`、`evidence`、`confirmation`］ |
-| metrics | 是 | 对象 | `measures`［`name`、`group`、`fields`、`definition`、`template`、`filters`、`time_window`、`additive`{{`time`,`dimension`,`note`}}、`unit`、`evidence`、`confirmation`］、`enums`［`field`、`name`、`values`[{{`value`,`label`}}]、`basis`、`source`、`evidence`、`confirmation`］、`rules`［`name`、`fields`、`text`、`template`、`evidence`］ |
-| conflicts | 是 | 数组 | 每项：`kind`（{'/'.join(CONFLICT_KINDS)}）、`text`、`fields`、`evidence`。**只放矛盾**：事实之间对不上才提醒 |
-
-- `role` 只能取：{'、'.join(f'{k}（{v}）' for k, v in ROLE_LABELS.items())}
-- 族（`catalog.groups`）：**每一列恰好属于一个族**，包括粒度键和技术列（技术列单独成族，role=technical）。
-  族候选只是线索：核对过的照用（成员列照抄），也可以自己把几列归成一族。逐列明细不用你写，工具会补。
-- 度量（`metrics.measures`）挂在某个族上，`fields` 必须是这个族的成员。
-- 枚举取值要有依据：取值必须能在这些列的表达式原文里找到，或在数据检查记下的实际取值里找到。
-- 必带条件（`must_filters`）要落到列上：`condition` 原文里必须出现 `fields` 里至少一列的名字。
-- 矛盾（`conflicts`）：逻辑与数据对不上、名字与逻辑对不上、背景资料与逻辑对不上、DDL/质量规则的声明
-  与数据对不上、资产内部不一致。没有矛盾就留空数组。**没有"待确认清单"**——输入的事实是稳定的，
-  产出就是确定的。
-"""
+    """结构说明（markdown）——`--stage schema` 打印给模型看。与骨架、形状检查同出 SPEC。"""
+    L = [f"# 资产说明书结构（schema {MANUAL_SCHEMA_VERSION}）", "",
+         "一张资产一份说明书，JSON 对象，由你从头写（`prepare` 阶段会落一份空骨架 `manual_skeleton.json`，"
+         "另存为 `manual.json` 再填）。五个要素：一行是什么、取数规则、列目录（按族）、度量口径、矛盾。", "",
+         "| 字段 | 必填 | 写什么 |", "|---|---|---|"]
+    for path, kind, req, doc in SPEC:
+        cell = doc + (f"。{ITEMS[path]}" if path in ITEMS else "")
+        L.append(f"| `{path}` | {'是' if req else '否'} | {_cell(cell)} |")
+    L += ["", "## 工具只守两条底线，其余只提醒（不拦出稿）", "",
+          "1. **列要全**：每一列恰好属于一个族（`catalog.groups[].fields`），技术列单独成族。"
+          "没归的列是缺口，`--stage check` 会列出来。",
+          "2. **查没查数据要如实**：状态升到「已验证」，要求你声明的粒度键恰好被一笔成立的检查验证过"
+          "（`--stage log --fields <粒度键> --claim …`）。写了 `data` 的信息要在 evidence 里引用检查编号"
+          "（成立或不成立都算）。",
+          "",
+          "其余都只是提醒：用词不在建议范围、枚举取值在表达式原文和记下的实际取值里都找不到、"
+          "必带条件没提到所列的列、没写依据、矛盾没带依据。说明书照样出，提醒写在抬头。",
+          "族怎么归、每列是什么角色、一行是什么，由你判断；概要里「表达式模板相同的列」只是一条事实。",
+          "**没有待确认清单**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才进 `conflicts`。",
+          "", CLAIM_DOC]
+    return "\n".join(L) + "\n"
 
 
 def manual_skeleton(dossier: dict) -> dict:
     """一份空说明书：只有资产名和空结构，不含任何判断。"""
-    return {
-        "schema_version": MANUAL_SCHEMA_VERSION,
-        "asset": dossier["asset"]["name"],
-        "background": [],
-        "row": {"one_sentence": "", "subject": "", "kind": "unknown", "grain_fields": [],
-                "time_basis": "", "update_frequency": "", "evidence": [], "confirmation": "proposal"},
-        "access_rules": {"must_filters": [],
-                         "partition": {"column": "", "how_to_pick_latest": "", "data_range": "",
-                                       "evidence": []},
-                         "freshness": "", "counting_notes": "", "evidence": []},
-        "catalog": {"groups": []},
-        "metrics": {"measures": [], "enums": [], "rules": []},
-        "conflicts": [],
-    }
+    sk = {"schema_version": MANUAL_SCHEMA_VERSION, "asset": dossier["asset"]["name"]}
+    for path, kind, _req, _doc in SPEC[2:]:
+        parent, key = _locate(sk, path, create=True)
+        parent[key] = [] if kind in ("str[]", "obj[]") else {} if kind == "obj" else ""
+    return sk
 
 
 def load_manual(path) -> dict:
@@ -128,8 +152,57 @@ def save_manual(manual: dict, path) -> Path:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 形式校验
+# 小工具
 # ═══════════════════════════════════════════════════════════════
+
+def _locate(obj, path: str, create: bool = False):
+    """路径 → (所在的容器, 末级键)。上级不是对象（也没让建）时返回 (None, 键)。"""
+    parts = path.split(".")
+    cur = obj
+    for key in parts[:-1]:
+        if not isinstance(cur, dict):
+            return None, parts[-1]
+        if key not in cur or not isinstance(cur[key], dict):
+            if create and key not in cur:
+                cur[key] = {}
+            else:
+                return None, parts[-1]
+        cur = cur[key]
+    return (cur if isinstance(cur, dict) else None), parts[-1]
+
+
+def _get(manual, path: str, default=None):
+    parent, key = _locate(manual, path)
+    if parent is None or key not in parent:
+        return default
+    v = parent[key]
+    return default if v is None else v
+
+
+def _empty(v) -> bool:
+    return v is None or v == "" or v == [] or v == {}
+
+
+def _strs(v) -> list:
+    """依据之类的字段：写得再随便也尽量当字符串数组读。"""
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v] if v.strip() else []
+    if isinstance(v, (list, tuple)):
+        return [str(x) for x in v if x is not None and str(x).strip()]
+    return [str(v)]
+
+
+def _items(manual, path: str) -> list:
+    """对象数组：不是列表就当空，列表里不是对象的项跳过。"""
+    v = _get(manual, path, [])
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def _obj(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
 
 def _logic_texts(dossier: dict, ids) -> str:
     """这些列的表达式原文（拼成一段小写文本，供取值落地检查）。"""
@@ -139,7 +212,6 @@ def _logic_texts(dossier: dict, ids) -> str:
 
 def _literal_in(value: str, text: str) -> bool:
     """取值是否作为字面量出现在表达式原文里：带引号的字符串，或独立的数字。不看大小写。"""
-    import re
     v, low = str(value).strip(), str(text).lower()
     if not v:
         return False
@@ -150,217 +222,271 @@ def _literal_in(value: str, text: str) -> bool:
         re.search(r"(?<![\w.])" + re.escape(vl) + r"(?![\w.])", low) is not None
 
 
-def validate_manual(manual, dossier: dict) -> list:
-    """六条不变量。返回 [{rule, where, message}]；空列表=通过。只读，不改说明书。"""
-    errors = []
+# ═══════════════════════════════════════════════════════════════
+# 提醒（不拦）
+# ═══════════════════════════════════════════════════════════════
 
-    def err(rule, where, message):
-        errors.append({"rule": rule, "where": where, "message": message})
+def check_manual(manual, dossier: dict) -> dict:
+    """对说明书做一遍检查，返回 {gaps, reminders, status, grain}。
 
+    gaps       缺口：没写核心内容、有列没归族。有缺口状态停在草稿。
+    reminders  提醒：其余一切，不影响出稿。
+    status     verified（没有缺口，且所声明的粒度键被一笔成立的检查验证过）/ draft
+    """
+    gaps, reminders = [], []
+
+    def gap(where, message):
+        gaps.append({"where": where, "message": message})
+
+    def remind(where, message):
+        reminders.append({"where": where, "message": message})
+
+    no_grain = {"done": False, "holds": None, "check_id": None}
     if not isinstance(manual, dict):
-        err("形状", "$", "说明书必须是 JSON 对象")
-        return errors
-    for key in _REQUIRED_TOP:
-        if key not in manual:
-            err("形状", key, f"缺少必需的顶层字段 {key}")
-    if errors:
-        return errors
+        gap("$", "说明书必须是 JSON 对象")
+        return {"gaps": gaps, "reminders": reminders, "status": "draft", "grain": no_grain}
+
+    # ── 形状：直接从 SPEC 走一遍 ──
+    for path, kind, req, _doc in SPEC:
+        parent, key = _locate(manual, path)
+        if parent is None:
+            remind(path, "上级不是对象，这一项读不到")
+            continue
+        v = parent.get(key)
+        if _empty(v) or (kind == "str" and isinstance(v, str) and not v.strip()):
+            if req and kind in ("str", "str[]"):
+                (gap if path in CORE else remind)(path, f"{path} 没写")
+            continue          # catalog.groups 为空由下面的「列要全」报缺口，不重复报
+        ok = {"str": isinstance(v, str), "str[]": isinstance(v, list),
+              "obj": isinstance(v, dict), "obj[]": isinstance(v, list)}[kind]
+        if not ok:
+            remind(path, f"{path} 应为{_TYPE_LABEL[kind]}，现在是 {type(v).__name__}，按空的读")
+    if manual.get("schema_version") != MANUAL_SCHEMA_VERSION:
+        remind("schema_version",
+               f"schema_version 应为 {MANUAL_SCHEMA_VERSION}，现在是 {manual.get('schema_version')!r}")
+    if manual.get("asset") != dossier["asset"]["name"]:
+        remind("asset", f"asset 应为资产目录名 {dossier['asset']['name']!r}，现在是 {manual.get('asset')!r}")
 
     by = {f["id"]: f for f in dossier["fields"]}
+    cmap = check_map(dossier)
 
-    def ids_ok(ids, where):
+    def ids_ok(value, where) -> list:
         out = []
-        for i in ids or []:
-            if i not in by:
-                err("引用完整", where, f"字段编号 {i} 不存在（列的编号见 `--stage fields`）")
-            elif i not in out:
-                out.append(i)
+        for i in value if isinstance(value, list) else []:
+            key = str(i or "").strip()
+            fid = key.upper() if key.upper() in by else key
+            if fid not in by:
+                remind(where, f"字段 {i!r} 不存在（列的编号见 `--stage fields`）")
+            elif fid not in out:
+                out.append(fid)
         return out
 
-    def conf_ok(c, where):
-        if c not in CONFIRMATIONS:
-            err("枚举合法", where, f"确认程度 {c!r} 不在允许值 {CONFIRMATIONS} 内"
-                                 + ("；定案由人，模型不能写" if c == "human" else ""))
-            return False
-        return True
+    def support(item: dict, where):
+        """写了 data 的信息有没有引用一笔有结论的检查（成立或不成立都算——否证也是数据验证）；没有就提醒。"""
+        cited = cited_ids(_strs(item.get("evidence")))
+        for cid in cited:
+            if cid not in cmap:
+                remind(where, f"引用的检查 {cid} 不存在（编号见 verification_report.md）")
+        judged = [c for c in cited if c in cmap and cmap[c].get("holds") in (True, False)]
+        if str(item.get("confirmation") or "static") == "data" and not judged:
+            remind(where, "写了 data（数据验证过），但 evidence 里没有引用有结论的检查——"
+                          "在 evidence 里写检查编号（如 C003，成立或不成立都算）；没查过就改回 static")
+        conf = str(item.get("confirmation") or "").strip()
+        if conf and conf not in CONFIRMATIONS:
+            remind(where, f"确认程度 {conf!r} 不在 {CONFIRMATIONS} 里，按原样显示")
 
-    def data_unique(ids, where):
-        """「这组列唯一」有没有数据支撑：做过 unique 检查且成立。"""
-        uv = unique_verdict(dossier, ids)
-        if uv is True:
-            return True
-        if uv is False:
-            err("等级不可升", where, "写了数据坐实，但唯一性检查的结论是「不唯一」（与数据矛盾，请写进 conflicts 并修正判断）")
-        else:
-            err("等级不可升", where, "写了数据坐实，但没有这组列的唯一性检查记录（--stage log --check unique）")
-        return False
-
-    if manual.get("asset") != dossier["asset"]["name"]:
-        err("引用完整", "asset",
-            f"asset 必须是资产目录名 {dossier['asset']['name']!r}，现在是 {manual.get('asset')!r}")
+    no_evidence = []
 
     # ── 一行是什么 ──
-    row = manual.get("row") or {}
-    if not str(row.get("one_sentence") or "").strip():
-        err("形状", "row.one_sentence", "一句话不能为空")
-    if not str(row.get("subject") or "").strip():
-        err("形状", "row.subject", "要写明关于哪个业务对象")
-    if row.get("kind") not in ROW_KINDS:
-        err("枚举合法", "row.kind", f"只能取 {ROW_KINDS}")
+    row = _obj(manual.get("row"))
+    if str(row.get("kind") or "") not in ROW_KINDS and str(row.get("kind") or "").strip():
+        remind("row.kind", f"类型 {row.get('kind')!r} 不在建议值 {ROW_KINDS} 里，按原样显示")
     grain = ids_ok(row.get("grain_fields"), "row.grain_fields")
-    if not grain:
-        err("形状", "row.grain_fields", "粒度键不能为空")
-    if conf_ok(row.get("confirmation"), "row.confirmation") and row.get("confirmation") == "data":
-        data_unique(grain, "row")
+    if str(row.get("one_sentence") or "").strip() and not _strs(row.get("evidence")):
+        no_evidence.append("row")
+    support(row, "row")
 
     # ── 取数规则 ──
-    ar = manual.get("access_rules") or {}
-    for n, fl in enumerate(ar.get("must_filters") or []):
+    ar = _obj(manual.get("access_rules"))
+    for n, fl in enumerate(_items(manual, "access_rules.must_filters")):
         w = f"access_rules.must_filters[{n}]"
         cond = str(fl.get("condition") or "").strip()
-        if not cond:
-            err("形状", w + ".condition", "必带条件不能为空")
-        if not str(fl.get("why") or "").strip():
-            err("形状", w + ".why", "要说明这条条件为什么必带")
         fids = ids_ok(fl.get("fields"), w + ".fields")
-        if not fids:
-            err("形状", w + ".fields", "必带条件要写明涉及哪些列")
-        elif cond and not any(by[i]["name"] in cond.lower() for i in fids):
-            err("名实", w, f"条件原文 {cond!r} 里没有出现所列的任何一列——条件与列对不上")
-    part = ar.get("partition") or {}
+        if not cond:
+            remind(w + ".condition", "必带条件没写条件原文")
+        elif fids and not any(by[i]["name"] in cond.lower() for i in fids):
+            remind(w, f"条件原文 {cond!r} 里没有出现所列的任何一列——条件和列对不上")
+        if not str(fl.get("why") or "").strip():
+            remind(w + ".why", "没写这条条件为什么必带")
+    part = _obj(ar.get("partition"))
     if part.get("column"):
         pid = ids_ok([part["column"]], "access_rules.partition.column")
         if pid and dossier["constraints"]["ddl_present"] and not by[pid[0]]["is_partition"]:
-            err("名实", "access_rules.partition.column",
-                f"{by[pid[0]]['name']} 不是 DDL 声明的分区列")
+            remind("access_rules.partition.column", f"{by[pid[0]]['name']} 不是 DDL 声明的分区列")
 
-    # ── 列目录（按族）──
-    groups = (manual.get("catalog") or {}).get("groups")
-    if not isinstance(groups, list):
-        err("形状", "catalog.groups", "必须是数组")
-        groups = []
-    place, group_ids = {}, set()
-    for n, g in enumerate(groups):
+    # ── 列目录（按族）+ 列要全 ──
+    place, group_ids, group_fields = {}, set(), {}
+    for n, g in enumerate(_items(manual, "catalog.groups")):
         w = f"catalog.groups[{n}]"
-        if not isinstance(g, dict):
-            err("形状", w, "必须是对象")
-            continue
         gid = str(g.get("id") or "").strip()
         if not gid:
-            err("形状", w + ".id", "族的编号不能为空（如 P01）")
+            remind(w + ".id", "族的编号没写（如 P01）")
         elif gid in group_ids:
-            err("引用完整", w + ".id", f"族编号 {gid} 重复")
+            remind(w + ".id", f"族编号 {gid} 重复")
+        gid = gid or f"#{n}"
         group_ids.add(gid)
-        if g.get("role") not in ROLES:
-            err("枚举合法", w + ".role", f"只能取 {ROLES}")
         if not str(g.get("name") or "").strip():
-            err("形状", w + ".name", "族的业务名不能为空")
+            remind(w + ".name", "族的业务名没写")
+        if g.get("role") not in ROLES:
+            remind(w + ".role", f"role {g.get('role')!r} 不在建议值 {ROLES} 里，按原样显示")
         if g.get("role") != "technical" and not str(g.get("meaning") or "").strip():
-            err("形状", w + ".meaning", "要写这一族的含义")
-        c = g.get("confirmation", "proposal")
-        if c not in ("proposal", "static"):
-            err("等级不可升", w + ".confirmation",
-                "族的确认程度只能写 proposal / static（数据坐实由度量、枚举承载）")
+            remind(w + ".meaning", "没写这一族的含义")
         members = ids_ok(g.get("fields"), w + ".fields")
+        group_fields[gid] = members
         if not members:
-            err("形状", w + ".fields", "族的字段清单不能为空")
+            remind(w + ".fields", "族的成员列是空的")
         for i in members:
-            place.setdefault(i, []).append(f"族「{g.get('name')}」")
-
-    # 守恒：每一列恰好属于一个族
-    for f in dossier["fields"]:
-        spots = place.get(f["id"], [])
-        label = f"{f['id']} {f['name']}（{f['comment'] or '无中文名'}）"
-        if not spots:
-            err("守恒", f["id"], f"列 {label} 没有归进任何族")
-        elif len(spots) > 1:
-            err("守恒", f["id"], f"列 {label} 重复归属：{'；'.join(spots)}")
+            place.setdefault(i, []).append(gid)
+        if not _strs(g.get("evidence")):
+            no_evidence.append(gid)
+        support(g, w)
+    unassigned = [f for f in dossier["fields"] if not place.get(f["id"])]
+    if unassigned:
+        gap("catalog.groups", f"{len(unassigned)} 列没有归进任何族：" +
+            "、".join(f"{f['id']} {f['name']}" for f in unassigned))
+    dup = [f for f in dossier["fields"] if len(place.get(f["id"]) or []) > 1]
+    if dup:
+        remind("catalog.groups", f"{len(dup)} 列同时归进了多个族：" +
+               "；".join(f"{f['name']}（{'、'.join(place[f['id']])}）" for f in dup[:20]))
 
     # ── 度量口径 ──
-    metrics = manual.get("metrics") or {}
-    group_fields = {g.get("id"): set(ids_ok(g.get("fields"), f"catalog.groups[{n}].fields"))
-                    for n, g in enumerate(groups) if isinstance(g, dict)}
-    for n, m in enumerate(metrics.get("measures") or []):
+    for n, m in enumerate(_items(manual, "metrics.measures")):
         w = f"metrics.measures[{n}]"
         if not str(m.get("name") or "").strip():
-            err("形状", w + ".name", "度量名不能为空")
-        if m.get("group") not in group_fields:
-            err("引用完整", w + ".group", f"度量要挂在某个族上（group 填族编号），{m.get('group')!r} 不是已定义的族")
-        fids = ids_ok(m.get("fields"), w + ".fields")
-        if not fids:
-            err("形状", w + ".fields", "度量要写明涉及哪些列")
-        elif m.get("group") in group_fields and not set(fids) <= group_fields[m["group"]]:
-            err("引用完整", w + ".fields", f"度量的列必须在它所属的族 {m['group']} 里")
-        additive = m.get("additive")
-        if not isinstance(additive, dict) or additive.get("time") not in ADDITIVE:
-            err("枚举合法", w + ".additive", f"要写 additive{{time, dimension, note}}，time 只能取 {ADDITIVE}")
+            remind(w + ".name", "度量名没写")
         if not str(m.get("definition") or "").strip():
-            err("形状", w + ".definition", "度量的定义不能为空")
-        if conf_ok(m.get("confirmation"), w + ".confirmation") and m.get("confirmation") == "data":
-            # 「按定义重算与存量一致」有没有数据支撑
-            if not (holds(dossier, "recompute", fids) or any(holds(dossier, "recompute", [i]) for i in fids)):
-                err("等级不可升", w, "写了数据坐实，但没有这组列「重算比对」成立的数据检查记录")
-    for n, e in enumerate(metrics.get("enums") or []):
+            remind(w + ".definition", "度量的定义没写")
+        fids = ids_ok(m.get("fields"), w + ".fields")
+        gid = str(m.get("group") or "")
+        if gid not in group_fields:
+            remind(w + ".group", f"度量要挂在某个族上，{gid!r} 不是已定义的族编号")
+        elif not set(fids) <= set(group_fields[gid]):
+            remind(w + ".fields", f"度量的列不在它所属的族 {gid} 里")
+        if not _strs(m.get("evidence")):
+            no_evidence.append(str(m.get("name") or w))
+        support(m, w)
+    for n, e in enumerate(_items(manual, "metrics.enums")):
         w = f"metrics.enums[{n}]"
         fid = (ids_ok([e.get("field")], w + ".field") or [None])[0]
-        if e.get("source") not in ENUM_SOURCES:
-            err("枚举合法", w + ".source", f"只能取 {ENUM_SOURCES}")
-        values = e.get("values")
-        if not isinstance(values, list) or not values:
-            err("形状", w + ".values", "枚举取值不能为空")
-            continue
-        if fid is None:
-            continue
-        basis = [fid] + ids_ok(e.get("basis"), w + ".basis")
-        logic, actual = _logic_texts(dossier, basis), set()
-        for b in basis:
-            actual |= {str(v) for v in actual_values(dossier, b)}
-        for v in values:
-            val = str((v or {}).get("value"))
-            if not _literal_in(val, logic) and val not in actual:
-                err("名实", w, f"枚举取值 {val!r} 在这些列的表达式原文里找不到，也不在数据检查记下的实际取值里——没有依据")
-        if e.get("confirmation") == "data" and not any(actual_values(dossier, b) for b in basis):
-            err("等级不可升", w, "写了数据坐实，但这些列没有记过实际取值的检查")
-    for n, r in enumerate(metrics.get("rules") or []):
+        values = e.get("values") if isinstance(e.get("values"), list) else []
+        data_backed = str(e.get("confirmation") or "static") == "data" and any(
+            c in cmap and cmap[c].get("holds") in (True, False) for c in cited_ids(_strs(e.get("evidence"))))
+        if not values:
+            remind(w + ".values", "枚举取值是空的")
+        elif fid and not data_backed:
+            logic, actual = _logic_texts(dossier, [fid]), set(map(str, actual_values(dossier, fid)))
+            lost = [str((v or {}).get("value")) for v in values if isinstance(v, dict)
+                    and not _literal_in(str((v or {}).get("value")), logic)
+                    and str((v or {}).get("value")) not in actual]
+            if lost:
+                remind(w, f"枚举取值 {lost} 在 {by[fid]['name']} 的表达式原文和记下的实际取值里都找不到——没有依据")
+        if not _strs(e.get("evidence")):
+            no_evidence.append(str(e.get("name") or w))
+        support(e, w)
+    for n, r in enumerate(_items(manual, "metrics.rules")):
         w = f"metrics.rules[{n}]"
-        if not str(r.get("name") or "").strip():
-            err("形状", w + ".name", "规则名不能为空")
         if not str(r.get("text") or "").strip():
-            err("形状", w + ".text", "规则内容不能为空")
-        if not ids_ok(r.get("fields"), w + ".fields"):
-            err("形状", w + ".fields", "规则要写明涉及哪些列")
+            remind(w + ".text", "规则内容没写")
+        if not _strs(r.get("evidence")):
+            no_evidence.append(str(r.get("name") or w))
 
-    # ── 矛盾（只有矛盾；每条带依据）──
-    for n, c in enumerate(manual.get("conflicts") or []):
+    # ── 矛盾：每条带依据 ──
+    for n, c in enumerate(_items(manual, "conflicts")):
         w = f"conflicts[{n}]"
-        if c.get("kind") not in CONFLICT_KINDS:
-            err("枚举合法", w + ".kind", f"只能取 {CONFLICT_KINDS}")
         if not str(c.get("text") or "").strip():
-            err("形状", w + ".text", "矛盾内容不能为空")
+            remind(w + ".text", "矛盾内容没写")
         ids_ok(c.get("fields"), w + ".fields")
-        if not [x for x in (c.get("evidence") or []) if str(x).strip()]:
-            err("形状", w + ".evidence", "矛盾要带依据：哪两件事对不上、各自从哪看到")
-    return errors
+        if not _strs(c.get("evidence")):
+            remind(w + ".evidence", "矛盾要带依据：哪两件事对不上、各自从哪看到")
+
+    if no_evidence:
+        remind("evidence", f"有 {len(no_evidence)} 条信息没写依据：{'、'.join(no_evidence[:12])}"
+              + ("…" if len(no_evidence) > 12 else ""))
+
+    gs = grain_status(dossier, grain)
+    status = "verified" if (not gaps and gs["holds"] is True) else "draft"
+    return {"gaps": gaps, "reminders": reminders, "status": status, "grain": gs}
 
 
-def manual_status(manual, dossier: dict, errors: list = None) -> dict:
-    """草稿 / 已验证：形式校验通过、且必验门（行数 + 所声明粒度键的唯一性检查成立）齐备才是已验证。"""
-    errors = validate_manual(manual, dossier) if errors is None else errors
-    row = manual.get("row") or {} if isinstance(manual, dict) else {}
-    grain = row.get("grain_fields") or []
-    ms = mandatory_status(dossier, grain)
-    return {"valid": not errors, "error_count": len(errors), "mandatory": ms,
-            "status": "verified" if (not errors and ms["verified"]) else "draft"}
+def format_notes(result: dict, limit: int = 500) -> str:
+    """提醒清单（人读，带定位）。缺口在前，全量列出；提醒在后。"""
+    gaps, reminders = result["gaps"], result["reminders"]
+    if not gaps and not reminders:
+        return "没有提醒"
+    L = []
+    if gaps:
+        L.append(f"缺口 {len(gaps)} 条（改了才能到已验证）：")
+        L += [f"- {g['where']}：{g['message']}" for g in gaps[:limit]]
+    if reminders:
+        L.append(f"提醒 {len(reminders)} 条（不影响出稿）：")
+        L += [f"- {r['where']}：{r['message']}" for r in reminders[:limit]]
+    if len(gaps) > limit or len(reminders) > limit:
+        L.append(f"…（列得太多，各只显示前 {limit} 条）")
+    return "\n".join(L)
 
 
 # ═══════════════════════════════════════════════════════════════
 # 补全逐列明细 + 渲染
 # ═══════════════════════════════════════════════════════════════
 
+def _name(dossier: dict, fid: str) -> str:
+    return next((f["name"] for f in dossier["fields"] if f["id"] == fid), fid)
+
+
+def _c(item: dict, cmap: dict) -> str:
+    """确认程度一栏：用词 + 引用到的成立检查。"""
+    label = str(item.get("confirmation") or "static")
+    text = CONFIRMATION_LABELS.get(label, label)
+    ids = [i for i in cited_ids(_strs(item.get("evidence"))) if i in cmap and cmap[i].get("holds") in (True, False)]
+    return text + (f"（{'、'.join(ids)}）" if ids and label == "data" else "")
+
+
+def _n(v) -> str:
+    if v is None:
+        return "未取到"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def _ev(items, limit: int = 3) -> str:
+    items = _strs(items)
+    return "；".join(items[:limit]) + ("…" if len(items) > limit else "")
+
+
+def _names(by, ids, limit=12) -> str:
+    names = [by[i]["name"] for i in (ids or []) if i in by]
+    return ", ".join(names[:limit]) + (f" …（共 {len(names)} 列）" if len(names) > limit else "")
+
+
+def _cell(text) -> str:
+    """表格单元格：竖线与换行转义。"""
+    return str(text if text is not None else "").replace("|", "｜").replace("\n", " ")
+
+
+def _short(message: str, limit: int = 600) -> str:
+    return message if len(message) <= limit else message[:limit] + "…（完整清单见 --stage check）"
+
+
+def _list(v) -> list:
+    return v if isinstance(v, list) else []
+
+
 def materialize(manual: dict, dossier: dict) -> dict:
-    """说明书的全量结构化内容：模型写的部分 + 工具补的逐列明细与数据检查。"""
-    groups = (manual.get("catalog") or {}).get("groups") or []
-    group_of = {i: g for g in groups for i in (g.get("fields") or [])}
+    """说明书的全量结构化内容：模型写的部分 + 工具补的逐列明细、提醒与数据检查。"""
+    manual = manual if isinstance(manual, dict) else {}
+    groups = _items(manual, "catalog.groups")
+    group_of = {i: g for g in groups for i in _list(g.get("fields")) if isinstance(i, str)}
     de = dossier.get("data_evidence") or {}
     de_fields = de.get("fields") or {}
     columns = []
@@ -376,82 +502,75 @@ def materialize(manual: dict, dossier: dict) -> dict:
             "expressions": f["expressions_by_step"],
             "nullable": f["nullable"], "is_pk": f["is_pk"], "is_unique": f["is_unique"],
             "is_partition": f["is_partition"], "is_distribute": f["is_distribute"],
-            "data": {k: fe[k] for k in ("notnull", "distinct", "min", "max", "null_rate", "top_values")
-                     if k in fe},
+            "data": {k: fe[k] for k in ("notnull", "distinct", "min", "max", "null_rate") if k in fe},
         })
-    by = {f["id"]: f for f in dossier["fields"]}
-    checks = [{"id": c["id"], "check": c["check"],
-               "fields": [by[i]["name"] for i in c.get("fields") or [] if i in by],
-               "purpose": c.get("purpose", ""), "verdict": c.get("verdict") or {}}
+    checks = [{"id": c["id"], "kind": c.get("check_kind", ""),
+               "fields": [_name(dossier, i) for i in c.get("fields") or []],
+               "purpose": c.get("purpose", ""), "claim": c.get("claim", ""), "holds": c.get("holds")}
               for c in de.get("checks") or []]
-    status = manual_status(manual, dossier)["status"]
+    result = check_manual(manual, dossier)
     out = dict(manual)
     out["catalog"] = {"groups": groups, "columns": columns}
     out["draft_analysis_time"] = dossier.get("provenance", {}).get("analysis_time", "")
     out["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    out["status"] = status
+    out["status"] = result["status"]
+    out["notes"] = {"gaps": result["gaps"], "reminders": result["reminders"]}
     out["rows"] = de.get("rows")
     out["data_checks"] = checks
     return out
 
 
-def _c(label) -> str:
-    return CONFIRMATION_LABELS.get(label, str(label or ""))
-
-
-def _n(v) -> str:
-    if v is None:
-        return "未取到"
-    if isinstance(v, float) and v.is_integer():
-        return str(int(v))
-    return str(v)
-
-
-def _ev(items, limit: int = 3) -> str:
-    items = [str(x) for x in (items or []) if x]
-    return "；".join(items[:limit]) + ("…" if len(items) > limit else "")
-
-
-def _names(by, ids, limit=12) -> str:
-    names = [by[i]["name"] for i in (ids or []) if i in by]
-    return ", ".join(names[:limit]) + (f" …（共 {len(names)} 列）" if len(names) > limit else "")
-
-
-def _cell(text) -> str:
-    """表格单元格：竖线与换行转义。"""
-    return str(text if text is not None else "").replace("|", "｜").replace("\n", " ")
-
-
 def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
-    """资产说明书，Markdown。与 asset_manual.json（结构化全量内容）同源。"""
+    """资产说明书，Markdown。与 asset_manual.json（结构化全量内容）同源。永远能出（manual 是对象即可）。"""
     by = {f["id"]: f for f in dossier["fields"]}
+    manual = manual if isinstance(manual, dict) else {}
     full = materialize(manual, dossier)
     a = dossier["asset"]
-    st = manual_status(manual, dossier)
-    row = manual.get("row") or {}
-    ar = manual.get("access_rules") or {}
-    groups = (manual.get("catalog") or {}).get("groups") or []
-    metrics = manual.get("metrics") or {}
-    check_note = "形式校验通过" if st["valid"] else f"形式校验未通过（{st['error_count']} 处）"
-    state = "已验证" if st["status"] == "verified" else "草稿"
+    result = check_manual(manual, dossier)
+    row, ar, metrics = _obj(manual.get("row")), _obj(manual.get("access_rules")), _obj(manual.get("metrics"))
+    groups = _items(manual, "catalog.groups")
+    cmap = check_map(dossier)
+    gs = result["grain"]
+    gaps, reminders = result["gaps"], result["reminders"]
+    state = "已验证" if result["status"] == "verified" else "草稿"
+    why = "" if result["status"] == "verified" else (
+        f"（{len(gaps)} 处缺口；粒度键{'已被检查但未成立' if gs['holds'] is False else '还没用数据验证'}）"
+        if gaps else "（粒度键还没用数据验证）" if gs["holds"] is None else "（粒度键被数据否证）")
+    note = (f"提醒 {len(gaps) + len(reminders)} 条：缺口 {len(gaps)}｜提醒 {len(reminders)}"
+            if (gaps or reminders) else "没有提醒")
     L = [f"# 资产说明书：{a['name']}", ""]
-    L.append(f"> 状态：**{state}**｜第 {round_no} 轮｜生成时间 {full['generated_at'][:16]}｜{check_note}")
+    L.append(f"> 状态：**{state}**{why}｜第 {round_no} 轮｜生成时间 {full['generated_at'][:16]}｜{note}")
     L += ["", f"目标表：`{a['target_full']}`" + (f"（{a['table_comment']}）" if a["table_comment"] else ""),
           f"基于知识草稿（分析时间 {full['draft_analysis_time'] or '未记录'}）；行数 {_n(full['rows'])}", ""]
-    L += ["## 一句话", row.get("one_sentence", ""), ""]
+    if gaps or reminders:
+        L.append("## 提醒")
+        if gaps:
+            L.append(f"### 缺口 {len(gaps)} 条（改了才能到已验证）")
+            L += [f"- {_cell(g['where'])}：{_cell(_short(g['message']))}" for g in gaps]
+        if reminders:
+            L += ["", f"### 提醒 {len(reminders)} 条（不影响出稿）"]
+            L += [f"- {_cell(r['where'])}：{_cell(_short(r['message']))}" for r in reminders]
+        L.append("")
+    L += ["## 一句话", str(row.get("one_sentence") or ""), ""]
+    grain_verdict = {True: f"成立（{gs['check_id']}）", False: f"不成立（{gs['check_id']}）",
+                     None: "未验证"}[gs["holds"]]
     L += ["## 一行是什么",
-          f"- 类型：**{ROW_KIND_LABELS.get(row.get('kind'), row.get('kind'))}**｜关于：{row.get('subject') or '未写'}",
-          f"- 粒度键：{_names(by, row.get('grain_fields'))}｜时间口径：{row.get('time_basis') or '未写'}｜"
-          f"更新频率：{row.get('update_frequency') or '未写'}",
-          f"- 确认程度：{_c(row.get('confirmation'))}｜依据：{_ev(row.get('evidence'))}", ""]
+          f"- 类型：**{ROW_KIND_LABELS.get(row.get('kind'), row.get('kind') or '未写')}**"
+          f"｜关于：{row.get('subject') or '未写'}",
+          f"- 粒度键：{_names(by, [i for i in _list(row.get('grain_fields')) if i in by]) or '未写'}｜"
+          f"数据验证：{grain_verdict}",
+          f"- 时间口径：{row.get('time_basis') or '未写'}｜更新频率：{row.get('update_frequency') or '未写'}",
+          f"- 确认程度：{_c(row, cmap)}｜依据：{_ev(row.get('evidence'))}", ""]
     L.append("## 取数规则")
-    if ar.get("must_filters"):
+    filters = _items(manual, "access_rules.must_filters")
+    if filters:
         L += ["| 必带条件 | 为什么必带 | 涉及的列 |", "|---|---|---|"]
-        for fl in ar["must_filters"]:
-            L.append(f"| `{_cell(fl.get('condition'))}` | {_cell(fl.get('why'))} | {_cell(_names(by, fl.get('fields')))} |")
+        for fl in filters:
+            L.append(f"| `{_cell(fl.get('condition'))}` | {_cell(fl.get('why'))} | "
+                     f"{_cell(_names(by, [i for i in _list(fl.get('fields')) if i in by]))} |")
     else:
         L.append("- 无必带条件")
-    part = ar.get("partition") or {}
+    part = _obj(ar.get("partition"))
     if part.get("column"):
         L.append(f"- 分区：按 `{by[part['column']]['name'] if part['column'] in by else part['column']}` 取数"
                  + (f"；取最新：{_cell(part.get('how_to_pick_latest'))}" if part.get("how_to_pick_latest") else "")
@@ -460,7 +579,7 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
         L.append(f"- 数据新鲜度：{_cell(ar.get('freshness'))}")
     if ar.get("counting_notes"):
         L.append(f"- 计数与加总：{_cell(ar.get('counting_notes'))}")
-    if ar.get("evidence"):
+    if _strs(ar.get("evidence")):
         L.append(f"- 依据：{_ev(ar.get('evidence'))}")
     L.append("")
     L += ["## 列目录", "### 按族",
@@ -468,103 +587,88 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
           "|---|---|---|---|---|---|---|---|---|---|"]
     order = {r: n for n, r in enumerate(ROLES)}
     for g in sorted(groups, key=lambda x: order.get(x.get("role"), 99)):
-        L.append(f"| {g.get('id')} | {_cell(g.get('name'))} | {_cell('、'.join(g.get('aliases') or []))} | "
-                 f"{_cell(g.get('meaning'))} | {ROLE_LABELS.get(g.get('role'), g.get('role'))} | "
-                 f"{len(g.get('fields') or [])} | {_cell(g.get('axis') or '—')} | {_cell(g.get('unit') or '—')} | "
-                 f"{_cell(g.get('nullable_meaning') or '—')} | {_c(g.get('confirmation'))} |")
+            L.append(f"| {g.get('id', '')} | {_cell(g.get('name'))} | {_cell('、'.join(map(str, _list(g.get('aliases')))))} | "
+                     f"{_cell(g.get('meaning'))} | {ROLE_LABELS.get(g.get('role'), g.get('role') or '—')} | "
+                     f"{len(_list(g.get('fields')))} | {_cell(g.get('axis') or '—')} | {_cell(g.get('unit') or '—')} | "
+                     f"{_cell(g.get('nullable_meaning') or '—')} | {_c(g, cmap)} |")
+    if not groups:
+        L.append("| — | 还没有归族 | | | | 0 | | | | |")
     L += ["", "### 逐列明细", "| 编号 | 列名 | 中文名 | 类型 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |",
           "|---|---|---|---|---|---|---|---|---|"]
     for col in full["catalog"]["columns"]:
         origin = ", ".join(f"{p['table'].split('.')[-1]}.{p['field']}" for p in col["origin"]) or "常量/变量"
-        data = ", ".join(f"{k}={_n(v)}" for k, v in col["data"].items() if k != "top_values")
-        if col["data"].get("top_values"):
-            data += "；取值 " + "、".join(f"{x.get('value')}×{_n(x.get('count'))}" for x in col["data"]["top_values"][:6])
-        L.append(f"| {col['id']} | {col['name']} | {_cell(col['comment'])} | {col['type'] or '—'} | {col['group']} | "
-                 f"{LINEAGE_LABELS.get(col['lineage_kind'], col['lineage_kind'])} | {_cell(origin)} | "
-                 f"{'可空' if col['nullable'] is True else '非空' if col['nullable'] is False else '未知'} | {_cell(data or '—')} |")
-    L += ["", "## 度量口径", "### 度量", "| 度量 | 定义 | 算法模板 | 过滤 | 时间窗 | 可加性 | 单位 | 确认程度 |",
+        data = ", ".join(f"{k}={_n(v)}" for k, v in col["data"].items())
+        L.append(f"| {col['id']} | {col['name']} | {_cell(col['comment'])} | {col['type'] or '—'} | "
+                 f"{col['group'] or '—'} | {LINEAGE_LABELS.get(col['lineage_kind'], col['lineage_kind'])} | "
+                 f"{_cell(origin)} | "
+                 f"{'可空' if col['nullable'] is True else '非空' if col['nullable'] is False else '未知'} | "
+                 f"{_cell(data or '—')} |")
+    L += ["", "## 度量口径", "### 度量", "| 度量 | 定义 | 算法模板 | 过滤 | 时间窗 | 能否加总 | 单位 | 确认程度 |",
           "|---|---|---|---|---|---|---|---|"]
-    if metrics.get("measures"):
-        for m in metrics["measures"]:
-            ad = m.get("additive") or {}
-            additive = f"{ADDITIVE_LABELS.get(ad.get('time'), '跨时间可加性未知')}；{ad.get('dimension') or ''}" + (
-                f"（{ad.get('note')}）" if ad.get("note") else "")
-            L.append(f"| {_cell(m.get('name'))} | {_cell(m.get('definition'))} | {_cell(m.get('template') or '—')} | "
-                     f"{_cell('；'.join(m.get('filters') or []) or '—')} | {_cell(m.get('time_window') or '—')} | "
-                     f"{_cell(additive)} | {_cell(m.get('unit') or '—')} | {_c(m.get('confirmation'))} |")
-    else:
+    measures = _items(manual, "metrics.measures")
+    for m in measures:
+        ad = m.get("additive")
+        additive = ad if isinstance(ad, str) else (
+            "；".join(f"{k}：{v}" for k, v in ad.items()) if isinstance(ad, dict) else "")
+        L.append(f"| {_cell(m.get('name'))} | {_cell(m.get('definition'))} | {_cell(m.get('template') or '—')} | "
+                 f"{_cell('；'.join(map(str, _list(m.get('filters')))) or '—')} | "
+                 f"{_cell(m.get('time_window') or '—')} | {_cell(additive or '—')} | "
+                 f"{_cell(m.get('unit') or '—')} | {_c(m, cmap)} |")
+    if not measures:
         L.append("- 无")
     L += ["", "### 枚举"]
-    if metrics.get("enums"):
-        L += ["| 枚举 | 列 | 取值 | 依据 | 确认程度 |", "|---|---|---|---|---|"]
-        src_label = {"logic": "表达式原文", "data": "实际取值", "both": "表达式原文 + 实际取值"}
-        for e in metrics["enums"]:
-            vals = "、".join(f"{v.get('value')}={v.get('label')}" if v.get("label") and v.get("label") != v.get("value")
-                            else str(v.get("value")) for v in e.get("values") or [])
-            L.append(f"| {_cell(e.get('name'))} | {_names(by, [e.get('field')])} | {_cell(vals)} | "
-                     f"{src_label.get(e.get('source'), '')} | {_c(e.get('confirmation'))} |")
+    enums = _items(manual, "metrics.enums")
+    if enums:
+        L += ["| 枚举 | 列 | 取值 | 确认程度 |", "|---|---|---|---|"]
+        for e in enums:
+            vals = "、".join(
+                f"{v.get('value')}={v.get('label')}"
+                if isinstance(v, dict) and v.get("label") and v.get("label") != v.get("value")
+                else str(v.get("value") if isinstance(v, dict) else v)
+                for v in _list(e.get("values")))
+            L.append(f"| {_cell(e.get('name'))} | {_names(by, [e.get('field')] if e.get('field') in by else [])} | "
+                     f"{_cell(vals)} | {_c(e, cmap)} |")
     else:
         L.append("- 无")
     L += ["", "### 分类规则"]
-    if metrics.get("rules"):
-        for r in metrics["rules"]:
-            L.append(f"- **{_cell(r.get('name'))}**（{_names(by, r.get('fields'))}）：{_cell(r.get('text'))}"
-                     + (f"｜模板：`{_cell(r.get('template'))}`" if r.get("template") else "")
-                     + (f"｜依据：{_ev(r.get('evidence'))}" if r.get("evidence") else ""))
-    else:
+    rules = _items(manual, "metrics.rules")
+    for r in rules:
+        L.append(f"- **{_cell(r.get('name'))}**（{_names(by, [i for i in _list(r.get('fields')) if i in by])}）："
+                 f"{_cell(r.get('text'))}"
+                 + (f"｜模板：`{_cell(r.get('template'))}`" if r.get("template") else "")
+                 + (f"｜依据：{_ev(r.get('evidence'))}" if _strs(r.get("evidence")) else ""))
+    if not rules:
         L.append("- 无")
-    L += ["", "## 依据与数据检查"]
-    ms = st["mandatory"]
-    L.append(f"- 粒度键唯一性：{ {True: '成立', False: '被数据否证', None: '未检查'}[ms['grain_unique']] }｜"
-             f"行数 {_n(full['rows'])}｜已记录 {ms['check_count']} 笔检查")
-    for c in full["data_checks"]:
-        v = c["verdict"]
-        if c["check"] == "unique":
-            verdict = {True: "成立", False: "不成立", None: "判不了"}[v.get("unique")] + \
-                f"（{_n(v.get('key_cnt'))} 个不同键 / {_n(v.get('row_cnt'))} 行）"
-        elif "holds" in v:
-            nums = " / ".join(f"{k}={_n(x)}" for k, x in v.items() if k not in ("holds", "null_rate"))
-            verdict = {True: "成立", False: "不成立", None: "判不了"}[v.get("holds")] + (
-                f"（{nums}）" if nums else "")
-        elif c["check"] == "values":
-            verdict = "取值 " + "、".join(str(x) for x in v.get("values") or [])
-        elif c["check"] == "profile":
-            verdict = f"画像 {_n(v.get('columns_profiled'))} 个列指标"
-        elif c["check"] == "row_count":
-            verdict = f"{_n(v.get('row_cnt'))} 行"
-        else:
-            verdict = "只留证，不下结论"
-        L.append(f"- {c['id']} {CHECK_LABELS.get(c['check'], c['check'])}"
-                 + (f"（{', '.join(c['fields'])}）" if c["fields"] else "")
-                 + f"：{c['purpose'] or '—'} → {verdict}")
-    flags = field_flags(dossier)
-    dead = [by[i]["name"] for i, k in flags.items() if k == "all_null" and i in by]
+    checks = full["data_checks"]
+    held = sum(1 for c in checks if c["holds"] is True)
+    failed = sum(1 for c in checks if c["holds"] is False)
+    L += ["", "## 依据与数据检查",
+          f"- 粒度键唯一性：{grain_verdict}｜行数 {_n(full['rows'])}｜检查 {len(checks)} 笔"
+          + (f"：成立 {held}｜不成立 {failed}｜其余只留证或判不了" if checks else "")]
+    for c in checks:
+        verdict = {True: "成立", False: "不成立",
+                   None: "只留证，不下结论" if not c["claim"] else "判不了"}[c["holds"]]
+        L.append(f"- {c['id']} {_cell(c['kind'])}" + (f"（{', '.join(c['fields'])}）" if c["fields"] else "")
+                 + f"：{c['purpose'] or '—'}" + (f"｜主张 `{_cell(c['claim'])}`" if c["claim"] else "")
+                 + f" → {verdict}")
+    dead = [f["name"] for f in dossier["fields"] if field_flags(dossier).get(f["id"]) == "all_null"]
     if dead:
         L.append(f"- 基础画像里恒空的列：{', '.join(dead)}")
-    if not full["data_checks"]:
+    if not checks and full["rows"] is None:
         L.append("- 尚未记录任何数据检查：以上内容全部只有静态证据")
     L += ["", "## 矛盾提示"]
-    if manual.get("conflicts"):
-        for c in manual["conflicts"]:
-            L.append(f"- [{CONFLICT_LABELS.get(c.get('kind'), c.get('kind'))}] {_cell(c.get('text'))}"
-                     + (f"（{_names(by, c.get('fields'))}）" if c.get("fields") else "")
-                     + f"｜依据：{_ev(c.get('evidence'))}")
-    else:
+    conflicts = _items(manual, "conflicts")
+    for c in conflicts:
+        L.append(f"- {_cell(c.get('kind') or '矛盾')}：{_cell(c.get('text'))}"
+                 + (f"（{_names(by, [i for i in _list(c.get('fields')) if i in by])}）" if c.get("fields") else "")
+                 + (f"｜依据：{_ev(c.get('evidence'))}" if _strs(c.get("evidence")) else ""))
+    if not conflicts:
         L.append("- 无")
-    if manual.get("background"):
+    background = [b for b in _list(manual.get("background")) if isinstance(b, dict)]
+    if background:
         L += ["", "## 背景资料"]
-        for b in manual["background"]:
+        for b in background:
             L.append(f"- {_cell(b.get('source'))}（{'已读' if b.get('readable', True) else '读不了，未采用'}）"
-                     + (f"：用在了 {'、'.join(b.get('used_for') or [])}" if b.get("used_for") else ""))
+                     + (f"：用在了 {'、'.join(map(str, b.get('used_for') or []))}" if b.get("used_for") else ""))
     L.append("")
-    return "\n".join(L) + "\n"
-
-
-def format_errors(errors: list) -> str:
-    """校验错误清单（人读，带定位）。"""
-    if not errors:
-        return "形式校验通过"
-    lines = [f"形式校验未通过：{len(errors)} 处"]
-    for e in errors:
-        lines.append(f"- [{e['rule']}] {e['where']}：{e['message']}")
-    return "\n".join(lines)
+    return "\n".join(L)

@@ -1,109 +1,100 @@
 #!/usr/bin/env python3
-"""ontology_checks —— 查数据：检查记录与判主张（本体技能里「查」的这一侧）。
+"""ontology_checks —— 查数据：记检查、算主张、留证（本体技能里「查」的这一侧）。
 
-分工原则（用户定调 2026-12-18）：确定性的动作、能完全准确反映现状的，交给脚本；
-判断归模型。所以这一层只有两样东西是工具做的：
+分工（用户定调）：确定性的动作、能完全准确反映现状的，交给脚本；判断归模型。所以：
+    模型决定查什么、自己写 SQL、用库访问能力（内网是 dbkit）执行，然后记一笔：
+        目的、SQL、原始结果、一句能判真假的主张（claim）
+    工具不看 SQL 怎么写、不约定别名，只做两件确定性的事：
+        按结果把主张算成 成立 / 不成立 / 判不了，并留档
+        起草一份基础画像 SQL（行数 + 各列非空数/去重数/最小最大，纯统计），结果记下后逐列落事实
 
-1. **可选的基础画像 SQL**：行数 + 每列的非空数/去重数/最小最大。这是对现状的如实统计，
-   不含任何判断。工具起草，模型决定跑不跑。
-2. **检查记录与判主张**：模型在整理过程中哪里起了疑问，就自己写一条 SQL、经库访问
-   能力执行，然后把这次检查记下来（目的、SQL、原始结果、要证明什么）。工具不关心 SQL
-   怎么写，只按检查类型认结果列的别名，从原始数字判断这条主张成不成立，并留档。
+主张是一句对结果列的判断，工具逐行算，全部为真才算成立：
+    key_cnt = row_cnt          diff_cnt = 0           null_cnt = 0
+    v in ('个人', '企业')       p99_amt < 1000000      n > 0 and orphan_cnt = 0
+    列名就是 SQL 里的结果别名；数字、字符串、比较、and/or/not、加减乘除、括号、in 都认。
+    结果为空、列名对不上 → 判不了（如实记下，不猜）。不带主张的记录只留证，不判。
 
-约定的检查类型与结果列别名（工具只认别名）：
-    row_count      row_cnt                              范围内总行数
-    profile        F001_notnull/F001_distinct/…         基础画像（列名即字段编号）
-    unique         key_cnt [row_cnt]                    这组列的去重键数；与行数比
-    not_null       null_cnt [row_cnt]                   这列的空值数
-    values         v, n                                这列的实际取值与次数（多行）
-    ref_integrity  orphan_cnt                          这列在被引用表里找不到的行数
-    recompute      diff_cnt                            按定义重算与存量值不一致的行数
-    other          （不判）                              只留证的任意查询
-
-本技能不连库：SQL 由模型经库访问能力执行。这里不生成任何带判断的查询；
-本模块只依赖标准库，只读 /analyze 留下的知识草稿（从不改写它）。
+本技能不连库。本模块只依赖标准库，只读 /analyze 留下的知识草稿（从不改写它）。
 
 对外：
-    build_profile_script(pack, dialect, scope)   可选基础画像脚本
+    build_profile_script(dossier, dialect, scope)   基础画像 SQL（数据验证的第一步）
     render_script_sql(script) / ensure_readonly(script)
-    parse_result_text(text)                     结果文本（CSV/TSV/Markdown 表）→ [{columns, rows}]
-    make_check(pack, check, fields, purpose, sql, tables, scope) → 记录条目
-    judge_checks(dossier, entries)              逐条判主张 → dossier["data_evidence"]（内存里；落盘由
-                                               ontology_view.save_data_evidence 写到 side-car）
-    unique_verdict / holds / actual_values      校验层问「某主张有没有数据支撑」
-    mandatory_status(pack, grain_ids)           必验门：行数 + 所声明粒度键的唯一性检查成立
-    render_verification_report(pack, grain_ids)
+    parse_result_text(text)                         结果文本 → [{columns, rows}]
+    evaluate_claim(claim, table)                    主张 → True / False / None
+    make_check(dossier, purpose, sql, tables, …)    模型自己的一次检查 → 记录条目
+    make_profile(tables, sql, scope)                画像结果 → 记录条目
+    read_log / append_log                           data_log.jsonl
+    judge(dossier, entries)                         整体重算 → dossier["data_evidence"]
+    check_map / holds_on / cited_ids / actual_values / grain_status
+    field_flags / render_verification_report
 
 Author: 院博
 """
 
 from __future__ import annotations
 
+import ast
 import csv
 import io
 import json
+import operator
 import re
 from datetime import datetime
 from pathlib import Path
 
 PROFILE_CHUNK = 20   # 列画像每条语句聚合多少列（132 列 → 7 条）
 
-CHECKS = ("row_count", "profile", "unique", "not_null", "values", "ref_integrity", "recompute", "other")
-CHECK_LABELS = {"row_count": "行数", "profile": "基础画像", "unique": "唯一性", "not_null": "非空",
-                "values": "实际取值", "ref_integrity": "引用完整性", "recompute": "重算比对",
-                "other": "留证"}
-CHECK_REQUIRED_COLUMNS = {
-    "row_count": ["row_cnt"], "unique": ["key_cnt"], "not_null": ["null_cnt"],
-    "values": ["v", "n"], "ref_integrity": ["orphan_cnt"], "recompute": ["diff_cnt"],
-}
-# 各检查类型要带几个字段：1 = 恰好一列；-1 = 至少一列；0 = 不限
-CHECK_FIELD_COUNT = {"row_count": 0, "profile": 0, "unique": -1, "not_null": 1, "values": 1,
-                     "ref_integrity": 1, "recompute": 1, "other": 0}
-CHECK_CONTRACT = """# 数据检查的记录约定
-
-模型自己写 SQL、自己执行，然后每次检查记一笔。工具不看 SQL 怎么写，只按检查类型认结果列的**别名**，
-从原始数字判断主张成不成立。
-
-| 检查类型 | 带几个字段 | 结果列别名 | 工具怎么判 |
-|---|---|---|---|
-| row_count | 不带 | row_cnt | 记下行数 |
-| profile | 不带 | F001_notnull / F001_distinct / F001_min / F001_max … | 逐列记事实（基础画像脚本原样跑完直接记） |
-| unique | 1~N 个 | key_cnt（可同带 row_cnt） | key_cnt 等于行数 → 成立；否则不成立 |
-| not_null | 1 个 | null_cnt（可同带 row_cnt） | null_cnt 为 0 → 成立 |
-| values | 1 个 | v、n（多行） | 记下实际取值与次数 |
-| ref_integrity | 1 个 | orphan_cnt | orphan_cnt 为 0 → 成立 |
-| recompute | 1 个 | diff_cnt | diff_cnt 为 0 → 成立 |
-| other | 可不带 | 不判 | 只留证（任意查询） |
-
-结果文本：表头一行 + 数据行，CSV、制表符分隔或 Markdown 表格都认；一个文件里可以放多张表，
-用空行隔开（基础画像的多条语句结果可以放在一个文件里一次记）。
-
-例（记一次唯一性检查；命令写成一行，SQL 里有引号不好转义时用 --sql-file）：
-    python run.py --asset-dir {资产目录} --stage log --check unique --fields F001,F128 --purpose "客户+日期是否唯一" --sql "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t" --result-file result.txt
-"""
-
 _FIELD_METRIC_RE = re.compile(r"^(F\d{3})_(notnull|distinct|min|max)$", re.IGNORECASE)
+_CITATION_RE = re.compile(r"\bC(\d{3})\b")
+
+CLAIM_DOC = """# 怎么记一笔数据检查
+
+查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
+（表头一行 + 数据行；CSV、制表符、Markdown 表格都认），然后记一笔：
+
+    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.txt
+
+- `--kind` 随手填一个词（唯一性 / 非空 / 取值 / 重算 / 分布…），只用于展示
+- `--fields` 这次检查涉及哪些列（编号或列名，可省）
+- `--claim` 一句能判真假的主张，工具按结果逐行算，全部为真才算「成立」；不写就只留证、不判
+- 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in 都认
+- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」
+- 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `C003`，成立或不成立都算）
+
+常见写法：
+    唯一性        SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM t)) AS key_cnt,
+                        (SELECT COUNT(*) FROM t) AS row_cnt            -- 两个数分别从原表算，别在同一个子查询里数两遍
+                  --claim "key_cnt = row_cnt"
+    非空          SELECT SUM(CASE WHEN col IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM t
+                  --claim "null_cnt = 0"
+    实际取值      SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col
+                  --claim "v in ('个人', '企业')"
+    按定义重算    SELECT SUM(CASE WHEN ABS(a - (b + c)) > 0.01 THEN 1 ELSE 0 END) AS diff_cnt FROM t
+                  --claim "diff_cnt = 0"
+    引用完整性    SELECT COUNT(*) AS orphan_cnt FROM t LEFT JOIN dim d ON t.k = d.k WHERE d.k IS NULL
+                  --claim "orphan_cnt = 0"
+"""
 
 
 class CheckError(ValueError):
-    """检查记录不合约（类型、字段、结果列缺别名）。调用方打印后 exit 2。"""
+    """检查记录不合形（缺目的/SQL/结果、字段不存在、主张写法认不出）。调用方打印后 exit 2。"""
 
 
 # ═══════════════════════════════════════════════════════════════
-# 可选基础画像脚本（只含事实）
+# 基础画像 SQL（只含事实）
 # ═══════════════════════════════════════════════════════════════
 
-def build_profile_script(pack: dict, dialect: str = "", scope: str = "") -> dict:
+def build_profile_script(dossier: dict, dialect: str = "", scope: str = "") -> dict:
     """基础画像：行数 + 全列的非空数/去重数/最小最大。不含粒度、取值等任何带判断的查询。"""
-    a = pack["asset"]
+    a = dossier["asset"]
     target = a["target_full"]
-    dialect = dialect or pack.get("provenance", {}).get("dialect") or "dws"
+    dialect = dialect or dossier.get("provenance", {}).get("dialect") or "dws"
     where = f"\nWHERE {scope}" if scope else ""
     stmts = [{"id": "S001", "kind": "rows", "check": "row_count",
-              "purpose": "范围内的总行数（记为 row_count）",
+              "purpose": "范围内的总行数",
               "sql": f"SELECT COUNT(*) AS row_cnt\nFROM {target}{where}"}]
-    for i in range(0, len(pack["fields"]), PROFILE_CHUNK):
-        chunk = pack["fields"][i:i + PROFILE_CHUNK]
+    for i in range(0, len(dossier["fields"]), PROFILE_CHUNK):
+        chunk = dossier["fields"][i:i + PROFILE_CHUNK]
         parts = []
         for f in chunk:
             col = f["name"]
@@ -114,7 +105,7 @@ def build_profile_script(pack: dict, dialect: str = "", scope: str = "") -> dict
                 parts.append(f"MAX({col}) AS {f['id']}_max")
         stmts.append({
             "id": f"S{len(stmts) + 1:03d}", "kind": "columns", "check": "profile",
-            "purpose": f"列画像：{chunk[0]['name']} … {chunk[-1]['name']}（记为 profile）",
+            "purpose": f"列画像：{chunk[0]['name']} … {chunk[-1]['name']}",
             "field_ids": [f["id"] for f in chunk],
             "sql": "SELECT\n  " + ",\n  ".join(parts) + f"\nFROM {target}{where}",
         })
@@ -145,8 +136,9 @@ def render_script_sql(script: dict) -> str:
     lines = [f"-- {script['kind']} 脚本：{script['target']}",
              f"-- 方言：{script['dialect']}｜范围：{script['scope'] or '全表'}｜"
              f"生成时间：{script['generated_at']}",
-             "-- 可选的基础画像：只有行数与各列的非空数/去重数/最小最大，不含任何判断",
-             "-- 跑不跑由你决定；跑完把每条语句的结果记成一笔检查（S001 记 row_count，其余记 profile）",
+             "-- 基础画像：数据验证的第一步。只有行数与各列的非空数/去重数/最小最大，不含任何判断",
+             "-- 用 dbkit 逐条执行，把全部结果存进一个文件（每条语句一张表，表与表之间空一行），",
+             "-- 再 --stage log-profile --result-file 记下",
              ""]
     for s in script["statements"]:
         lines.append(f"-- [{s['id']}] {s['purpose']}")
@@ -197,13 +189,148 @@ def parse_result_file(path) -> list:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 检查记录
+# 主张：模型写一句，工具算真假
 # ═══════════════════════════════════════════════════════════════
 
-def _resolve_fields(pack: dict, fields) -> list:
+_ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.Compare,
+            ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.FloorDiv,
+            ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
+            ast.Constant, ast.Name, ast.Load, ast.Tuple, ast.List)
+_BINOPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+           ast.Div: operator.truediv, ast.Mod: operator.mod, ast.FloorDiv: operator.floordiv}
+_CMPOPS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
+           ast.Gt: operator.gt, ast.GtE: operator.ge,
+           ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}
+_CLAIM_WORDS = "只能写列名、数字、字符串、比较、and/or/not、加减乘除、括号、in"
+_Missing = object()
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _cell(v):
+    """结果单元 → 数或字符串；空与 NULL 类写法 → None。"""
+    if v is None:
+        return None
+    s = str(v).strip()
+    if s == "" or s.upper() in ("NULL", "\\N", "N/A"):
+        return None
+    n = _num(s)
+    return int(n) if n is not None and n.is_integer() and re.fullmatch(r"-?\d+", s) else (n if n is not None else s)
+
+
+def _normalize_claim(text: str) -> str:
+    """迁就 SQL 的习惯写法：单独的 = 当相等，<> 当不等（引号里的内容不动）。"""
+    out, quote = [], ""
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                quote = ""
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+        elif text.startswith("<>", i):
+            out.append("!=")
+            i += 1
+        elif ch == "=" and not (out and out[-1] in "=!<>" ) and not text.startswith("==", i):
+            out.append("==")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def compile_claim(claim: str):
+    """主张 → 语法树。写法认不出抛 CheckError；空主张返回 None。"""
+    text = _normalize_claim(str(claim or "").strip())
+    if not text:
+        return None
+    try:
+        tree = ast.parse(text, mode="eval")
+    except SyntaxError as e:
+        raise CheckError(f"主张写法认不出：{claim!r}（{e.msg}）") from None
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED):
+            raise CheckError(f"主张 {claim!r} {_CLAIM_WORDS}")
+    return tree.body
+
+
+def claim_names(claim: str) -> list:
+    node = compile_claim(claim)
+    return sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name)}) if node is not None else []
+
+
+class _Undecidable(Exception):
+    """主张里用到的值取不到（列不在结果里、单元是空值）：这一行判不了。"""
+
+
+def _eval(node, env):
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        v = env.get(node.id.lower(), _Missing)
+        if v is _Missing or v is None:
+            raise _Undecidable(node.id)
+        return v
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return [_eval(e, env) for e in node.elts]
+    if isinstance(node, ast.UnaryOp):
+        return not _eval(node.operand, env)
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            return all(_eval(v, env) is True for v in node.values)
+        return any(_eval(v, env) is True for v in node.values)
+    if isinstance(node, ast.BinOp):
+        return _BINOPS[type(node.op)](_eval(node.left, env), _eval(node.right, env))
+    left = _eval(node.left, env)
+    for op, right_node in zip(node.ops, node.comparators):
+        right = _eval(right_node, env)
+        ok = _CMPOPS[type(op)](left, right)
+        if ok is not True:
+            return ok
+        left = right
+    return True
+
+
+def evaluate_claim(claim: str, table: dict):
+    """主张对着一张表逐行算：全部为真 → True；有一行为假 → False；判不了 → None。
+
+    判不了：没有主张、结果没有数据行、主张里的列不在结果里、数与字符串相比较之类算不动的。
+    """
+    node = compile_claim(claim)
+    rows = (table or {}).get("rows") or []
+    cols = [str(c).strip().lower() for c in (table or {}).get("columns") or []]
+    if node is None or not rows:
+        return None
+    try:
+        for r in rows:
+            env = {c: _cell(v) for c, v in zip(cols, r)}
+            if _eval(node, env) is not True:
+                return False
+        return True
+    except (_Undecidable, TypeError, ZeroDivisionError, KeyError):
+        return None
+
+
+# ═══════════════════════════════════════════════════════════════
+# 记录条目
+# ═══════════════════════════════════════════════════════════════
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _resolve_fields(dossier: dict, fields) -> list:
     """字段参数（编号或列名）→ 字段编号列表。认不出抛 CheckError。"""
-    by_id = {f["id"]: f for f in pack["fields"]}
-    by_name = {f["name"]: f["id"] for f in pack["fields"]}
+    by_id = {f["id"]: f for f in dossier["fields"]}
+    by_name = {f["name"]: f["id"] for f in dossier["fields"]}
     out = []
     for x in fields or []:
         key = str(x or "").strip()
@@ -215,48 +342,47 @@ def _resolve_fields(pack: dict, fields) -> list:
     return out
 
 
-def make_check(pack: dict, check: str, fields, purpose: str, sql: str, tables: list,
-               scope: str = "", logged_at: str = "") -> dict:
-    """一次数据检查 → 记录条目（未判）。检查类型、字段数、结果列别名不合约定时抛 CheckError。"""
-    check = str(check or "").strip()
-    if check not in CHECKS:
-        raise CheckError(f"检查类型 {check!r} 不认识，只能是 {CHECKS}")
-    fids = _resolve_fields(pack, fields)
-    need = CHECK_FIELD_COUNT[check]
-    if need == 1 and len(fids) != 1:
-        raise CheckError(f"{check} 检查要带且只带 1 个字段（--fields），现在 {len(fids)} 个")
-    if need == -1 and not fids:
-        raise CheckError(f"{check} 检查至少要带 1 个字段（--fields）")
+def make_check(dossier: dict, purpose: str, sql: str, tables: list, fields=None, kind: str = "",
+               claim: str = "", scope: str = "", logged_at: str = "") -> dict:
+    """模型自己的一次检查 → 记录条目（未判）。缺目的 / SQL / 结果、主张写法认不出时抛 CheckError。"""
+    purpose, sql, claim = str(purpose or "").strip(), str(sql or "").strip(), str(claim or "").strip()
+    if not purpose:
+        raise CheckError("要写目的（--purpose）：这次检查想确认什么")
+    if not sql:
+        raise CheckError("要带 SQL 原文（--sql 或 --sql-file）")
     if not tables:
         raise CheckError("结果为空：没有解析到任何表（需要表头一行 + 数据行）")
     table = tables[0]
-    if check == "profile" and len(tables) > 1:
-        table = None      # 基础画像多表合一：逐表并进同一个条目
-    cols_lower = {} if table is None else {c.lower(): i for i, c in enumerate(table["columns"])}
-    if table is not None:
-        missing = [c for c in CHECK_REQUIRED_COLUMNS.get(check, []) if c.lower() not in cols_lower]
+    names = claim_names(claim)
+    if names:
+        missing = [n for n in names if n.lower() not in {str(c).strip().lower() for c in table["columns"]}]
         if missing:
-            raise CheckError(f"结果里缺列 {missing}——{check} 检查要求 SQL 结果带这些别名"
-                             f"（见 --stage checks）")
-    if check == "profile":
-        # 基础画像多表合一：每表一行、列名不同（F001_notnull …），并成一张宽表（一行）
-        merged_cols, merged_vals, seen = [], [], set()
-        for t in tables:
-            if not t["rows"]:
-                continue
-            for c, v in zip(t["columns"], t["rows"][0]):
-                if c.lower() in seen:
-                    continue
-                seen.add(c.lower())
-                merged_cols.append(c)
-                merged_vals.append(v)
-        table = {"columns": merged_cols, "rows": [merged_vals] if merged_vals else []}
+            raise CheckError(f"主张里的列 {missing} 不在结果里（结果的列：{', '.join(table['columns']) or '无'}）")
     return {
-        "check": check, "fields": fids, "purpose": str(purpose or "").strip(),
-        "scope": scope or "", "sql": str(sql or "").strip(),
+        "type": "check", "check_kind": str(kind or "").strip(), "fields": _resolve_fields(dossier, fields),
+        "purpose": purpose, "scope": scope or "", "sql": sql, "claim": claim,
         "columns": table["columns"], "rows": table["rows"],
-        "logged_at": logged_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "note": f"结果里有 {len(tables)} 张表，只对第一张判" if len(tables) > 1 else "",
+        "logged_at": logged_at or _now(),
     }
+
+
+def make_profile(tables: list, sql: str = "", scope: str = "", logged_at: str = "") -> dict:
+    """基础画像的结果（多条语句、每条一张表）→ 一条画像记录：并成一行宽表。"""
+    merged_cols, merged_vals, seen = [], [], set()
+    for t in tables:
+        if not t["rows"]:
+            continue
+        for c, v in zip(t["columns"], t["rows"][0]):
+            if str(c).strip().lower() in seen:
+                continue
+            seen.add(str(c).strip().lower())
+            merged_cols.append(c)
+            merged_vals.append(v)
+    if not merged_cols:
+        raise CheckError("画像结果为空：没有解析到任何数据行")
+    return {"type": "profile", "scope": scope or "", "sql": str(sql or "").strip(),
+            "columns": merged_cols, "rows": [merged_vals], "logged_at": logged_at or _now()}
 
 
 def read_log(path) -> list:
@@ -276,7 +402,7 @@ def read_log(path) -> list:
 
 
 def append_log(path, entry: dict) -> int:
-    """追加一条记录，返回序号（从 1 起）。文件一行一条 JSON。"""
+    """追加一条记录，返回文件里的行号（从 1 起）。文件一行一条 JSON。"""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     n = sum(1 for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()) if p.exists() else 0
@@ -286,21 +412,13 @@ def append_log(path, entry: dict) -> int:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 判主张
+# 整体重算
 # ═══════════════════════════════════════════════════════════════
-
-def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
-
 
 def _fact(v, numeric: bool):
     """画像事实值：计数与数值列的最小最大转成数字，文本/日期列的最小最大保留原文。
 
-    结果可能来自库的直接返回（数字）也可能来自模型记下的结果文本（字符串），统一成同一种形态，
-    证据才不随到达方式变样。
+    结果可能来自库的直接返回（数字）也可能来自模型记下的结果文本（字符串），统一成同一种形态。
     """
     if numeric:
         n = _num(v)
@@ -309,34 +427,28 @@ def _fact(v, numeric: bool):
     return v
 
 
-def judge_checks(pack: dict, entries: list) -> dict:
-    """逐条判主张 → pack["data_evidence"]（整体重算，可重复执行）。
+def judge(dossier: dict, entries: list) -> dict:
+    """按记录整体重算 → dossier["data_evidence"]（可重复执行；只认最近一次画像）。
 
-    data_evidence = {checks: [条目 + verdict], rows, fields: {Fxxx: 画像事实/实际取值}, errors: []}
+    data_evidence = {
+      checks:  [{id: C001, check_kind, fields, purpose, sql, claim, columns, rows, holds, note}],
+      profile: {rows, columns_profiled, logged_at} | None,
+      fields:  {Fxxx: {notnull, distinct, min, max, null_rate}}（来自画像）,
+      errors:  [{id, error}]
+    }
     """
-    de = {"checks": [], "rows": None, "fields": {}, "errors": []}
+    de = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
+    kinds = {f["id"]: f.get("type_kind") for f in dossier.get("fields") or []}
     for n, e in enumerate(entries, 1):
-        entry = {"id": f"C{n:03d}", **{k: e.get(k) for k in
-                                        ("check", "fields", "purpose", "scope", "sql", "columns",
-                                         "rows", "logged_at")}}
-        verdict, error = {}, ""
-        check = entry["check"]
-        cols = [str(c).lower() for c in (entry["columns"] or [])]
-        rows = entry["rows"] or []
-        row = dict(zip(cols, rows[0])) if cols and rows else {}
+        error = ""
         try:
-            # 手写进 JSONL 的记录绕过了 make_check 的合约校验：这里再认一次别名
-            missing = [c for c in CHECK_REQUIRED_COLUMNS.get(check, []) if c not in row]
-            if missing:
-                raise CheckError(f"结果里缺列 {missing}（{check} 检查要求的结果列别名）")
-            if check == "row_count":
-                val = _num(row.get("row_cnt"))
-                if val is not None:
-                    de["rows"] = val
-                verdict = {"row_cnt": val}
-            elif check == "profile":
-                picked = 0
-                kinds = {f["id"]: f.get("type_kind") for f in pack.get("fields") or []}
+            if e.get("type") == "profile":
+                table = {"columns": e.get("columns") or [], "rows": e.get("rows") or []}
+                if not table["rows"]:
+                    raise CheckError("画像记录没有数据行")
+                row = {str(k).lower(): v for k, v in zip(table["columns"], table["rows"][0])}
+                rows, picked = _fact(row.get("row_cnt"), True), 0
+                de["fields"] = {}
                 for key, val in row.items():
                     m = _FIELD_METRIC_RE.match(key)
                     if m:
@@ -344,116 +456,100 @@ def judge_checks(pack: dict, entries: list) -> dict:
                         numeric = metric in ("notnull", "distinct") or kinds.get(fid) == "number"
                         de["fields"].setdefault(fid, {})[metric] = _fact(val, numeric)
                         picked += 1
-                verdict = {"columns_profiled": picked}
-            elif check == "unique":
-                key_cnt = _num(row.get("key_cnt"))
-                row_cnt = _num(row.get("row_cnt"))
-                if row_cnt is None:
-                    row_cnt = de.get("rows")
-                verdict = {"key_cnt": key_cnt, "row_cnt": row_cnt,
-                           "unique": (key_cnt == row_cnt) if (key_cnt is not None and row_cnt is not None) else None}
-            elif check == "not_null":
-                null_cnt = _num(row.get("null_cnt"))
-                row_cnt = _num(row.get("row_cnt"))
-                if row_cnt is None:
-                    row_cnt = de.get("rows")
-                rate = (null_cnt / row_cnt) if (null_cnt is not None and row_cnt) else None
-                verdict = {"null_cnt": null_cnt, "row_cnt": row_cnt,
-                           "holds": (null_cnt == 0) if null_cnt is not None else None,
-                           "null_rate": rate}
-            elif check == "values":
-                vi, ni = cols.index("v"), cols.index("n")
-                vals = [{"value": r[vi], "count": r[ni] if ni < len(r) else None}
-                        for r in rows if len(r) > vi]
-                if entry["fields"]:
-                    de["fields"].setdefault(entry["fields"][0], {})["top_values"] = vals
-                verdict = {"values": [v["value"] for v in vals]}
-            elif check == "ref_integrity":
-                orphan = _num(row.get("orphan_cnt"))
-                verdict = {"orphan_cnt": orphan, "holds": (orphan == 0) if orphan is not None else None}
-            elif check == "recompute":
-                diff = _num(row.get("diff_cnt"))
-                row_cnt = _num(row.get("row_cnt"))
-                if row_cnt is None:
-                    row_cnt = de.get("rows")
-                verdict = {"diff_cnt": diff, "row_cnt": row_cnt,
-                           "holds": (diff == 0) if diff is not None else None}
+                de["profile"] = {"rows": rows, "columns_profiled": picked, "logged_at": e.get("logged_at", "")}
+                de["rows"] = rows
+                continue
+            entry = {"id": f"C{len(de['checks']) + 1:03d}", **{k: e.get(k) for k in
+                    ("check_kind", "fields", "purpose", "scope", "sql", "claim", "columns", "rows",
+                     "note", "logged_at")}}
+            entry["fields"] = list(entry["fields"] or [])
+            entry["holds"] = evaluate_claim(entry["claim"] or "", {"columns": entry["columns"] or [],
+                                                                   "rows": entry["rows"] or []})
+            if entry["claim"] and entry["holds"] is None and not entry["note"]:
+                entry["note"] = "结果为空，判不了" if not entry["rows"] else \
+                "主张算不动（列名对不上、单元是空值、或数与字符串比较），判不了"
+            de["checks"].append(entry)
         except CheckError as ex:      # 单条坏记录不拖垮整体
             error = str(ex)
         except Exception as ex:
             error = f"{type(ex).__name__}: {ex}"
         if error:
-            de["errors"].append({"id": entry["id"], "error": error})
-            verdict = {}
-        entry["verdict"] = verdict
-        de["checks"].append(entry)
+            de["errors"].append({"id": f"C{len(de['checks']) + 1:03d}", "error": error})
     rows = de.get("rows")
-    if rows is not None:
-        # 行数可能是后记的：先记的唯一性/非空检查当时没行数可比，现在回头补判
-        # （记的先后顺序不该影响结论）
-        for c in de["checks"]:
-            v = c.get("verdict") or {}
-            if v.get("row_cnt") is None and v.get("key_cnt" if c["check"] == "unique" else "null_cnt") is not None \
-                    and c["check"] in ("unique", "not_null"):
-                v["row_cnt"] = rows
-                if c["check"] == "unique":
-                    v["unique"] = (v["key_cnt"] == rows)
-                elif rows:
-                    v["null_rate"] = v["null_cnt"] / rows
     if rows:
-        for fid, fe in de["fields"].items():
+        for fe in de["fields"].values():
             nn = _num(fe.get("notnull"))
             if nn is not None:
                 fe["null_rate"] = round(max(0.0, 1 - nn / rows), 4)
-    pack["data_evidence"] = de
+    dossier["data_evidence"] = de
     return de
 
 
-# ── 校验层问「有没有数据支撑」──
+# ── 说明书这一侧问「有没有数据支撑」──
 
-def _matching(pack: dict, check: str, ids) -> list:
-    want = set(ids or [])
-    return [c for c in ((pack.get("data_evidence") or {}).get("checks") or [])
-            if c.get("check") == check and set(c.get("fields") or []) == want]
+def check_map(dossier: dict) -> dict:
+    return {c["id"]: c for c in ((dossier.get("data_evidence") or {}).get("checks") or [])}
 
 
-def unique_verdict(pack: dict, ids):
-    """这组列最近一次唯一性检查的结论：True / False / None（没查过或判不了）。"""
-    hits = _matching(pack, "unique", ids)
-    return hits[-1]["verdict"].get("unique") if hits else None
+def holds_on(dossier: dict, ids) -> bool:
+    """恰好针对这组列的检查里，有没有成立的。"""
+    want = {i for i in (ids or []) if i}
+    return bool(want) and any(c.get("holds") is True and set(c.get("fields") or []) == want
+                              for c in check_map(dossier).values())
 
 
-def holds(pack: dict, check: str, ids) -> bool:
-    """这组字段有没有一条成立（holds=True）的此类检查。"""
-    return any(c.get("verdict", {}).get("holds") is True for c in _matching(pack, check, ids))
+def cited_ids(texts) -> list:
+    """一段或几段依据文本里引用的检查编号（C003），按出现顺序去重。"""
+    out = []
+    for t in (texts if isinstance(texts, (list, tuple)) else [texts]):
+        for m in _CITATION_RE.finditer(str(t or "")):
+            cid = f"C{m.group(1)}"
+            if cid not in out:
+                out.append(cid)
+    return out
 
 
-def actual_values(pack: dict, fid: str) -> list:
-    return [v.get("value") for v in
-            ((pack.get("data_evidence") or {}).get("fields", {}).get(fid) or {}).get("top_values") or []]
+def actual_values(dossier: dict, fid: str) -> list:
+    """这一列记过的实际取值：恰好针对这一列的检查里，结果中叫 v / value / 列名 的那一列（最多 20 个）。"""
+    col = next((f["name"] for f in dossier.get("fields") or [] if f["id"] == fid), "")
+    out = []
+    for c in check_map(dossier).values():
+        if list(c.get("fields") or []) != [fid] or not c.get("rows"):
+            continue
+        cols = [str(x).strip().lower() for x in c.get("columns") or []]
+        idx = next((i for i, x in enumerate(cols) if x in ("v", "value", col)), None)
+        if idx is None:
+            continue
+        for r in c["rows"]:
+            v = str(r[idx]).strip() if idx < len(r) else ""
+            if v and v.lower() != "null" and v not in out:
+                out.append(v)
+            if len(out) >= 20:
+                return out
+    return out
 
 
-def mandatory_status(pack: dict, grain_ids) -> dict:
-    """必验门：拿到行数，且卡上声明的粒度键做过唯一性检查并成立，才算已验证。
+def grain_status(dossier: dict, grain_ids) -> dict:
+    """所声明的粒度键有没有被数据验证：恰好针对这组列、带主张的检查，最近一次的结论。"""
+    want = {i for i in (grain_ids or []) if i}
+    if not want:
+        return {"done": False, "holds": None, "check_id": None}
+    hits = [c for c in check_map(dossier).values()
+            if set(c.get("fields") or []) == want and c.get("claim")]
+    if not hits:
+        return {"done": False, "holds": None, "check_id": None}
+    last = hits[-1]
+    return {"done": last["holds"] is not None, "holds": last["holds"], "check_id": last["id"]}
 
-    粒度键被数据否证（检查做过、结论是不唯一）时不算——模型应回头改粒度键。
-    """
-    de = pack.get("data_evidence") or {}
-    uv = unique_verdict(pack, grain_ids) if grain_ids else None
-    has_rows = de.get("rows") is not None
-    return {"rows": has_rows, "grain_unique": uv, "grain_done": uv is not None,
-            "verified": has_rows and uv is True,
-            "check_count": len(de.get("checks") or [])}
 
-
-def field_flags(pack: dict) -> dict:
+def field_flags(dossier: dict) -> dict:
     """按基础画像给每列打形态标记（恒空/常量/二值/单列唯一）。没记画像或行数未知时不打。"""
-    de = pack.get("data_evidence") or {}
+    de = dossier.get("data_evidence") or {}
     rows = de.get("rows")
     out = {}
     if not rows:
         return out
-    for f in pack["fields"]:
+    for f in dossier["fields"]:
         fe = de.get("fields", {}).get(f["id"]) or {}
         nn, dist = _num(fe.get("notnull")), _num(fe.get("distinct"))
         if nn is None or dist is None:
@@ -481,66 +577,73 @@ def _fmt(v) -> str:
     return str(v)
 
 
-def _names(pack: dict, ids) -> str:
-    by = {f["id"]: f["name"] for f in pack["fields"]}
+def _names(dossier: dict, ids) -> str:
+    by = {f["id"]: f["name"] for f in dossier["fields"]}
     return ", ".join(by.get(i, i) for i in (ids or [])) or "—"
 
 
-def _verdict_text(check: str, v: dict) -> str:
-    if not v:
-        return "不判（留证）"
-    if check == "row_count":
-        return f"行数 {_fmt(v.get('row_cnt'))}"
-    if check == "profile":
-        return f"记了 {_fmt(v.get('columns_profiled'))} 个列指标"
-    if check == "unique":
-        return {True: f"成立（{_fmt(v.get('key_cnt'))} 个不同键 = 行数 {_fmt(v.get('row_cnt'))}）",
-                False: f"不成立（{_fmt(v.get('key_cnt'))} 个不同键 ≠ 行数 {_fmt(v.get('row_cnt'))}）",
-                None: "判不了（没有行数可比）"}[v.get("unique")]
-    if check in ("not_null", "ref_integrity", "recompute"):
-        key = {"not_null": "null_cnt", "ref_integrity": "orphan_cnt", "recompute": "diff_cnt"}[check]
-        return {True: "成立", False: f"不成立（{key}={_fmt(v.get(key))}）", None: "判不了"}[v.get("holds")]
-    if check == "values":
-        return "实际取值：" + "、".join(f"{x}" for x in (v.get("values") or []))
-    return ""
+def _first_row_text(c: dict, limit: int = 120) -> str:
+    cols, rows = c.get("columns") or [], c.get("rows") or []
+    if not rows:
+        return ""
+    text = ", ".join(f"{k}={v}" for k, v in zip(cols, rows[0]))
+    if len(rows) > 1:
+        text += f" …（共 {len(rows)} 行）"
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
-def render_verification_report(pack: dict, grain_ids=None) -> str:
-    """数据检查报告 markdown：必验门、检查记录、基础画像里的事实。"""
-    de = pack.get("data_evidence") or {}
-    ms = mandatory_status(pack, grain_ids)
-    grain_text = {True: "成立", False: "被数据否证", None: "未检查"}[ms["grain_unique"]]
+def _holds_text(c: dict) -> str:
+    h = c.get("holds")
+    if not c.get("claim"):
+        return "只留证，不判"
+    if h is True:
+        return f"成立（{_first_row_text(c)}）"
+    if h is False:
+        return f"不成立（{_first_row_text(c)}）"
+    return f"判不了（{c.get('note') or '—'}）"
+
+
+def render_verification_report(dossier: dict, grain_ids=None) -> str:
+    """数据检查报告 markdown：画像、粒度键、检查记录、画像里的事实、判不了的记录。"""
+    de = dossier.get("data_evidence") or {}
+    checks = de.get("checks") or []
+    gs = grain_status(dossier, grain_ids)
+    grain_text = {True: f"成立（{gs['check_id']}）", False: f"不成立（{gs['check_id']}）",
+                  None: "未检查" if not gs["done"] else "判不了"}[gs["holds"]]
     lines = ["# 数据检查报告", "",
-             f"- 已记录检查 {ms['check_count']} 笔｜行数：{_fmt(de.get('rows'))}",
-             f"- 必验门：行数 {'有' if ms['rows'] else '缺'}｜所声明粒度键的唯一性 {grain_text}"
-             f" → **{'已验证' if ms['verified'] else '未验证'}**",
-             "", "## 检查记录"]
-    if de.get("checks"):
-        lines.append("| 编号 | 检查 | 字段 | 目的 | 结论 |")
-        lines.append("|---|---|---|---|---|")
-        for c in de["checks"]:
-            lines.append(f"| {c['id']} | {CHECK_LABELS.get(c['check'], c['check'])} | "
-                         f"{_names(pack, c.get('fields'))} | {c.get('purpose') or '—'} | "
-                         f"{_verdict_text(c['check'], c.get('verdict') or {})} |")
+             f"- 画像：行数 {_fmt(de.get('rows'))}" + (f"｜{de['profile']['columns_profiled']} 个列指标"
+                                                       if de.get("profile") else "（没记画像）"),
+             f"- 粒度键（{_names(dossier, grain_ids)}）：{grain_text}" if grain_ids else "- 粒度键：说明书里还没声明",
+             f"- 检查 {len(checks)} 笔：成立 {sum(1 for c in checks if c.get('holds') is True)}｜"
+             f"不成立 {sum(1 for c in checks if c.get('holds') is False)}｜"
+             f"其余只留证或判不了", "", "## 检查记录"]
+    if checks:
+        lines.append("| 编号 | 类型 | 字段 | 目的 | 主张 | 结论 |")
+        lines.append("|---|---|---|---|---|---|")
+        for c in checks:
+            lines.append(f"| {c['id']} | {c.get('check_kind') or '—'} | {_names(dossier, c.get('fields'))} | "
+                         f"{c.get('purpose') or '—'} | `{c.get('claim') or '—'}` | {_holds_text(c)} |")
     else:
         lines.append("- 还没有记录任何数据检查")
     lines += ["", "## 基础画像里的事实"]
-    flags = field_flags(pack)
+    flags = field_flags(dossier)
     if flags:
         for key, label in (("all_null", "恒空列"), ("constant", "常量列"), ("binary", "二值列")):
-            names = [f["name"] for f in pack["fields"] if flags.get(f["id"]) == key]
+            names = [f["name"] for f in dossier["fields"] if flags.get(f["id"]) == key]
             if names:
                 lines.append(f"- {label}：{', '.join(names)}")
         high_null = [f"{f['name']}（{(de.get('fields', {}).get(f['id'], {}) or {}).get('null_rate', 0):.0%}）"
-                     for f in pack["fields"]
+                     for f in dossier["fields"]
                      if ((de.get("fields", {}).get(f["id"], {}) or {}).get("null_rate") or 0) >= 0.5
                      and flags.get(f["id"]) != "all_null"]
         if high_null:
             lines.append(f"- 空值过半的列：{', '.join(high_null)}")
     else:
-        lines.append("- 没有基础画像记录（可选：跑工具起草的 profile.sql，把结果按 profile / row_count 记账）")
-    if de.get("errors"):
+        lines.append("- 没有基础画像记录：用 dbkit 跑 profile.sql，--stage log-profile 记下")
+    undecidable = [c for c in checks if c.get("claim") and c.get("holds") is None]
+    if undecidable or de.get("errors"):
         lines += ["", "## 判不了的记录"]
-        lines += [f"- {e['id']}：{e['error']}" for e in de["errors"]]
+        lines += [f"- {c['id']}：{c.get('note')}" for c in undecidable]
+        lines += [f"- {e['id']}：{e['error']}" for e in de.get("errors") or []]
     lines.append("")
     return "\n".join(lines)

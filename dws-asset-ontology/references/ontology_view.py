@@ -4,10 +4,10 @@
 本体技能不解析 SQL。所有事实来自 /analyze 落盘的 {资产目录}/_internal/knowledge_draft.json——
 引擎是单一真相；草稿里缺的确定性事实由引擎补，任务层不自己从原文补。
 
-本模块做三件事，都只是选取、拼接、按名字和签名做线索：
+本模块做三件事，都只是选取、拼接、按名字做线索：
     选取  最终表的列、每个步骤的事实、所有范围的关联、DDL 声明的约束、质量规则
     组卷  把散落在草稿各处的事实拼到每一列上（类型注释、约束、加工类型、全链路标记、血缘、用法）
-    线索  族候选、角色线索、身份候选、行类型线索——仅供参考，判断归模型
+    线索  表达式模板相同的列、角色线索、身份候选、行类型线索——仅供参考，判断归模型
 
 只读契约：知识草稿只读；本体自己的可变状态（数据检查记录）在工作目录的 data_evidence.json。
 
@@ -44,14 +44,10 @@ _MEASURE_WORDS = {"amt", "amount", "bal", "balance", "cnt", "count", "qty", "sum
                   "avg", "rate", "ratio", "pct", "score", "fee", "price", "txn", "num_cnt", "value", "val"}
 _WINDOW_TOKENS = {"cur", "m1", "m2", "m3", "m6", "m12", "ytd", "mtd", "d1", "w1", "q1", "h1",
                   "prev", "last", "ly", "lm", "ld"}
-_TIME_AXIS_TOKENS = {"cur": "当期", "m1": "近1月", "m2": "近2月", "m3": "近3月", "m6": "近6月",
-                     "m12": "近12月", "ytd": "年初至今", "mtd": "月初至今", "d": "日", "m": "月",
-                     "y": "年", "w": "周"}
 _TIME_SUFFIXES = {"date", "time", "dt", "day", "mon", "month", "yr", "year", "cycle", "ts", "timestamp"}
 
 _ROLE_HINT_LABEL = {"identity": "标识", "measure": "度量", "category": "分类", "flag": "标志",
                     "time": "时间", "descriptive": "描述", "technical": "技术", "": ""}
-_BASIS_LABELS = {"same_origin": "同源", "same_shape": "同形", "same_naming": "同名形态"}
 _IDENTITY_BASE_LABELS = {"pk": "DDL 主键", "unique": "DDL 唯一键", "group_by": "GROUP BY 分组列"}
 LINEAGE_LABELS = {"pass_through": "全链路直取", "derived": "有加工", "constant": "常量/变量",
                   "unknown": "未找到"}
@@ -141,10 +137,6 @@ def naming_role_hint(name: str) -> str:
     return ""
 
 
-def _axis_label(values: list) -> str:
-    return "、".join(_TIME_AXIS_TOKENS.get(v, v) for v in values)
-
-
 def _count_by(items, key):
     out = {}
     for it in items:
@@ -197,7 +189,7 @@ def load_data_evidence(work_dir) -> dict:
     p = data_evidence_path(work_dir)
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
-    return {"checks": [], "rows": None, "fields": {}, "errors": []}
+    return {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
 
 
 def save_data_evidence(dossier: dict, work_dir) -> Path:
@@ -410,10 +402,10 @@ def build_dossier(draft: dict, asset_name: str = "") -> dict:
         "fields": fields,
         "relations": relations,
         "constraints": constraints,
-        "families": [],
+        "templates": [],
         "skeleton": {},
     }
-    dossier["families"] = _build_families(fields)
+    dossier["templates"] = _build_templates(fields)
     dossier["skeleton"] = _build_skeleton(dossier, join_key_names)
     return dossier
 
@@ -426,61 +418,36 @@ def _field_id(n: int) -> str:
 # 线索（仅供参考）
 # ═══════════════════════════════════════════════════════════════
 
-def _build_families(fields: list) -> list:
-    """族候选：先按（来源表集合, 表达式签名）聚簇，再看命名形态。"""
-    clusters = {}
+_TRIVIAL_SIGNATURES = {"", "col", "lit_s", "lit_n", "null", "bool", "star", "id"}
+_TRIVIAL_WRAP_RE = re.compile(r"^[a-z_0-9]+\(col\)$")      # max(col) 这种单列外包一层函数
+
+
+def _build_templates(fields: list) -> list:
+    """表达式模板相同的列：引擎给的签名（列名与字面量占位后的结构）一样、来自同一批表的列。
+
+    这只是一条事实，不是族——族怎么归由模型判断。单列直取、单列外包一个函数这类谁都一样的
+    模板不列；也不拿"来自同一张表"当理由把列凑在一起（来源只说明列从哪来，不说明它们是一类）。
+    """
+    groups = {}
     for r in fields:
-        clusters.setdefault((tuple(r["origin_tables"]), r["signature"]), []).append(r)
-    families = []
-    for (origin_tables, sig), members in clusters.items():
+        sig = r.get("signature") or ""
+        if sig in _TRIVIAL_SIGNATURES or _TRIVIAL_WRAP_RE.match(sig):
+            continue
+        groups.setdefault((tuple(r["origin_tables"]), sig), []).append(r)
+    templates = []
+    for (origin_tables, sig), members in groups.items():
         if len(members) < 2:
             continue
-        patterns = {}
-        for m in members:
-            patterns.setdefault(tuple(_tokens(m["name"])), []).append(m)
-        by_len = {}
-        for toks, ms in patterns.items():
-            by_len.setdefault(len(toks), []).append((toks, ms))
-        for length, groups in by_len.items():
-            if length == 0:
-                continue
-            ms = sorted((m for _, g in groups for m in g), key=lambda m: m["id"])
-            if len(ms) < 2:
-                continue
-            fixed, axis_positions = [], {}
-            for pos in range(length):
-                vals = sorted({t[pos] for t, _ in groups})
-                if len(vals) == 1:
-                    fixed.append((pos, vals[0]))
-                else:
-                    axis_positions[pos] = vals
-            bases = []
-            if origin_tables:
-                bases.append("same_origin")
-            if sig and sig not in ("col", "lit_s", "lit_n", "null"):
-                bases.append("same_shape")
-            if fixed:
-                bases.append("same_naming")
-            if not bases:
-                continue
-            # 变化轴只在命名形态成立（有固定词）时才有意义；纯「同源+同形」的
-            # 借来属性块每一段都不一样，说不上轴
-            families.append({
-                "basis": bases, "confirmed": len(bases) >= 2,
-                "origin_tables": list(origin_tables), "signature": sig,
-                "fixed_tokens": [f"{p}:{t}" for p, t in fixed],
-                "axis": [{"position": p, "values": v, "label": _axis_label(v)}
-                         for p, v in sorted(axis_positions.items())] if fixed else [],
-                "member_ids": [m["id"] for m in ms],
-                "member_names": [m["name"] for m in ms],
-                "example": _expression(ms[0]),
-                "comments": [m["comment"] for m in ms[:2] if m["comment"]],
-                "type_kinds": sorted({m["type_kind"] for m in ms}),
-            })
-    families.sort(key=lambda x: (-len(x["member_ids"]), x["member_names"][0]))
-    for i, fam in enumerate(families, 1):
-        fam["id"] = f"G{i:02d}"
-    return families
+        ms = sorted(members, key=lambda m: m["id"])
+        templates.append({
+            "origin_tables": list(origin_tables), "signature": sig,
+            "member_ids": [m["id"] for m in ms], "member_names": [m["name"] for m in ms],
+            "example_member": ms[0]["name"], "example": _expression(ms[0]),
+        })
+    templates.sort(key=lambda x: (-len(x["member_ids"]), x["member_names"][0]))
+    for i, t in enumerate(templates, 1):
+        t["id"] = f"T{i:02d}"
+    return templates
 
 
 def _build_skeleton(dossier: dict, join_key_names: set) -> dict:
@@ -644,6 +611,12 @@ def render_dossier(dossier: dict, max_lines: int = _SUMMARY_MAX_LINES) -> str:
     const = [f for f in fields if f["constant_like"]]
     if const:
         L.append("- 常量/变量列：" + " · ".join(f"{f['name']}={_expression(f).split(' AS ')[0]}" for f in const))
+    if dossier.get("templates"):
+        L.append(f"- 表达式模板相同的列 {len(dossier['templates'])} 组、共 "
+                 f"{sum(len(t['member_ids']) for t in dossier['templates'])} 列（同一个模板换参数；只是事实，"
+                 "怎么归族由你判断）：")
+        for t in dossier["templates"][:20]:
+            L.append(f"  - {t['id']}：{len(t['member_ids'])} 列，例 {t['example_member']}（`--stage inspect --template {t['id']}`）")
     L.append("")
     L.append("## 键与约束（事实）")
     L.append(f"- DDL 主键：{', '.join(c['pk']) or '无'}｜唯一键："
@@ -679,28 +652,18 @@ def render_dossier(dossier: dict, max_lines: int = _SUMMARY_MAX_LINES) -> str:
     rh = _count_by(fields, lambda f: f["role_hint"] or "无")
     L.append("- 列名形态线索：" + " · ".join(
         f"{_ROLE_HINT_LABEL.get(k, k)} {v}" for k, v in sorted(rh.items(), key=lambda kv: -kv[1])))
-    L.append(f"- 族候选 {len(dossier['families'])} 个（同源 / 同形 / 同名形态至少两条成立的聚在一起）：")
-    for fam in dossier["families"][:20]:
-        fixed = "、".join(t.split(":", 1)[1] for t in fam["fixed_tokens"])
-        axis = " × ".join(x["label"] for x in fam["axis"])
-        L.append(f"  - {fam['id']}：{len(fam['member_ids'])} 列，"
-                 f"{'+'.join(_BASIS_LABELS.get(b, b) for b in fam['basis'])}，"
-                 f"固定词 {fixed or '无'}，变化轴 {axis or '—'}，例 {fam['member_names'][0]}")
     L.append("")
     L.append("## 数据检查")
-    de = dossier.get("data_evidence")
-    if de and de.get("checks"):
-        L.append(f"- 已记录 {len(de['checks'])} 笔检查，行数 {de.get('rows') if de.get('rows') is not None else '未取到'}"
-                 "——明细见 `verification_report.md`")
+    de = dossier.get("data_evidence") or {}
+    checks = de.get("checks") or []
+    if checks or de.get("profile"):
+        held = sum(1 for c in checks if c.get("holds") is True)
+        failed = sum(1 for c in checks if c.get("holds") is False)
+        L.append(f"- 已记录 {len(checks)} 笔检查（成立 {held}｜不成立 {failed}｜其余只留证或判不了），"
+                 f"行数 {de.get('rows') if de.get('rows') is not None else '未取到'}——明细见 `verification_report.md`")
     else:
         L.append("- 还没有记录数据检查：以上全部只是静态证据")
     L.append("")
-    L.append("## 下一步")
-    L.append("- 看列清单（可按来源表、加工类型、全链路、用法筛）：`--stage fields --from ods_cust --usage join`；加 `--json` 拿原始记录")
-    L.append("- 看单列全部证据：`--stage inspect --field F012`；看族候选成员：`--stage inspect --family G01`；"
-             "看某一步：`--stage inspect --step step_1`")
-    L.append("- 读得差不多就写说明书：把 manual_skeleton.json 另存为 manual.json，按 `--stage schema` 填"
-             "五个要素，每条信息带依据；写完 `--stage validate`")
     return _truncate(L, max_lines)
 
 
@@ -718,12 +681,16 @@ def _truncate(lines: list, max_lines: int) -> str:
 # ═══════════════════════════════════════════════════════════════
 
 def filter_columns(dossier: dict, from_table: str = "", transform: str = "", lineage: str = "",
-                   type_kind: str = "", usage: str = "", hint: str = "", search: str = "") -> list:
+                   type_kind: str = "", usage: str = "", hint: str = "", search: str = "",
+                   template: str = "") -> list:
     """按条件筛列（都是对事实的筛选，不含判断）。条件之间是与的关系。"""
     fr, tr, lk, tk, us, ht, kw = (str(x or "").strip().lower() for x in
                                   (from_table, transform, lineage, type_kind, usage, hint, search))
+    members = set(find_template(dossier, template)["member_ids"]) if template else None
     out = []
     for f in dossier["fields"]:
+        if members is not None and f["id"] not in members:
+            continue
         if fr and not any(fr in t for t in f["origin_tables"]):
             continue
         if tr and f["transform_type"] != tr:
@@ -774,9 +741,9 @@ def render_columns(columns: list, total: int = None, expressions: bool = False, 
     return "\n".join(L)
 
 
-def inspect_dossier(dossier: dict, family: str = "", field: str = "", step: str = "", search: str = "",
+def inspect_dossier(dossier: dict, template: str = "", field: str = "", step: str = "", search: str = "",
                     limit: int = 60) -> str:
-    """按需探查：族候选成员 / 单列全部证据 / 某一步的全部事实 / 关键字搜索。markdown。"""
+    """按需探查：表达式模板组的成员 / 单列全部证据 / 某一步的全部事实 / 关键字搜索。markdown。"""
     if step:
         s = next((x for x in dossier["asset"]["steps"] if x["step_id"] == step), None)
         if not s:
@@ -808,24 +775,22 @@ def inspect_dossier(dossier: dict, family: str = "", field: str = "", step: str 
             L += ["- 取数 SQL 原文（MERGE 步骤只含取数部分；怎么理解由你判断）：", "```sql",
                   s["raw_sql"].strip(), "```"]
         return "\n".join(L) + "\n"
-    if family:
-        fam = next((f for f in dossier["families"] if f["id"] == family), None)
-        if not fam:
-            return f"未找到族 {family}"
-        L = [f"# 族候选 {fam['id']}（{len(fam['member_ids'])} 列）——仅供参考",
-             f"- 依据：{'、'.join(_BASIS_LABELS.get(b, b) for b in fam['basis'])}"
-             f"｜来源表：{', '.join(fam['origin_tables']) or '常量'}",
-             f"- 固定词：{'、'.join(t.split(':', 1)[1] for t in fam['fixed_tokens']) or '无'}"
-             f"｜变化轴：{' × '.join(x['label'] for x in fam['axis']) or '—'}",
-             f"- 一个成员的表达式原文：`{fam['example']}`", ""]
+    if template:
+        tpl = find_template(dossier, template)
+        if not tpl:
+            return f"未找到模板 {template}"
+        L = [f"# 模板 {tpl['id']}（{len(tpl['member_ids'])} 列）——这些列的表达式是同一个模板换参数",
+             f"- 来源表：{', '.join(tpl['origin_tables']) or '常量'}",
+             f"- 一个成员的表达式原文：`{tpl['example']}`",
+             "- 族怎么归、这一组叫什么，由你判断", ""]
         by_id = {f["id"]: f for f in dossier["fields"]}
-        L.append(render_columns([by_id[i] for i in fam["member_ids"]], expressions=True, dossier=dossier))
+        L.append(render_columns([by_id[i] for i in tpl["member_ids"]], expressions=True, dossier=dossier))
         return "\n".join(L) + "\n"
     if field:
         f = find_column(dossier, field)
         if not f:
             return f"未找到字段 {field}"
-        fam_ids = [fm["id"] for fm in dossier["families"] if f["id"] in fm["member_ids"]]
+        tpl_ids = [t["id"] for t in dossier.get("templates") or [] if f["id"] in t["member_ids"]]
         L = [f"# 字段 {f['id']}：{f['name']}",
              f"- 中文名：{f['comment'] or '无'}｜类型：{f['type'] or '未知'}（{f['type_kind'] or '未知'}）",
              f"- 全链路：{LINEAGE_LABELS.get(f['lineage_kind'], f['lineage_kind'])}"
@@ -838,7 +803,7 @@ def inspect_dossier(dossier: dict, family: str = "", field: str = "", step: str 
              f"- 物理来源：{', '.join(p['table'] + '.' + p['field'] for p in f['physical_sources']) or '无（常量/变量）'}",
              f"- 使用：关联 {f['usage']['join']} / 过滤 {f['usage']['where']} / 分组 {f['usage']['group_by']}",
              f"- 列名线索（仅供参考）：{_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '无'}"
-             f"｜族候选：{', '.join(fam_ids) or '不在任何族里'}"]
+             f"｜表达式模板相同的组：{', '.join(tpl_ids) or '无'}"]
         for sid, expr in f["expressions_by_step"].items():
             L.append(f"- 表达式（{sid}）：`{expr}`")
         if f["lineage"]:
@@ -861,6 +826,12 @@ def inspect_dossier(dossier: dict, family: str = "", field: str = "", step: str 
         return render_columns(hits, total=len(dossier["fields"]), expressions=True, limit=limit,
                               dossier=dossier)
     return render_dossier(dossier)
+
+
+def find_template(dossier: dict, key: str) -> dict:
+    """按编号（T01）找表达式模板组；找不到返回 None。"""
+    key = str(key or "").strip().upper()
+    return next((t for t in dossier.get("templates") or [] if t["id"] == key), None)
 
 
 def find_column(dossier: dict, key: str) -> dict:

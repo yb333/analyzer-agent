@@ -5,7 +5,7 @@
     run_sql()          执行一条 SQL → {columns, rows}
     run_sql_text()     执行落盘的脚本文本（按 `-- [编号]` 注释切句）→ {编号: 表}
     to_csv()           结果表 → 文本（表头一行 + 数据行），即「模型执行后记下来的结果」
-    MODEL_CHECKS       模拟模型自己决定要做的数据检查（模型写的 SQL）
+    MODEL_CHECKS       模拟模型自己决定要做的数据检查（模型写的 SQL 与主张）
 合成数据全部由随机数与编号生成，不含任何真实业务口径。
 
 用法（测试内）:
@@ -157,44 +157,45 @@ def to_csv(table: dict) -> str:
 
 
 # 模拟模型自己决定要做的数据检查：看完证据后它起了这些疑问，于是自己写了这些 SQL。
-# 工具不生成这些 SQL，只按别名判主张。顺序 = 模型的调查顺序。
+# 工具不生成这些 SQL，只按模型写的那句主张（claim）对着结果算真假。顺序 = 模型的调查顺序。
 MODEL_CHECKS = [
-    {"check": "unique", "fields": ["cust_id", "data_date"],
+    {"kind": "唯一性", "fields": ["cust_id", "data_date"], "claim": "key_cnt = row_cnt",
      "purpose": "每个客户每个日期一行吗（粒度）",
-     "sql": "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) t"},
-    {"check": "unique", "fields": ["cert_no", "data_date"],
+     "sql": "SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d)) AS key_cnt, "
+            "(SELECT COUNT(*) FROM dws.dwb_cust_asset_d) AS row_cnt"},
+    {"kind": "唯一性", "fields": ["cert_no", "data_date"], "claim": "key_cnt = row_cnt",
      "purpose": "同一日期下证件号唯一吗（质量规则 DQ_0002 的声明）",
-     "sql": "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cert_no, data_date FROM dws.dwb_cust_asset_d) t"},
-    {"check": "values", "fields": ["cust_lvl"],
+     "sql": "SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cert_no, data_date FROM dws.dwb_cust_asset_d)) AS key_cnt, "
+            "(SELECT COUNT(*) FROM dws.dwb_cust_asset_d) AS row_cnt"},
+    {"kind": "取值", "fields": ["cust_lvl"], "claim": "v in ('A', 'B', 'C', 'D')",
      "purpose": "客户等级是按阈值分的，看实际取值有哪些",
      "sql": "SELECT cust_lvl AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d GROUP BY cust_lvl ORDER BY n DESC"},
-    {"check": "not_null", "fields": ["cust_name"],
+    {"kind": "非空", "fields": ["cust_name"], "claim": "null_cnt = 0",
      "purpose": "客户名称真的非空吗（质量规则 DQ_0003 的声明）",
-     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN cust_name IS NULL THEN 1 ELSE 0 END) AS null_cnt "
-            "FROM dws.dwb_cust_asset_d"},
-    {"check": "not_null", "fields": ["contact_phone"],
+     "sql": "SELECT SUM(CASE WHEN cust_name IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM dws.dwb_cust_asset_d"},
+    {"kind": "非空", "fields": ["contact_phone"], "claim": "null_cnt = 0",
      "purpose": "联系电话是不是每行都有（决定它算不算必有属性）",
-     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN contact_phone IS NULL THEN 1 ELSE 0 END) AS null_cnt "
+     "sql": "SELECT SUM(CASE WHEN contact_phone IS NULL THEN 1 ELSE 0 END) AS null_cnt "
             "FROM dws.dwb_cust_asset_d"},
-    {"check": "ref_integrity", "fields": ["region_id"],
+    {"kind": "引用完整性", "fields": ["region_id"], "claim": "orphan_cnt = 0",
      "purpose": "每个区域编码都能在区域维表里找到吗",
      "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_cust_asset_d t "
             "LEFT JOIN ods.dim_region r ON t.region_id = r.region_id WHERE r.region_id IS NULL"},
-    {"check": "values", "fields": ["cust_type_name"],
+    {"kind": "取值", "fields": ["cust_type_name"], "claim": "v in ('个人', '企业')",
      "purpose": "客户类型名称的实际取值（核对逻辑里的 个人/企业/未知）",
      "sql": "SELECT cust_type_name AS v, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
             "GROUP BY cust_type_name ORDER BY n DESC"},
-    {"check": "recompute", "fields": ["tot_bal"],
+    {"kind": "重算", "fields": ["tot_bal"], "claim": "diff_cnt = 0",
      "purpose": "总余额是不是当期各产品余额之和（度量的定义按存量重算一遍）",
-     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN ABS(tot_bal - (dep_bal_cur + wea_bal_cur + fnd_bal_cur "
+     "sql": "SELECT SUM(CASE WHEN ABS(tot_bal - (dep_bal_cur + wea_bal_cur + fnd_bal_cur "
             "+ loa_bal_cur + ins_bal_cur + bon_bal_cur)) > 0.005 THEN 1 ELSE 0 END) AS diff_cnt "
             "FROM dws.dwb_cust_asset_d"},
-    {"check": "recompute", "fields": ["cust_type_name"],
+    {"kind": "重算", "fields": ["cust_type_name"], "claim": "diff_cnt = 0",
      "purpose": "按表达式重算客户类型名称，与存量一致吗",
-     "sql": "SELECT COUNT(*) AS row_cnt, SUM(CASE WHEN CASE WHEN cust_type = 'P' THEN '个人' "
+     "sql": "SELECT SUM(CASE WHEN CASE WHEN cust_type = 'P' THEN '个人' "
             "WHEN cust_type = 'C' THEN '企业' ELSE '未知' END <> cust_type_name THEN 1 ELSE 0 END) AS diff_cnt "
             "FROM dws.dwb_cust_asset_d"},
-    {"check": "other", "fields": [],
+    {"kind": "分布", "fields": [], "claim": "",
      "purpose": "各区域等级分布（看客户等级与区域是否有关，给「变化轴」的描述作材料）",
      "sql": "SELECT region_lvl AS lvl, cust_lvl AS lvl2, COUNT(*) AS n FROM dws.dwb_cust_asset_d "
             "GROUP BY region_lvl, cust_lvl ORDER BY n DESC"},

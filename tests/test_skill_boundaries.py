@@ -18,6 +18,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ANALYZER = PROJECT_ROOT / "dws-pipeline-analyzer"
 ONTOLOGY = PROJECT_ROOT / "dws-asset-ontology"
 OWN_MODULES = {"ontology", "ontology_view", "ontology_checks", "ontology_manual"}
+# 少设限的纪律：这些词在本体技能的源码和说明里不该再出现（族候选、检查类型与别名约定、硬门校验）
+_RETIRED_TOKENS = ("族候选", "family", "CHECK_REQUIRED_COLUMNS", "validate_manual", "--pack", "证据包",
+                   "待确认清单：", "ontology_workflow")
 ENGINE_MODULES = {"engine", "pipeline_core", "analyzer", "evidence", "evidence_pack", "draft_inspect"}
 
 _IMPORT_RE = re.compile(r"^\s*(?:import|from)\s+([\w.]+)", re.MULTILINE)
@@ -66,18 +69,28 @@ class TestOntologySkillIsSelfContained:
         r = subprocess.run([sys.executable, str(ONTOLOGY / "run.py"), "-h"],
                            capture_output=True, text=True, encoding="utf-8", timeout=60)
         assert r.returncode == 0 and "--asset-dir" in r.stdout and "run.py analyze" in r.stdout
-        assert "--pack" not in r.stdout and "evidence" not in r.stdout
+        assert "--pack" not in r.stdout and "dbkit" in r.stdout and "--claim" in r.stdout
 
-    def test_skill_doc_is_self_sufficient(self):
-        """端到端的过程与逻辑全在 SKILL.md 里：七步、分工、硬规则、没有主键时怎么办。"""
+    def test_skill_doc_is_short_and_self_sufficient(self):
+        """流程简单清楚（弱模型靠它走得通）：三步、分工、怎么记检查、一个样例；库访问能力点名 dbkit。"""
         text = (ONTOLOGY / "SKILL.md").read_text(encoding="utf-8")
-        for must in ("--asset-dir", "run.py analyze", "--stage prepare", "--stage fields", "--stage inspect",
-                     "manual_skeleton.json", "--stage validate", "--stage log", "--stage render",
-                     "asset_manual.md", "不解析 SQL", "每一列恰好属于一个族", "只有矛盾",
-                     "没有声明主键", "汇报"):
+        for must in ("--asset-dir", "run.py analyze", "三步走", "下一步", "dbkit", "--stage schema",
+                     "manual_skeleton.json", "--stage check", "--stage render", "--stage log-profile",
+                     "--stage log", "--claim", "log-profile", "asset_manual.md", "不解析 SQL",
+                     "每一列恰好属于一个族", "列要全", "查没查数据要如实", "只提醒", "没有声明主键",
+                     "manual.json 长什么样", "汇报"):
             assert must in text, f"SKILL.md 缺 {must}"
-        for gone in ("--pack", "pack.json", "证据包", "ontology_workflow", "待确认清单："):
+        for gone in _RETIRED_TOKENS + ("pack.json", "--stage validate", "--stage checks", "族候选", "G01"):
             assert gone not in text, f"SKILL.md 还留着 {gone}"
+        # 三分之一是命令和 JSON 样例；正文不到一百行——别再长回去
+        assert text.count("\n") <= 160, f"SKILL.md 有 {text.count(chr(10))} 行，太长了（弱模型读不完）"
+
+    def test_no_retired_constraints_anywhere(self):
+        """v1.37 瘦身：族候选、检查类型与别名的硬约定、硬门校验都不许回潮。"""
+        for f in sorted(ONTOLOGY.rglob("*.py")):
+            text = f.read_text(encoding="utf-8")
+            for token in _RETIRED_TOKENS:
+                assert token not in text, f"{f.name} 还留着 {token}"
 
 
 class TestAnalyzerOnlyAnalyzes:

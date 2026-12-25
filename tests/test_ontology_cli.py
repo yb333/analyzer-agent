@@ -1,4 +1,4 @@
-"""资产说明书（语义视角）端到端：走两个技能的生产入口，跨真实边界跑全流程。
+"""资产说明书端到端：走两个技能的生产入口，跨真实边界跑全流程。
 
     逆向技能  dws-pipeline-analyzer/run.py analyze --input … --output …
                                         → {输出目录}/{资产}/_internal/knowledge_draft.json（引擎，单一真相）
@@ -6,9 +6,10 @@
                                         → {资产目录}/asset_manual.md（与 asset_report.html 同级）
 
 验证：逆向入口不再有 evidence / semantic；本体技能没有草稿时 exit 2 并给出 analyze 的命令；
-产物落位（说明书在根，过程件在 _internal/ontology/）；只读契约（知识草稿一个字节不变）；
-CLI 实际产出的概要 / 画像脚本 / 检查报告 / 说明书与 expected/ 黄金逐行一致。
-数据环节模拟模型的做法：在 sqlite 假库上执行 SQL，把结果文本记成一笔笔检查（--stage log）。
+每个阶段做完都打印下一步；产物落位（说明书在根，过程件在 _internal/ontology/）；
+只读契约（知识草稿一个字节不变）；说明书永远能出，缺口与提醒写在抬头（不拦）；
+CLI 实际产出的概要 / 画像脚本 / 结构文档 / 检查报告 / 说明书与 expected/ 黄金逐行一致。
+数据环节模拟模型的做法：在 sqlite 假库上执行 SQL，把结果文本记成一笔笔记录（主张由模型写）。
 
 逆向技能的子进程慢（要导 sqlglot），只读类用例共享一次 analyze；端到端类用例各自现跑。
 
@@ -82,6 +83,11 @@ def _ont(asset_dir, *args) -> subprocess.CompletedProcess:
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, env=ENV)
 
 
+def _ont_no_asset(*args) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(ONTOLOGY_RUN), *args],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, env=ENV)
+
+
 def _read(p: Path) -> str:
     return Path(p).read_text(encoding="utf-8")
 
@@ -118,32 +124,31 @@ def fresh(out):
     return out, _asset_dir(out)
 
 
-def _log(asset_dir, con, check, fields, purpose, sql, workdir, table=None):
+def _log(asset_dir, con, check, tmp, claim=None, fields=None, kind=None, purpose=None, sql=None, table=None):
     """像模型一样记一笔检查：SQL 在假库上执行，结果写成文本文件，走 --stage log。"""
+    sql = sql or check["sql"]
     table = table if table is not None else run_sql(con, sql)
-    res = workdir / f"result_{abs(hash(sql)) % 100000}.txt"
+    res = tmp / f"result_{abs(hash(sql)) % 100000}.txt"
     res.write_text(to_csv(table), encoding="utf-8")
-    return _ont(asset_dir, "--stage", "log", "--check", check, "--fields", ",".join(fields),
-                "--purpose", purpose, "--sql", sql, "--result-file", str(res))
+    args = ["--stage", "log", "--purpose", purpose or check["purpose"], "--sql", sql, "--result-file", str(res)]
+    for flag, value in (("--kind", kind or check.get("kind", "")), ("--claim", claim or check.get("claim", "")),
+                        ("--fields", ",".join(fields if fields is not None else check.get("fields", [])))):
+        if value:
+            args += [flag, value]
+    return _ont(asset_dir, *args)
 
 
 def _run_investigation(out, con, tmp):
-    """模型的调查：先跑可选的基础画像并记账，再按自己的疑问逐条检查并记账。"""
+    """模型的调查：先跑基础画像并记账，再按自己的疑问逐条检查（带主张）并记账。"""
     asset_dir, work = _asset_dir(out), _work(out)
     tables = run_sql_text(con, _read(work / "profile.sql"))
-    script = ovc.build_profile_script(ov.load_dossier(asset_dir, with_data=False))
-    r = _log(asset_dir, con, "row_count", [], "范围内的总行数（基础画像脚本 S001）",
-             script["statements"][0]["sql"], tmp, tables["S001"])
-    assert r.returncode == 0, r.stderr + r.stdout
-    blocks = "\n".join(to_csv(tables[k]) + "\n" for k in sorted(tables) if k != "S001")
-    res = tmp / "profile_blocks.txt"
+    blocks = "\n".join(to_csv(tables[k]) + "\n" for k in sorted(tables))
+    res = tmp / "profile.txt"
     res.write_text(blocks, encoding="utf-8")
-    r = _ont(asset_dir, "--stage", "log", "--check", "profile",
-             "--purpose", "全列基础画像（基础画像脚本 S002 起，共 7 条）",
-             "--sql", "（见 profile.sql）", "--result-file", str(res))
+    r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(res))
     assert r.returncode == 0, r.stderr + r.stdout
     for c in MODEL_CHECKS:
-        r = _log(asset_dir, con, c["check"], c["fields"], c["purpose"], c["sql"], tmp)
+        r = _log(asset_dir, con, c, tmp)
         assert r.returncode == 0, r.stderr + r.stdout
 
 
@@ -154,56 +159,47 @@ class TestAnalyzerSide:
         out, r = analyzed
         assert any(ln.startswith(f"输出目录: {_asset_dir(out).resolve()}") for ln in r.stdout.splitlines())
         assert (_asset_dir(out) / "_internal" / "knowledge_draft.json").exists()
-        assert (_asset_dir(out) / "asset_report.html").exists()
         assert sorted(p.name for p in (_asset_dir(out) / "_internal").iterdir()) == [
-            "knowledge_draft.json", "knowledge_summary.md"]           # 不再有证据包目录
+            "knowledge_draft.json", "knowledge_summary.md"]
 
     @pytest.mark.parametrize("entry", ["evidence", "semantic"])
     def test_old_export_entries_are_gone(self, entry):
-        """原 `run.py evidence` / `run.py semantic` 都删了，不留别名：本体技能直接读知识草稿。"""
         r = subprocess.run([sys.executable, str(ANALYZER_RUN), entry, "--dir", str(FIX)],
                            capture_output=True, text=True, encoding="utf-8", timeout=60, env=ENV)
         assert r.returncode != 0 and ("Script not found" in r.stderr or "invalid choice" in r.stderr)
 
-    def test_bad_artifact_dir_exit_nonzero(self, out, tmp_path):
-        empty = tmp_path / "empty"
-        empty.mkdir()
-        r = _analyze(out, fixture=empty)
-        assert r.returncode != 0 and "装配失败" in r.stderr
-        assert not _asset_dir(out).exists()
-
 
 class TestOntologyStages:
-    def test_prepare_writes_summary_skeleton_profile(self, analyzed):
+    def test_prepare_writes_summary_skeleton_profile_and_says_what_is_next(self, analyzed):
         out, _ = analyzed
         asset_dir, work = _asset_dir(out), _work(out)
         r = _ont(asset_dir)
         assert r.returncode == 0, r.stderr
-        for label in ("summary:", "manual_skeleton:", "profile（可选的基础画像，纯统计）:"):
+        for label in ("summary:", "manual_skeleton:", "profile（基础画像，数据验证的第一步）:"):
             assert label in r.stdout, label
         assert _read(work / "summary.md") == _read(EXPECTED / "summary.md")
         assert _norm_sql(_read(work / "profile.sql")) == _norm_sql(_read(EXPECTED / "profile.sql"))
-        assert "# 语义证据概要：DWB_CUST_ASSET_D" in r.stdout              # 概要同时打到 stdout，一次调用够开工
+        assert "# 语义证据概要：DWB_CUST_ASSET_D" in r.stdout
         sk = json.loads(_read(work / "manual_skeleton.json"))
-        assert sk["asset"] == "DWB_CUST_ASSET_D" and sk["catalog"]["groups"] == [] and sk["row"]["grain_fields"] == []
-        assert "GROUP BY" not in _read(work / "profile.sql")
+        assert sk["schema_version"] == "2.0" and sk["catalog"]["groups"] == [] and "confirmation" in sk["row"]
+        assert "dbkit" in _read(work / "profile.sql") and "GROUP BY" not in _read(work / "profile.sql")
+        nxt = r.stdout.split("下一步：")[1]
+        assert "--stage check" in nxt and "log-profile" in nxt and "dbkit" in nxt and str(work / "manual.json") in nxt
         assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile.sql", "summary.md"]
 
-    def test_schema_and_checks_need_no_asset(self):
-        for stage, marker in (("checks", "# 数据检查的记录约定"), ("schema", "# 资产说明书结构（schema_version 1.0）")):
-            r = subprocess.run([sys.executable, str(ONTOLOGY_RUN), "--stage", stage],
-                               capture_output=True, text=True, encoding="utf-8", timeout=60, env=ENV)
-            assert r.returncode == 0 and marker in r.stdout
-        schema = subprocess.run([sys.executable, str(ONTOLOGY_RUN), "--stage", "schema"],
-                                capture_output=True, text=True, encoding="utf-8", timeout=60, env=ENV).stdout
-        assert "manual_skeleton.json" in schema and "每一列恰好属于一个族" in schema
-        checks = subprocess.run([sys.executable, str(ONTOLOGY_RUN), "--stage", "checks"],
-                                capture_output=True, text=True, encoding="utf-8", timeout=60, env=ENV).stdout
-        assert "key_cnt" in checks and "--asset-dir" in checks
+    def test_prepare_with_scope(self, analyzed, tmp_path):
+        r = _ont(_asset_dir(analyzed[0]), "--scope", "data_date = '2026-12-18'", "--dialect", "oracle")
+        assert r.returncode == 0 and all("WHERE data_date = '2026-12-18'" in s["sql"] for s in
+                                         ovc.build_profile_script(ov.load_dossier(_asset_dir(analyzed[0]), with_data=False),
+                                                                  dialect="oracle", scope="data_date = '2026-12-18'")["statements"])
+
+    def test_schema_needs_no_asset_and_is_the_golden_doc(self):
+        r = _ont_no_asset("--stage", "schema")
+        assert r.returncode == 0 and r.stdout == _read(EXPECTED / "schema.md")
+        assert "dbkit" in r.stdout and "--claim" in r.stdout and "两条底线" in r.stdout
 
     def test_asset_dir_is_required_and_must_have_the_draft(self, out, tmp_path):
-        r = subprocess.run([sys.executable, str(ONTOLOGY_RUN), "--stage", "fields"],
-                           capture_output=True, text=True, encoding="utf-8", timeout=60, env=ENV)
+        r = _ont_no_asset("--stage", "fields")
         assert r.returncode == 2 and "--asset-dir 必填" in r.stderr
         r = _ont(out / "nope", "--stage", "summary")
         assert r.returncode == 2 and "资产目录不存在" in r.stderr
@@ -217,51 +213,46 @@ class TestOntologyStages:
         r = _ont(empty)
         assert r.returncode == 2 and "不像知识草稿" in r.stderr and not (empty / "_internal" / "ontology").exists()
 
-    def test_fields_stage(self, analyzed):
+    def test_fields_and_inspect(self, analyzed):
         asset_dir = _asset_dir(analyzed[0])
         r = _ont(asset_dir, "--stage", "fields", "--from", "ods_cust_info_di", "--expressions")
-        assert r.returncode == 0 and "# 字段清单（筛出 8 列，共 132 列）" in r.stdout
-        assert "MAX(t.cust_name)" in r.stdout
-        r = _ont(asset_dir, "--stage", "fields", "--usage", "join", "--json")
+        assert r.returncode == 0 and "# 字段清单（筛出 8 列，共 132 列）" in r.stdout and "MAX(t.cust_name)" in r.stdout
+        r = _ont(asset_dir, "--stage", "fields", "--template", "T02", "--json")
         rows = json.loads(r.stdout)
-        assert [x["name"] for x in rows] == ["cust_id", "region_id"]
-        assert {"lineage_kind", "defined_at", "expressions_by_step", "physical_sources", "usage", "is_pk"} <= set(rows[0])
-        r = _ont(asset_dir, "--stage", "fields", "--lineage", "pass_through")
-        assert "# 字段清单（筛出 4 列，共 132 列）" in r.stdout and "region_lvl" in r.stdout
-        assert _ont(asset_dir, "--stage", "fields", "--from", "no_such_table").stdout.count("筛出 0 列")
-
-    def test_inspect(self, analyzed):
-        asset_dir = _asset_dir(analyzed[0])
-        r = _ont(asset_dir, "--stage", "inspect", "--family", "G02")
-        assert r.returncode == 0 and "# 族候选 G02（24 列）——仅供参考" in r.stdout
+        assert len(rows) == 24 and rows[0]["name"] == "dep_bal_cur"
+        r = _ont(asset_dir, "--stage", "fields", "--usage", "join")
+        assert "# 字段清单（筛出 2 列，共 132 列）" in r.stdout and "下一步" not in r.stdout
+        r = _ont(asset_dir, "--stage", "inspect", "--template", "T02")
+        assert r.returncode == 0 and "# 模板 T02（24 列）" in r.stdout and "由你判断" in r.stdout
+        assert r.stdout.count("下一步：") == 1
         r = _ont(asset_dir, "--stage", "inspect", "--field", "cust_lvl")
         assert r.returncode == 0 and "# 字段 F119：cust_lvl" in r.stdout and "- 表达式（step_2）：`CASE WHEN SUM(" in r.stdout
         assert _ont(asset_dir, "--stage", "inspect", "--search", "hold").stdout.count("is_hold_dep")
-        r = _ont(asset_dir, "--stage", "inspect", "--family", "G99")
+        r = _ont(asset_dir, "--stage", "inspect", "--template", "T99")
         assert r.returncode == 1 and "未找到" in r.stdout
 
     def test_bad_stage_is_arg_error(self, out):
-        r = subprocess.run([sys.executable, str(ONTOLOGY_RUN), "--asset-dir", str(out), "--stage", "nope"],
-                           capture_output=True, text=True, encoding="utf-8", timeout=60, env=ENV)
-        assert r.returncode == 2
+        r = _ont_no_asset("--asset-dir", str(out), "--stage", "validate")
+        assert r.returncode == 2 and "invalid choice" in r.stderr
 
 
 class TestFullFlow:
-    def test_static_manual_validates_and_renders_draft(self, fresh):
+    def test_static_manual_renders_a_draft_with_next_step(self, fresh):
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
-        r = _ont(asset_dir, "--stage", "validate")
+        r = _ont(asset_dir, "--stage", "check")
         assert r.returncode == 0, r.stderr + r.stdout
-        assert "形式校验通过" in r.stdout and "状态: draft" in r.stdout and "未做唯一性检查" in r.stdout
+        assert "没有提醒" in r.stdout and "状态: draft" in r.stdout
+        assert "log-profile --result-file" in r.stdout and '--claim "key_cnt = row_cnt"' in r.stdout   # 下一步：查数据
         r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 0 and "状态 draft" in r.stdout, r.stderr
-        # 说明书落在资产目录根，与过程视角的 asset_report.html 同级
         assert sorted(p.name for p in asset_dir.iterdir()) == [
             "_internal", "asset_manual.json", "asset_manual.md", "asset_report.html", "mapping.xlsx", "tech_design.md"]
         assert _norm_md(_read(_manual(out))) == _norm_md(_read(EXPECTED / "asset_manual.static.md"))
         full = json.loads(_read(_manual(out).with_suffix(".json")))
         assert full["status"] == "draft" and len(full["catalog"]["columns"]) == 132 and full["data_checks"] == []
+        assert "向用户汇报" in r.stdout
 
     def test_investigation_to_verified_manual_without_touching_the_draft(self, fresh, con, tmp_path):
         out, asset_dir = fresh
@@ -270,124 +261,138 @@ class TestFullFlow:
         draft = asset_dir / "_internal" / "knowledge_draft.json"
         before = draft.read_bytes()
         _run_investigation(out, con, tmp_path)
-        # 只读契约：记了 12 笔检查，知识草稿一个字节没变；可变状态在 _internal/ontology/ 的 side-car
+        # 只读契约：记了画像和 10 笔检查，知识草稿一个字节没变；可变状态在 _internal/ontology/ 的 side-car
         assert draft.read_bytes() == before
         de = json.loads(_read(_work(out) / "data_evidence.json"))
-        assert [c["check"] for c in de["checks"]] == ["row_count", "profile"] + [c["check"] for c in MODEL_CHECKS]
-        assert de["rows"] == 400
-        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 12
+        assert de["rows"] == 400 and len(de["checks"]) == 10 and de["checks"][4]["holds"] is False
+        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 11
         assert _read(_work(out) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
-        assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 12 笔检查") == 1
 
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir), with_data=True))
-        r = _ont(asset_dir, "--stage", "validate")
-        assert r.returncode == 0 and "状态: verified" in r.stdout, r.stdout
+        r = _ont(asset_dir, "--stage", "check")
+        assert r.returncode == 0 and "状态: verified" in r.stdout and "没有提醒" in r.stdout, r.stdout
+        assert "--stage render" in r.stdout.split("下一步：")[1]
         r = _ont(asset_dir, "--stage", "render", "--round", "2")
         assert r.returncode == 0 and "状态 verified" in r.stdout, r.stderr
         expected = _read(EXPECTED / "asset_manual.verified.md").replace("第 1 轮", "第 2 轮")
         assert _norm_md(_read(_manual(out))) == _norm_md(expected)
         full = json.loads(_read(_manual(out).with_suffix(".json")))
-        assert full["status"] == "verified" and len(full["data_checks"]) == 12 and full["rows"] == 400
+        assert full["status"] == "verified" and len(full["data_checks"]) == 10 and full["rows"] == 400
+        assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 10 笔检查（成立 8｜不成立 1") == 1
 
-    def test_log_prints_verdict_and_gate(self, fresh, con, tmp_path):
+    def test_log_prints_verdict_and_grain_line(self, fresh, con, tmp_path):
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
-        r = _log(asset_dir, con, "unique", ["cust_id", "data_date"], "每个客户每个日期一行吗（粒度）",
-                 "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM "
-                 "dws.dwb_cust_asset_d) t", tmp_path)
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path)
         assert r.returncode == 0, r.stderr
-        assert "已记录 C001 唯一性（cust_id、data_date）" in r.stdout and '"unique": null' in r.stdout
-        assert "行数 缺" in r.stdout and "说明书里还没声明粒度键" in r.stdout
-        r = _log(asset_dir, con, "row_count", [], "行数", f"SELECT COUNT(*) AS row_cnt FROM {T}", tmp_path)
-        assert '"row_cnt": 400.0' in r.stdout and "说明书里还没声明粒度键" in r.stdout
+        assert "已记录 C001 唯一性（cust_id, data_date） → 成立（key_cnt=400, row_cnt=400）" in r.stdout
+        assert "粒度键：说明书里还没声明" in r.stdout and "evidence 里写它的编号" in r.stdout
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
         r = _ont(asset_dir, "--stage", "report")
-        assert r.returncode == 0 and "所声明粒度键的唯一性 成立" in _read(_work(out) / "verification_report.md")
-        checks = json.loads(_read(_work(out) / "data_evidence.json"))["checks"]
-        assert checks[0]["verdict"]["unique"] is True                  # 有了行数，回头判成立
+        assert r.returncode == 0 and "粒度键（cust_id, data_date）：成立（C001）" in r.stdout
+        r = _log(asset_dir, con, MODEL_CHECKS[4], tmp_path)                 # 联系电话非空：不成立
+        assert "→ 不成立（null_cnt=36）" in r.stdout
+        r = _log(asset_dir, con, MODEL_CHECKS[9], tmp_path)                 # 只留证
+        assert "已记录 C003 分布 → 只留证，不判" in r.stdout
 
     def test_log_contract_errors_exit_2(self, fresh, con, tmp_path):
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         good = f"SELECT COUNT(*) AS row_cnt FROM {T}"
-        r = _log(asset_dir, con, "grain", [], "类型不认识", good, tmp_path)
-        assert r.returncode == 2 and "不认识" in r.stderr
-        r = _log(asset_dir, con, "unique", ["F999"], "字段不存在", good, tmp_path)
+        r = _log(asset_dir, con, {"sql": good, "purpose": "", "claim": "", "fields": []}, tmp_path)
+        assert r.returncode == 2 and "要写目的" in r.stderr
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path, fields=["F999"])
         assert r.returncode == 2 and "不存在" in r.stderr
-        r = _log(asset_dir, con, "unique", ["cust_id"], "缺别名", good, tmp_path)
-        assert r.returncode == 2 and "缺列 ['key_cnt']" in r.stderr
-        r = _ont(asset_dir, "--stage", "log", "--check", "row_count", "--sql", good)
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path, claim="key_cnt = nothing")
+        assert r.returncode == 2 and "不在结果里" in r.stderr
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path, claim="import os")
+        assert r.returncode == 2 and "写法认不出" in r.stderr
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path, claim="open('x')")
+        assert r.returncode == 2 and "只能写列名" in r.stderr
+        r = _ont(asset_dir, "--stage", "log", "--purpose", "x", "--sql", good)
         assert r.returncode == 2 and "缺结果" in r.stderr
-        assert not (_work(out) / "data_log.jsonl").exists()           # 不合约的记录不落盘
+        r = _ont(asset_dir, "--stage", "log-profile", "--result", "row_cnt\n400")
+        assert r.returncode == 0 and "画像已记录：行数 400｜0 个列指标" in r.stdout
+        assert not (_work(out) / "data_log.jsonl").exists() is False            # 不合约的记录不落盘
+        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 1
 
-    def test_inline_result_and_scope(self, fresh):
-        out, asset_dir = fresh
-        assert _ont(asset_dir).returncode == 0
-        r = _ont(asset_dir, "--stage", "log", "--check", "row_count", "--purpose", "内联结果",
-                 "--scope", "data_date = '2026-12-18'", "--sql",
-                 f"SELECT COUNT(*) AS row_cnt FROM {T} WHERE data_date = '2026-12-18'",
-                 "--result", "row_cnt\n100")
-        assert r.returncode == 0 and '"row_cnt": 100.0' in r.stdout, r.stdout + r.stderr
-        entry = json.loads(_read(_work(out) / "data_log.jsonl").splitlines()[0])
-        assert entry["scope"] == "data_date = '2026-12-18'" and entry["rows"] == [["100"]]
-
-    def test_report_stage_without_log(self, fresh):
-        out, asset_dir = fresh
+    def test_report_without_any_record(self, fresh):
+        _, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         r = _ont(asset_dir, "--stage", "report")
-        assert r.returncode == 0 and "已重判 0 笔检查记录" in r.stdout
-        assert "还没有记录任何数据检查" in _read(_work(out) / "verification_report.md")
+        assert r.returncode == 0 and "已重判 0 笔检查" in r.stdout
+        assert "还没有记录任何数据检查" in _read(_work(asset_dir.parent) / "verification_report.md")
 
 
-class TestGates:
-    def test_manual_with_error_fails_validate_and_render(self, fresh):
+class TestRemindersDoNotBlock:
+    def test_gaps_are_listed_and_the_manual_still_renders(self, fresh):
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         manual = reference_manual(ov.load_dossier(asset_dir, with_data=False))
-        manual["catalog"]["groups"] = manual["catalog"]["groups"][1:]            # 漏掉一个族 → 守恒
+        manual["catalog"]["groups"] = manual["catalog"]["groups"][1:]            # 漏掉一个族 → 两列没归族
+        manual["row"]["kind"] = "快照表"
         _write_manual(out, manual)
-        r = _ont(asset_dir, "--stage", "validate")
-        assert r.returncode == 1 and "[守恒]" in r.stdout and "没有归进任何族" in r.stdout
+        r = _ont(asset_dir, "--stage", "check")
+        assert r.returncode == 0, r.stdout
+        assert "缺口 1 条（改了才能到已验证）" in r.stdout and "2 列没有归进任何族：F001 cust_id、F128 data_date" in r.stdout
+        assert "提醒 1 条（不影响出稿）" in r.stdout and "状态: draft" in r.stdout
+        assert "按上面的「缺口」改 manual.json" in r.stdout
         r = _ont(asset_dir, "--stage", "render")
-        assert r.returncode == 1 and "不出说明书" in r.stderr and not _manual(out).exists()
+        assert r.returncode == 0 and "缺口 1｜提醒 1" in r.stdout
+        md = _read(_manual(out))
+        assert "> 状态：**草稿**（1 处缺口" in md and "## 提醒" in md and "### 缺口 1 条" in md and "## 一句话" in md
 
-    def test_manual_claiming_data_without_checks_is_rejected(self, fresh):
+    def test_data_without_checks_is_a_reminder_not_a_rejection(self, fresh):
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         manual = reference_manual(ov.load_dossier(asset_dir, with_data=False))
-        manual["row"]["confirmation"] = "data"                      # 没查过数据就说数据坐实
+        manual["row"]["confirmation"] = "data"                      # 没查过数据就说数据验证过
         _write_manual(out, manual)
-        r = _ont(asset_dir, "--stage", "validate")
-        assert r.returncode == 1 and "[等级不可升] row" in r.stdout
+        r = _ont(asset_dir, "--stage", "check")
+        assert r.returncode == 0 and "- row：写了 data（数据验证过），但 evidence 里没有引用有结论的检查" in r.stdout
+        assert r.stdout.count("状态: draft") == 1
+        assert _ont(asset_dir, "--stage", "render").returncode == 0
 
-    def test_stays_draft_when_grain_refuted(self, fresh, tmp_path):
-        """查了、但数据说粒度键不唯一：写了 data 会被退回，状态也只能是草稿。"""
+    def test_refuted_grain_keeps_draft_and_says_what_to_do(self, fresh, tmp_path):
+        """查了、但数据说粒度键不唯一：状态停在草稿，下一步指向改粒度键。"""
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         con = make_db(dup=True)
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
-        _log(asset_dir, con, "row_count", [], "行数", f"SELECT COUNT(*) AS row_cnt FROM {T}", tmp_path)
-        _log(asset_dir, con, "unique", ["cust_id", "data_date"], "粒度",
-             "SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM "
-             "dws.dwb_cust_asset_d) t", tmp_path)
-        de = json.loads(_read(_work(out) / "data_evidence.json"))
-        assert de["checks"][1]["verdict"]["unique"] is False
-        r = _ont(asset_dir, "--stage", "validate")
-        assert r.returncode == 0 and "被数据否证" in r.stdout and "状态: draft" in r.stdout, r.stdout
-        manual = reference_manual(ov.load_dossier(asset_dir), with_data=True)
-        _write_manual(out, manual)
-        r = _ont(asset_dir, "--stage", "validate")
-        assert r.returncode == 1 and "[等级不可升] row：写了数据坐实，但唯一性检查的结论是「不唯一」" in r.stdout
-        r = _ont(asset_dir, "--stage", "render", "--manual", str(_work(out) / "manual_skeleton.json"))
-        assert r.returncode == 1 and "不出说明书" in r.stderr                     # 空骨架过不了守恒
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path)
+        assert "→ 不成立（key_cnt=400, row_cnt=402）" in r.stdout and "粒度键（cust_id, data_date）：不成立（C001）" in r.stdout
+        r = _ont(asset_dir, "--stage", "check")
+        assert r.returncode == 0 and "粒度键被数据否证：回头改 row.grain_fields" in r.stdout and "状态: draft" in r.stdout
+        assert _ont(asset_dir, "--stage", "render").returncode == 0
+        assert "> 状态：**草稿**（粒度键被数据否证）" in _read(_manual(out))
 
-    def test_custom_manual_path_and_missing_manual(self, fresh, tmp_path):
+    def test_skeleton_renders_with_all_columns_listed_as_gap(self, fresh):
+        out, asset_dir = fresh
+        assert _ont(asset_dir).returncode == 0
+        import shutil
+        shutil.copy(_work(out) / "manual_skeleton.json", _work(out) / "manual.json")
+        r = _ont(asset_dir, "--stage", "check")
+        assert r.returncode == 0 and "缺口 5 条" in r.stdout and "132 列没有归进任何族" in r.stdout
+        r = _ont(asset_dir, "--stage", "render")
+        assert r.returncode == 0 and "缺口 5｜提醒 0" in r.stdout
+        md = _read(_manual(out))
+        assert "> 状态：**草稿**（5 处缺口" in md and "| 还没有归族 |" in md
+        assert "…（完整清单见 --stage check）" in md                  # 抬头只列前面一段，完整清单看逐列明细
+        assert "| F001 | cust_id | 客户ID | VARCHAR(64) | — | 全链路直取 |" in md and \
+            "| F132 | del_flag | 删除标志 | CHAR(1) | — | 常量/变量 |" in md
+
+    def test_manual_path_and_broken_manual(self, fresh, tmp_path):
         out, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         manual_path = tmp_path / "my_manual.json"
         manual_path.write_text(json.dumps(reference_manual(ov.load_dossier(asset_dir, with_data=False)),
                                           ensure_ascii=False), encoding="utf-8")
-        r = _ont(asset_dir, "--stage", "validate", "--manual", str(manual_path))
-        assert r.returncode == 0 and "形式校验通过" in r.stdout
+        r = _ont(asset_dir, "--stage", "check", "--manual", str(manual_path))
+        assert r.returncode == 0 and "没有提醒" in r.stdout
         r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 2 and "找不到说明书" in r.stderr and "manual_skeleton.json" in r.stderr
+        (_work(out) / "manual.json").write_text("{not json", encoding="utf-8")
+        r = _ont(asset_dir, "--stage", "render")
+        assert r.returncode == 1 and "不是合法 JSON" in r.stderr
+        (_work(out) / "manual.json").write_text("[]", encoding="utf-8")
+        assert _ont(asset_dir, "--stage", "check").returncode == 1

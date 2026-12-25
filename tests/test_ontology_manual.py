@@ -1,13 +1,11 @@
-"""资产说明书（ontology_manual，本体技能）测试：结构、形式校验、状态、补全与渲染。
+"""资产说明书（ontology_manual，本体技能）测试：结构同源、提醒（不拦）、状态、渲染。
 
-说明书由模型从头写；工具只做形式校验（六条不变量）和渲染。这里锁住：
-    参考说明书   静态版 0 错误、状态草稿；做完数据检查的版本 0 错误、状态已验证；渲染与黄金一致
-    形状/引用    必填项、枚举取值、F 编号真实存在、度量的列在它所属的族里
-    守恒         每一列恰好属于一个族（技术列也要归族）
-    等级不可升   模型只能写 proposal/static；写 data 必须有工具判过、结论成立的检查支撑；human 不开放
-    名实         枚举取值要在表达式原文或实际取值里找得到；必带条件要提到所列的列
-    必验门       状态升到已验证要求行数 + 所声明粒度键的唯一性成立；被数据否证就停在草稿
-    只有矛盾     conflicts 只放矛盾且每条带依据；结构说明里没有"待确认清单"
+说明书由模型从头写；工具只守两条底线、其余只提醒。这里锁住：
+    结构同源    说明文档、空骨架、形状检查都从 SPEC 生成——文档里有的字段骨架里就有，校验就查那些
+    列要全      没归族的列是缺口（全量列出）；重复归族只是提醒
+    查没查数据如实  升到「已验证」要求粒度键恰好被一笔成立的检查验证过；写了 data 要引用有结论的检查，否则提醒
+    其余只提醒    用词、枚举取值落地、必带条件、依据、矛盾依据——都不影响出稿
+    渲染        说明书永远能出，缺口和提醒写在抬头；参考说明书（静态 / 数据验证版）与黄金一致
 
 运行:
     pytest tests/test_ontology_manual.py -v
@@ -17,7 +15,6 @@ import copy
 import json
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -46,7 +43,7 @@ def asset_dir(tmp_path_factory) -> Path:
 
 @pytest.fixture
 def dossier(asset_dir) -> dict:
-    return ov.load_dossier(asset_dir)
+    return ov.load_dossier(asset_dir, with_data=False)
 
 
 @pytest.fixture
@@ -54,299 +51,306 @@ def manual(dossier) -> dict:
     return reference_manual(dossier)
 
 
-def _checked(asset_dir, dup: bool = False) -> dict:
-    """做完模型全部检查的语义档案（内存里，不落盘）。"""
+@pytest.fixture
+def checked(asset_dir) -> dict:
+    """做完模型全部检查的语义档案（内存里，不落盘；每个用例各一份，不动 dossier 那份）。"""
     d = ov.load_dossier(asset_dir, with_data=False)
-    log_all_checks(d, make_db(dup=dup))
+    log_all_checks(d, make_db())
     return d
 
 
-@pytest.fixture
-def checked_dossier(asset_dir) -> dict:
-    """每个用例各一份：有的用例会往里追加检查记录。"""
-    return _checked(asset_dir)
+def _checked_refuted(dossier) -> dict:
+    log_all_checks(dossier, make_db(dup=True))
+    return dossier
 
 
-def _fid(d: dict, name: str) -> str:
+def _fid(d, name):
     return next(f["id"] for f in d["fields"] if f["name"] == name)
 
 
-def _rules(errors: list, where: str) -> list:
-    """某个位置上报了哪些规则。"""
-    return [e["rule"] for e in errors if e["where"] == where]
+def _at(result, level, where=None):
+    """某个位置（或全部）上的某一级提醒。"""
+    return [n["message"] for n in result[level] if where is None or n["where"] == where]
 
 
-def _where(errors: list, rule: str) -> list:
-    """某条规则报在了哪些位置。"""
-    return [e["where"] for e in errors if e["rule"] == rule]
-
-
-def _norm(text: str) -> str:
+def _norm(text):
     return re.sub(r"生成时间 \d{4}-\d\d-\d\d \d\d:\d\d", "生成时间 <T>", text)
 
 
-class TestReferenceManual:
-    def test_static_version_is_a_valid_draft(self, dossier, manual):
-        errors = om.validate_manual(manual, dossier)
-        assert errors == []
-        st = om.manual_status(manual, dossier, errors)
-        assert st["status"] == "draft" and st["mandatory"] == {
-            "rows": False, "grain_unique": None, "grain_done": False, "verified": False, "check_count": 0}
-        assert _norm(om.render_manual(manual, dossier)) == (EXPECTED / "asset_manual.static.md").read_text(encoding="utf-8")
+class TestSpecIsTheSingleSource:
+    """v1.36 的教训：说明文档和校验器各写一套，对不上。现在只有 SPEC 一处。"""
 
-    def test_verified_version_needs_the_checks(self, checked_dossier):
-        m = reference_manual(checked_dossier, with_data=True)
-        errors = om.validate_manual(m, checked_dossier)
-        assert errors == []
-        st = om.manual_status(m, checked_dossier, errors)
-        assert st["status"] == "verified" and st["mandatory"]["check_count"] == 12
-        md = _norm(om.render_manual(m, checked_dossier))
-        assert md == (EXPECTED / "asset_manual.verified.md").read_text(encoding="utf-8")
-        # 没有数据证据时，同一份说明书升不了级：行、度量、枚举的 data 都会被退回
-        plain = ov.load_dossier(make_asset_dir(tempfile.mkdtemp()), with_data=False)
-        plain["data_evidence"] = {"checks": [], "rows": None, "fields": {}, "errors": []}
-        assert _rules(om.validate_manual(m, plain), "row") == ["等级不可升"]
-
-    def test_empty_skeleton_does_not_pass(self, dossier):
+    def test_doc_skeleton_and_check_come_from_one_definition(self, dossier):
+        doc = om.manual_schema_doc()
         sk = om.manual_skeleton(dossier)
-        assert set(sk) >= set(om._REQUIRED_TOP) and sk["asset"] == "DWB_CUST_ASSET_D" and sk["catalog"]["groups"] == []
-        errors = om.validate_manual(sk, dossier)
-        assert len(_where(errors, "守恒")) == 132
-        assert {e["rule"] for e in errors} == {"形状", "守恒"}
-        assert om.manual_status(sk, dossier, errors)["status"] == "draft"
+        for path, kind, req, _ in om.SPEC:
+            assert f"| `{path}` |" in doc, path                       # 文档里有
+            assert not _missing(sk, path), path                       # 骨架里有（可为空）
+        flat = sorted(_paths(sk))
+        assert flat == sorted(p for p, k, _r, _d in om.SPEC if k != "obj")   # 骨架里没有 SPEC 之外的叶子
+        (tmp := EXPECTED / "schema.md").read_text(encoding="utf-8")
+        assert doc == tmp.read_text(encoding="utf-8")                  # 打给模型看的文档就是黄金这一份
+        assert "dbkit" in doc and "key_cnt = row_cnt" in doc and "\\n  " not in doc.split("python {skill_dir}")[1].splitlines()[0]
 
-    def test_skeleton_and_manual_roundtrip(self, dossier, tmp_path):
+    def test_empty_skeleton_only_reports_what_is_missing(self, dossier):
+        result = om.check_manual(om.manual_skeleton(dossier), dossier)
+        assert sorted(n["where"] for n in result["gaps"]) == [
+            "catalog.groups", "row.grain_fields", "row.kind", "row.one_sentence", "row.subject"]   # 没归族只报一次
+        unassigned = _at(result, "gaps", "catalog.groups")[0]
+        assert unassigned.startswith("132 列没有归进任何族：F001 cust_id、") and "F132 del_flag" in unassigned
+        assert result["reminders"] == [] and result["status"] == "draft"
+
+    def test_never_raises_on_junk(self, dossier):
+        junk = [{"schema_version": 2, "row": "不是对象", "catalog": {"groups": "不是数组"},
+                 "metrics": {"measures": [1, {"name": "x"}]}, "conflicts": [{"text": 3}], "access_rules": None},
+                [], "字符串", None]
+        for m in junk:
+            result = om.check_manual(m, dossier)
+            assert result["status"] == "draft" and isinstance(result["gaps"], list)
+            om.render_manual(m, dossier)                                # 垃圾也能渲染，不抛异常
+
+    def test_manual_roundtrip(self, dossier, tmp_path):
         p = om.save_manual(om.manual_skeleton(dossier), tmp_path / "x" / "manual.json")
         assert om.load_manual(p) == om.manual_skeleton(dossier)
 
 
-class TestShapeAndReferences:
-    def test_top_level_shape(self, dossier, manual):
-        bad = {k: v for k, v in manual.items() if k != "metrics"}
-        assert om.validate_manual(bad, dossier) == [{"rule": "形状", "where": "metrics", "message": "缺少必需的顶层字段 metrics"}]
-        assert om.validate_manual([], dossier) == [{"rule": "形状", "where": "$", "message": "说明书必须是 JSON 对象"}]
-        m = copy.deepcopy(manual)
-        m["asset"] = "OTHER"
-        m["row"].update(one_sentence=" ", subject="", kind="snapshot", grain_fields=[])
-        errors = om.validate_manual(m, dossier)
-        assert {(e["rule"], e["where"]) for e in errors if e["where"].startswith("row") or e["where"] == "asset"} == {
-            ("引用完整", "asset"), ("形状", "row.one_sentence"), ("形状", "row.subject"),
-            ("枚举合法", "row.kind"), ("形状", "row.grain_fields")}
-
-    def test_group_shape(self, dossier, manual):
-        m = copy.deepcopy(manual)
-        g = m["catalog"]["groups"]
-        g[1].update(id="", role="dimension", name=" ")
-        g[2].update(id="P04", meaning="")                       # 编号重复 + 缺含义
-        g[3]["fields"] = []
-        g[4].update(role="technical", meaning="")                # 技术列族可以不写含义
-        g[5]["fields"] = g[5]["fields"] + ["F999"]              # 不存在的编号
-        errors = om.validate_manual(m, dossier)
-        got = {(e["rule"], e["where"]) for e in errors}
-        assert {("形状", "catalog.groups[1].id"), ("枚举合法", "catalog.groups[1].role"),
-                ("形状", "catalog.groups[1].name"), ("引用完整", "catalog.groups[3].id"),
-                ("形状", "catalog.groups[2].meaning"), ("形状", "catalog.groups[3].fields"),
-                ("引用完整", "catalog.groups[5].fields")} <= got
-        assert not [e for e in errors if e["where"] == "catalog.groups[4].meaning"]
-
-    def test_measure_must_live_in_its_group(self, dossier, manual):
-        m = copy.deepcopy(manual)
-        meas = m["metrics"]["measures"]
-        meas[0].update(group="P99", name="", definition="", additive={"time": "maybe"})
-        meas[1]["fields"] = [meas[1]["fields"][0], _fid(dossier, "cust_lvl")]     # cust_lvl 不在 P05
-        errors = om.validate_manual(m, dossier)
-        got = {(e["rule"], e["where"]) for e in errors}
-        assert {("引用完整", "metrics.measures[0].group"), ("形状", "metrics.measures[0].name"),
-                ("形状", "metrics.measures[0].definition"), ("枚举合法", "metrics.measures[0].additive"),
-                ("引用完整", "metrics.measures[1].fields")} <= got
-
-    def test_enum_rule_and_conflict_shape(self, dossier, manual):
-        m = copy.deepcopy(manual)
-        m["metrics"]["enums"][0].update(source="guess", values=[])
-        m["metrics"]["rules"][0].update(name="", text="", fields=[])
-        m["conflicts"] = [{"kind": "todo", "text": " ", "fields": ["F999"], "evidence": []}]
-        errors = om.validate_manual(m, dossier)
-        got = {(e["rule"], e["where"]) for e in errors}
-        assert {("枚举合法", "metrics.enums[0].source"), ("形状", "metrics.enums[0].values"),
-                ("形状", "metrics.rules[0].name"), ("形状", "metrics.rules[0].text"),
-                ("形状", "metrics.rules[0].fields"), ("枚举合法", "conflicts[0].kind"),
-                ("形状", "conflicts[0].text"), ("引用完整", "conflicts[0].fields"),
-                ("形状", "conflicts[0].evidence")} <= got
+def _missing(sk, path):
+    parent, key = om._locate(sk, path)
+    return parent is None or key not in parent
 
 
-class TestConservation:
-    def test_every_column_in_exactly_one_group(self, dossier, manual):
+def _paths(obj, prefix=""):
+    out = []
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            out += _paths(v, f"{prefix}{k}.")
+        else:
+            out.append(prefix + k)
+    return out
+
+
+class TestReferenceManual:
+    def test_static_version_is_a_clean_draft(self, dossier, manual):
+        result = om.check_manual(manual, dossier)
+        assert result["gaps"] == [] and result["reminders"] == [] and result["status"] == "draft"
+        assert result["grain"] == {"done": False, "holds": None, "check_id": None}
+        assert _norm(om.render_manual(manual, dossier)) == (EXPECTED / "asset_manual.static.md").read_text(encoding="utf-8")
+
+    def test_verified_version(self, checked):
+        m = reference_manual(checked, with_data=True)
+        result = om.check_manual(m, checked)
+        assert result["gaps"] == [] and result["reminders"] == [] and result["status"] == "verified"
+        assert result["grain"] == {"done": True, "holds": True, "check_id": "C001"}
+        assert _norm(om.render_manual(m, checked)) == (EXPECTED / "asset_manual.verified.md").read_text(encoding="utf-8")
+        # 没有数据证据时，同一份说明书里写了 data 的条目都会被提醒，状态也升不上去
+        plain = ov.load_dossier(make_asset_dir(), with_data=False)
+        result = om.check_manual(m, plain)
+        p17 = next(i for i, g in enumerate(m["catalog"]["groups"]) if g["id"] == "P17")
+        assert result["status"] == "draft" and len(_at(result, "reminders", "row")) == 2
+        assert len(_at(result, "reminders", f"catalog.groups[{p17}]")) == 2      # 引用的检查不存在 + 没引用有结论的检查
+        assert result["gaps"] == []
+
+
+class TestColumnCoverage:
+    def test_unassigned_is_a_gap_duplicates_are_a_reminder(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["catalog"]["groups"][0]["fields"].remove(_fid(dossier, "cust_id"))
         m["catalog"]["groups"][5]["fields"].append(_fid(dossier, "region_name"))
-        errors = om.validate_manual(m, dossier)
-        cons = [e for e in errors if e["rule"] == "守恒"]
-        assert _where(errors, "守恒") == ["F001", "F007"]
-        assert "F001 cust_id（客户ID） 没有归进任何族" in cons[0]["message"]
-        assert "重复归属" in cons[1]["message"] and "族「区域信息（借来的）」" in cons[1]["message"]
+        m["catalog"]["groups"][3]["fields"].append("F999")
+        result = om.check_manual(m, dossier)
+        assert [(g["where"], g["message"]) for g in result["gaps"]] == [
+            ("catalog.groups", "1 列没有归进任何族：F001 cust_id")]
+        assert _at(result, "reminders", "catalog.groups") == ["1 列同时归进了多个族：region_name（P02、P06）"]
+        assert "字段 'F999' 不存在" in _at(result, "reminders", "catalog.groups[3].fields")[0]
+        assert result["status"] == "draft"
 
     def test_technical_columns_must_be_grouped_too(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["catalog"]["groups"] = [g for g in m["catalog"]["groups"] if g["id"] != "P19"]
-        errors = om.validate_manual(m, dossier)
-        assert _where(errors, "守恒") == [
-            _fid(dossier, n) for n in ("etl_cycle", "etl_time", "data_src", "del_flag")]
+        gap = _at(om.check_manual(m, dossier), "gaps", "catalog.groups")[0]
+        assert gap == ("4 列没有归进任何族：F129 etl_cycle、F130 etl_time、F131 data_src、F132 del_flag")
 
 
-class TestNoElevation:
-    def test_groups_only_proposal_or_static(self, dossier, manual):
+class TestShapeAndVocabulary:
+    def test_required_core_missing_are_gaps(self, dossier, manual):
         m = copy.deepcopy(manual)
-        m["catalog"]["groups"][0]["confirmation"] = "data"
-        m["catalog"]["groups"][1]["confirmation"] = "proposal"
-        m["row"]["confirmation"] = "human"
-        errors = om.validate_manual(m, dossier)
-        assert _rules(errors, "catalog.groups[0].confirmation") == ["等级不可升"]
-        assert _rules(errors, "catalog.groups[1].confirmation") == []
-        e = next(e for e in errors if e["where"] == "row.confirmation")
-        assert e["rule"] == "枚举合法" and "定案由人" in e["message"]
+        m["row"].update(one_sentence=" ", subject="", kind="", grain_fields=[])
+        m["schema_version"] = "1.0"
+        m["asset"] = "OTHER"
+        result = om.check_manual(m, dossier)
+        assert sorted(g["where"] for g in result["gaps"]) == [
+            "row.grain_fields", "row.kind", "row.one_sentence", "row.subject"]
+        assert _at(result, "reminders", "schema_version") and _at(result, "reminders", "asset")
 
-    def test_row_data_needs_a_unique_check_that_holds(self, dossier, checked_dossier, manual):
+    def test_off_list_words_are_only_reminders_and_rendered_as_is(self, dossier, manual):
         m = copy.deepcopy(manual)
-        m["row"]["confirmation"] = "data"
-        assert _rules(om.validate_manual(m, dossier), "row") == ["等级不可升"]
-        assert "没有这组列的唯一性检查记录" in om.validate_manual(m, dossier)[0]["message"]
-        assert om.validate_manual(m, checked_dossier) == []
+        m["row"]["kind"] = "快照表"
+        m["catalog"]["groups"][0]["role"] = "维度"
+        m["catalog"]["groups"][1]["confirmation"] = "probably"
+        m["metrics"]["measures"][0]["additive"] = {"time": "maybe"}
+        result = om.check_manual(m, dossier)
+        assert "不在建议值" in _at(result, "reminders", "row.kind")[0]
+        assert "不在建议值" in _at(result, "reminders", "catalog.groups[0].role")[0]
+        assert "probably" in _at(result, "reminders", "catalog.groups[1]")[0]
+        assert len(result["gaps"]) == 0
+        md = om.render_manual(m, dossier)
+        assert "**快照表**" in md and "| 维度 |" in md and "| probably |" in md and "time：maybe" in md
 
-    def test_row_data_refuted_by_data(self, asset_dir, manual):
-        asset_dir_refuted = [asset_dir]
-        refuted = _checked(asset_dir_refuted[0], dup=True)
-        m = reference_manual(refuted, with_data=True)
-        errors = om.validate_manual(m, refuted)
-        assert [(e["rule"], e["where"]) for e in errors] == [("等级不可升", "row")]
-        assert "不唯一" in errors[0]["message"] and "写进 conflicts" in errors[0]["message"]
-        assert om.manual_status(m, refuted, errors)["status"] == "draft"
-
-    def test_measure_data_needs_recompute(self, dossier, checked_dossier):
-        m = reference_manual(dossier)
-        m["metrics"]["measures"][0]["confirmation"] = "data"            # 各产品余额：没做过重算比对
-        m["metrics"]["measures"][4]["confirmation"] = "data"            # 总余额：有重算比对成立
-        errors = om.validate_manual(m, checked_dossier)
-        assert [(e["rule"], e["where"]) for e in errors] == [("等级不可升", "metrics.measures[0]")]
-        assert "重算比对" in errors[0]["message"]
-
-    def test_enum_data_needs_recorded_values(self, dossier, checked_dossier):
-        m = reference_manual(dossier)
-        m["metrics"]["enums"][2]["confirmation"] = "data"               # 是否风险客户：没查过取值
-        assert [(e["rule"], e["where"]) for e in om.validate_manual(m, checked_dossier)] == [
-            ("等级不可升", "metrics.enums[2]")]
-        assert om.validate_manual(reference_manual(checked_dossier, with_data=True), checked_dossier) == []
+    def test_measure_and_enum_housekeeping(self, dossier, manual):
+        m = copy.deepcopy(manual)
+        m["metrics"]["measures"][0].update(group="P99", name="", definition="")
+        m["metrics"]["measures"][1]["fields"] = [_fid(dossier, "cust_lvl")]
+        m["metrics"]["rules"][0]["text"] = ""
+        result = om.check_manual(m, dossier)
+        for where in ("metrics.measures[0].group", "metrics.measures[0].name", "metrics.measures[0].definition",
+                      "metrics.measures[1].fields", "metrics.rules[0].text"):
+            assert _at(result, "reminders", where), where
+        assert result["gaps"] == []
 
 
-class TestNameVsLogic:
+class TestDataHonesty:
+    def test_data_needs_a_cited_check_with_a_verdict(self, checked):
+        m = reference_manual(checked, with_data=True)                # 全部引用到位：没有提醒
+        assert om.check_manual(m, checked)["reminders"] == []
+        m["row"]["evidence"] = ["DDL 主键 (cust_id, data_date)"]       # 去掉引用 → 提醒
+        assert "没有引用" in _at(om.check_manual(m, checked), "reminders", "row")[0]
+        m["row"]["evidence"] = ["C999 不存在", "C010 只留证"]           # 不存在的编号、没结论的检查都不算
+        result = om.check_manual(m, checked)
+        assert len(_at(result, "reminders", "row")) == 2
+        assert "C999 不存在" in _at(result, "reminders", "row")[0] and "没有引用" in _at(result, "reminders", "row")[1]
+
+    def test_refuted_check_is_still_evidence(self, checked):
+        """「联系电话不是必有属性」的依据正是一笔不成立的非空检查——否证也是数据验证。"""
+        m = reference_manual(checked, with_data=True)
+        p15 = next(g for g in m["catalog"]["groups"] if g["id"] == "P15")
+        assert p15["confirmation"] == "data" and "C005" in p15["evidence"][2]
+        assert om.check_manual(m, checked)["reminders"] == []
+        assert "数据验证过（C005）" in om.render_manual(m, checked)
+
+    def test_status_follows_the_grain_check(self, dossier, manual, checked):
+        assert om.check_manual(manual, dossier)["status"] == "draft"              # 没查数据
+        assert om.check_manual(manual, checked)["status"] == "verified"           # C001 恰好针对粒度键且成立：
+        #                                                                                   状态看检查记录，不看条目上写的是 static 还是 data
+        m = copy.deepcopy(manual)
+        m["row"]["grain_fields"] = [_fid(dossier, "cust_id")]                     # 换了粒度键：没有针对它的检查
+        assert om.check_manual(m, checked)["status"] == "draft"
+        refuted = _checked_refuted(ov.load_dossier(make_asset_dir(), with_data=False))
+        result = om.check_manual(reference_manual(refuted, with_data=True), refuted)
+        assert result["status"] == "draft" and result["grain"] == {"done": True, "holds": False, "check_id": "C001"}
+
+    def test_conflicts_need_evidence_but_never_block(self, dossier, manual):
+        m = copy.deepcopy(manual)
+        m["conflicts"] = [{"kind": "逻辑与数据不符", "text": "x", "fields": ["F001"], "evidence": ["C005"]},
+                          {"kind": "", "text": " ", "evidence": []}]
+        result = om.check_manual(m, dossier)
+        assert len(_at(result, "reminders", "conflicts[1].text")) == 1 and len(_at(result, "reminders", "conflicts[1].evidence")) == 1
+        assert not _at(result, "reminders", "conflicts[0]")
+        md = om.render_manual(m, dossier)
+        assert "- 逻辑与数据不符：x（cust_id）｜依据：C005" in md
+
+
+class TestRemindersOnly:
     def test_enum_values_must_be_grounded(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["metrics"]["enums"][0]["values"].append({"value": "政府", "label": "政府"})
-        errors = om.validate_manual(m, dossier)
-        assert [(e["rule"], e["where"]) for e in errors] == [("名实", "metrics.enums[0]")]
-        assert "没有依据" in errors[0]["message"]
+        note = _at(om.check_manual(m, dossier), "reminders", "metrics.enums[0]")[0]
+        assert note == "枚举取值 ['政府'] 在 cust_type_name 的表达式原文和记下的实际取值里都找不到——没有依据"
+        assert om.check_manual(manual, dossier)["reminders"] == []                 # 原来的取值都在表达式里
 
     def test_literal_matching_is_on_literals_not_substrings(self):
         lit = om._literal_in
         assert lit("个人", "case when t.cust_type = 'p' then '个人' else '未知' end") is True
-        assert lit("Y", "then 'y' else 'n'") is True                        # 不看大小写
+        assert lit("Y", "then 'y' else 'n'") is True
         assert lit("1", "when t.risk_flag = '1'") is True
-        assert lit("1", "when t.a = 10 then 2 end") is False                  # 数字要独立出现，10 里的 1 不算
-        assert lit("10", "when t.a = 10 then 1 end") is True
-        assert lit("A", "then 'ab'") is False
-        assert lit("", "anything") is False
+        assert lit("1", "when t.a = 10 then 2 end") is False
+        assert lit("10", "when t.a = 10 then 2 end") is True
+        assert lit("A", "then 'ab'") is False and lit("", "anything") is False
 
-    def test_values_found_in_data_only(self, checked_dossier):
-        """直取列的表达式里没有字面量：取值只能来自数据检查记下的实际取值。"""
-        d = checked_dossier
-        m = reference_manual(d)
+    def test_values_found_in_data_or_backed_by_data(self, checked):
+        d = checked
+        m = reference_manual(d)                                                # 静态版
         m["metrics"]["enums"].append({"field": _fid(d, "region_name"), "name": "区域名称",
-                                      "values": [{"value": "区域00", "label": "区域00"}],
-                                      "basis": [], "source": "logic", "evidence": ["想当然"]})
-        assert _rules(om.validate_manual(m, d), "metrics.enums[3]") == ["名实"]
+                                      "values": [{"value": "区域00", "label": "区域00"}], "evidence": ["想当然"]})
+        assert len(_at(om.check_manual(m, d), "reminders", "metrics.enums[3]")) == 1   # 直取列：表达式里没有字面量
         rid = _fid(d, "region_name")
-        entry = ovc.make_check(d, "values", [rid], "区域的实际取值", "SELECT …",
-                               [{"columns": ["v", "n"], "rows": [["区域00", "57"]]}])
-        ovc.judge_checks(d, [entry] + ovc.read_log.__self__ if False else [e for e in []] + [entry]) if False else None
-        d["data_evidence"]["checks"].append(entry)
-        ovc.judge_checks(d, d["data_evidence"]["checks"])
-        m["metrics"]["enums"][3].update(source="data", confirmation="data", evidence=["实际取值检查"])
-        assert om.validate_manual(m, d) == []
+        entry = ovc.make_check(d, "区域的实际取值", "SELECT region_name AS v, COUNT(*) AS n FROM … GROUP BY 1",
+                               [{"columns": ["v", "n"], "rows": [["区域00", "57"]]}], fields=[rid], kind="取值",
+                               claim="n > 0")
+        ovc.judge(d, list(d["data_evidence"]["checks"]) + [entry])
+        assert om.check_manual(m, d)["reminders"] == []                        # 记下的实际取值里有它
+        m["metrics"]["enums"][3]["values"].append({"value": "区域99"})
+        m["metrics"]["enums"][3].update(confirmation="data", evidence=["C003 取值检查"])
+        assert om.check_manual(m, d)["reminders"] == []                        # 引用了有结论的检查：以数据为准
 
-    def test_must_filter_and_partition_must_point_at_real_columns(self, dossier, manual):
+    def test_must_filter_and_partition_point_at_real_columns(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["access_rules"]["must_filters"][0]["condition"] = "etl_cycle = '${P_CYCLE_ID}'"
         m["access_rules"]["partition"]["column"] = _fid(dossier, "cust_id")
-        errors = om.validate_manual(m, dossier)
-        assert [(e["rule"], e["where"]) for e in errors] == [
-            ("名实", "access_rules.must_filters[0]"), ("名实", "access_rules.partition.column")]
-        assert "对不上" in errors[0]["message"] and "不是 DDL 声明的分区列" in errors[1]["message"]
+        result = om.check_manual(m, dossier)
+        assert "条件和列对不上" in _at(result, "reminders", "access_rules.must_filters[0]")[0]
+        assert "不是 DDL 声明的分区列" in _at(result, "reminders", "access_rules.partition.column")[0]
+        assert result["gaps"] == []
 
-
-class TestStatusAndRender:
-    def test_status_requires_the_mandatory_gate(self, dossier, checked_dossier, manual):
-        m = reference_manual(dossier)
-        assert om.manual_status(m, dossier)["status"] == "draft"                 # 没查数据
-        # 状态只看两件事：形式校验通过 + 必验门（行数、所声明粒度键的唯一性成立）；与各条信息写的是 static 还是 data 无关
-        assert om.manual_status(m, checked_dossier)["status"] == "verified"
+    def test_missing_evidence_is_one_summary_reminder(self, dossier, manual):
         m = copy.deepcopy(manual)
-        m["row"]["grain_fields"] = [_fid(dossier, "cust_id")]
-        assert om.manual_status(m, checked_dossier)["status"] == "draft"         # 声明的键没查过
-        m["row"]["one_sentence"] = ""
-        assert om.manual_status(m, checked_dossier)["status"] == "draft"         # 形式校验没过
+        for g in m["catalog"]["groups"]:
+            g["evidence"] = []
+        m["metrics"]["measures"][0]["evidence"] = []
+        note = _at(om.check_manual(m, dossier), "reminders", "evidence")
+        assert len(note) == 1 and note[0].startswith("有 20 条信息没写依据：P01、P02、P03、P04、P05、P06、P07、P08、P09、P10、P11、P12…")
+        assert om.check_manual(manual, dossier)["reminders"] == []
 
-    def test_materialize_fills_every_column(self, dossier, checked_dossier):
-        full = om.materialize(reference_manual(checked_dossier, with_data=True), checked_dossier)
+
+class TestRenderAndFormat:
+    def test_header_and_reminder_section(self, dossier, manual):
+        m = copy.deepcopy(manual)
+        m["catalog"]["groups"] = m["catalog"]["groups"][1:]
+        m["row"]["kind"] = "快照表"
+        m["conflicts"] = [{"kind": "逻辑与数据不符", "text": "联系电话约一成空值"}]
+        md = om.render_manual(m, dossier)
+        assert md.startswith("# 资产说明书：DWB_CUST_ASSET_D\n\n> 状态：**草稿**（1 处缺口；粒度键还没用数据验证）｜第 1 轮｜生成时间 ")
+        assert "｜提醒 3 条：缺口 1｜提醒 2" in md.splitlines()[2]
+        assert "### 缺口 1 条（改了才能到已验证）" in md and "### 提醒 2 条（不影响出稿）" in md
+        assert "- catalog.groups：2 列没有归进任何族：F001 cust_id、F128 data_date" in md
+        assert "- conflicts[0].evidence：矛盾要带依据" in md
+        assert "| P15 | 联系电话 |" in md                                             # 正文照常出
+
+    def test_static_and_verified_headers(self, dossier, manual, checked):
+        md = om.render_manual(manual, dossier)
+        assert "> 状态：**草稿**（粒度键还没用数据验证）｜第 1 轮" in md and "没有提醒" in md and "## 提醒" not in md
+        assert "- 粒度键：cust_id, data_date｜数据验证：未验证" in md
+        v = om.render_manual(reference_manual(checked, with_data=True), checked, round_no=2)
+        assert "> 状态：**已验证**｜第 2 轮" in v and "数据验证：成立（C001）" in v
+        assert "- C005 非空（contact_phone）：联系电话是不是每行都有（决定它算不算必有属性）｜主张 `null_cnt = 0` → 不成立" in v
+        assert "只留证，不下结论" in v and "## 背景资料" not in v
+        m = reference_manual(checked, with_data=True)
+        m["background"] = [{"source": "设计说明.docx", "readable": True, "used_for": ["一行是什么"]},
+                           {"source": "扫描件.pdf", "readable": False}]
+        bg = om.render_manual(m, checked)
+        assert "- 设计说明.docx（已读）：用在了 一行是什么" in bg and "- 扫描件.pdf（读不了，未采用）" in bg
+
+    def test_materialize(self, checked):
+        full = om.materialize(reference_manual(checked, with_data=True), checked)
         cols = full["catalog"]["columns"]
-        assert len(cols) == 132 and [c["id"] for c in cols] == [f["id"] for f in checked_dossier["fields"]]
+        assert len(cols) == 132 and [c["id"] for c in cols] == [f["id"] for f in checked["fields"]]
         c = next(x for x in cols if x["name"] == "contact_phone")
-        assert (c["group"], c["group_name"], c["role"], c["lineage_kind"]) == ("P15", "联系电话", "descriptive", "derived")
-        assert c["nullable"] is True and c["data"]["null_rate"] == 0.09 and c["data"]["notnull"] == 364
-        assert full["status"] == "verified" and full["rows"] == 400 and len(full["data_checks"]) == 12
-        assert full["data_checks"][0] == {"id": "C001", "check": "row_count", "fields": [],
-                                          "purpose": "范围内的总行数（基础画像脚本 S001）",
-                                          "verdict": {"row_cnt": 400.0}}
+        assert (c["group"], c["role"], c["lineage_kind"], c["data"]["null_rate"]) == ("P15", "descriptive", "derived", 0.09)
+        assert full["status"] == "verified" and full["rows"] == 400 and full["notes"] == {"gaps": [], "reminders": []}
+        assert full["data_checks"][0] == {"id": "C001", "kind": "唯一性", "fields": ["cust_id", "data_date"],
+                                          "purpose": "每个客户每个日期一行吗（粒度）", "claim": "key_cnt = row_cnt",
+                                          "holds": True}
         assert full["draft_analysis_time"] == "2026-01-01 00:00:00"
 
-    def test_render_sections_and_labels(self, checked_dossier):
-        m = reference_manual(checked_dossier, with_data=True)
-        m["conflicts"] = [{"kind": "logic_vs_data", "text": "联系电话约一成空值，但制品包没标可空",
-                           "fields": [_fid(checked_dossier, "contact_phone")],
-                           "evidence": ["C007 非空检查不成立", "DDL 未声明 NOT NULL"]}]
-        m["background"] = [{"source": "设计说明.docx", "readable": True, "used_for": ["一行是什么"]},
-                           {"source": "扫描件.pdf", "readable": False, "used_for": []}]
-        md = _norm(om.render_manual(m, checked_dossier, round_no=2))
-        assert md.startswith("# 资产说明书：DWB_CUST_ASSET_D\n\n> 状态：**已验证**｜第 2 轮｜生成时间 <T>｜形式校验通过\n")
-        for head in ("## 一句话", "## 一行是什么", "## 取数规则", "## 列目录", "### 按族", "### 逐列明细",
-                     "## 度量口径", "### 度量", "### 枚举", "### 分类规则", "## 依据与数据检查", "## 矛盾提示", "## 背景资料"):
-            assert head in md, head
-        assert "- [逻辑与数据不符] 联系电话约一成空值，但制品包没标可空（contact_phone）｜依据：C007 非空检查不成立；DDL 未声明 NOT NULL" in md
-        assert "- 设计说明.docx（已读）：用在了 一行是什么" in md and "- 扫描件.pdf（读不了，未采用）" in md
-        assert "| 总余额 |" in md and "| 元 | 数据坐实 |" in md
-        assert "跨时间不可加；可按客户加总（同一客户各时间口径之间不可加）" in md
-        assert "- 粒度键唯一性：成立｜行数 400｜已记录 12 笔检查" in md
-        assert "- C007 非空（contact_phone）：联系电话是不是每行都有（决定它算不算必有属性） → 不成立（null_cnt=36 / row_cnt=400）" in md
-
-    def test_render_without_data_says_so(self, dossier, manual):
-        md = om.render_manual(manual, dossier)
-        assert "> 状态：**草稿**｜第 1 轮" in md
-        assert "- 尚未记录任何数据检查：以上内容全部只有静态证据" in md
-        assert "## 背景资料" not in md and "## 矛盾提示\n- 无" in md
-
-    def test_format_errors(self):
-        assert om.format_errors([]) == "形式校验通过"
-        assert om.format_errors([{"rule": "守恒", "where": "F001", "message": "没有归进任何族"}]) == (
-            "形式校验未通过：1 处\n- [守恒] F001：没有归进任何族")
-
-    def test_schema_doc_states_the_rules(self):
-        doc = om.manual_schema_doc()
-        assert doc.startswith(f"# 资产说明书结构（schema_version {om.MANUAL_SCHEMA_VERSION}）")
-        assert "每一列恰好属于一个族" in doc and "只放矛盾" in doc and "没有\"待确认清单\"" in doc
-        for banned in ("待确认清单：", "待裁决", "pending", "human"):
-            assert banned not in doc.replace('没有"待确认清单"', ""), banned
-        json.dumps({"catalog": {"groups": []}})  # 结构说明里的花括号都是转义过的：文档本身可读
+    def test_format_notes(self, dossier, manual):
+        assert om.format_notes(om.check_manual(manual, dossier)) == "没有提醒"
+        result = om.check_manual(om.manual_skeleton(dossier), dossier)
+        text = om.format_notes(result, limit=2)
+        assert text.startswith("缺口 5 条（改了才能到已验证）：\n- row.one_sentence：row.one_sentence 没写")
+        assert "…（列得太多，各只显示前 2 条）" in text
 
 
-class TestGoldenFilesAreReproducible:
+class TestGoldenFiles:
     def test_expected_dir_contents(self):
         assert sorted(p.name for p in EXPECTED.iterdir()) == [
-            "asset_manual.static.md", "asset_manual.verified.md", "profile.sql", "summary.md", "verification_report.md"]
+            "asset_manual.static.md", "asset_manual.verified.md", "profile.sql", "schema.md", "summary.md",
+            "verification_report.md"]

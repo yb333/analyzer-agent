@@ -2,9 +2,9 @@
 
 每个 case 只有一份 execution_tasks.xlsx（无 DDL/DQ/LTS），是最贫瘠的输入形态。
 要证的是两件事：引擎对任何制品都能落出知识草稿（不崩、每列都有全链路标记与签名）；
-本体技能对任何草稿都能消费（读回、概要与字段清单能渲染、空骨架只有「字段没归属」、画像脚本只读）。
-本体技能不解析 SQL：边界上只经过 knowledge_draft.json 这一个文件。形态的丰富度由
-tests/fixtures/ontology/dwb_cust_asset_d 负责。
+本体技能对任何草稿都能消费（读回、概要与字段清单能渲染、空骨架只有「核心没写 + 列没归族」的缺口、
+说明书照样能出、画像脚本只读）。本体技能不解析 SQL：边界上只经过 knowledge_draft.json 这一个文件。
+形态的丰富度由 tests/fixtures/ontology/dwb_cust_asset_d 负责。
 
 运行:
     pytest tests/test_ontology_draft_smoke.py -v
@@ -62,15 +62,15 @@ def _dossier(xlsx: Path) -> dict:
 def test_draft_round_trip_and_consumable_on_every_case(xlsx):
     d = _dossier(xlsx)
     assert d["fields"], "草稿一个字段都没有"
-    assert d["data_evidence"] == {"checks": [], "rows": None, "fields": {}, "errors": []}
+    assert d["data_evidence"] == {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
     names = [f["name"] for f in d["fields"]]
     assert len(names) == len(set(names)), "同名列没有去重"
     assert all(f["lineage_kind"] and isinstance(f["signature"], str) for f in d["fields"])
-    for fam in d["families"]:
-        assert len(fam["member_ids"]) >= 2 and fam["basis"]
+    for t in d["templates"]:                              # 「表达式模板相同的列」只是事实：同签名、同来源、至少两列
+        assert len(t["member_ids"]) >= 2 and len({f["signature"] for f in d["fields"] if f["id"] in t["member_ids"]}) == 1
     summary = ov.render_dossier(d)
     for head in ("## 资产（事实）", "## 步骤与取数事实", "## 列的构成（事实）", "## 键与约束（事实）",
-                 "## 关联（事实", "## 工具线索（仅供参考", "## 数据检查", "## 下一步"):
+                 "## 关联（事实", "## 工具线索（仅供参考", "## 数据检查"):
         assert head in summary, head
     assert summary.index("## 键与约束（事实）") < summary.index("## 工具线索")
     assert "- 未提供 DDL" in summary and "- 质量规则：未提供 DQ 制品" in summary
@@ -78,9 +78,13 @@ def test_draft_round_trip_and_consumable_on_every_case(xlsx):
     assert f"筛出 {len(d['fields'])} 列" in listing
     for f in d["fields"]:                                   # 每一列都能单独探查
         assert ov.inspect_dossier(d, field=f["id"]).startswith(f"# 字段 {f['id']}：")
-    errs = om.validate_manual(om.manual_skeleton(d), d)
-    assert {e["rule"] for e in errs} <= {"形状", "守恒"}, errs
-    assert len([e for e in errs if e["rule"] == "守恒"]) == len(d["fields"])
+    result = om.check_manual(om.manual_skeleton(d), d)   # 空骨架：缺口只在核心项和「列没归族」，照样能渲染
+    assert result["status"] == "draft" and result["reminders"] == []
+    assert {g["where"] for g in result["gaps"]} == {
+        "row.one_sentence", "row.subject", "row.kind", "row.grain_fields", "catalog.groups"}
+    assert next(g["message"] for g in result["gaps"] if g["where"] == "catalog.groups").startswith(
+        f"{len(d['fields'])} 列没有归进任何族：")
+    assert f"## 一句话" in om.render_manual(om.manual_skeleton(d), d)
     script = ovc.build_profile_script(d)
     ovc.ensure_readonly(script)
     ovc.render_script_sql(script)

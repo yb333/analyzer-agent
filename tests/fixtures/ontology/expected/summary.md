@@ -25,6 +25,13 @@
 - 出现在关联条件里的列：cust_id, region_id
 - 按类型族：number 100 · char1 14 · string 13 · date 4 · datetime 1
 - 常量/变量列：data_date=TO_DATE('${P_CYCLE_ID}', 'YYYYMMDD') · etl_cycle='${P_CYCLE_ID}' · etl_time=CURRENT_TIMESTAMP · data_src='DWS_EDW' · del_flag='0'
+- 表达式模板相同的列 6 组、共 109 列（同一个模板换参数；只是事实，怎么归族由你判断）：
+  - T01：24 列，例 dep_avg_cur（`--stage inspect --template T01`）
+  - T02：24 列，例 dep_bal_cur（`--stage inspect --template T02`）
+  - T03：24 列，例 dep_cnt_cur（`--stage inspect --template T03`）
+  - T04：24 列，例 dep_txn_cur（`--stage inspect --template T04`）
+  - T05：7 列，例 is_hold_dep_12m（`--stage inspect --template T05`）
+  - T06：6 列，例 is_hold_dep（`--stage inspect --template T06`）
 
 ## 键与约束（事实）
 - DDL 主键：cust_id, data_date｜唯一键：(cert_no, data_date)｜非空列：cust_id, data_date, region_id
@@ -44,20 +51,7 @@
 - 称主键/唯一的质量规则 DQ_0001 客户资产主键唯一性检查：`SELECT cust_id, data_date FROM dws.dwb_cust_asset_d GROUP BY cust_id, data_date HAVING COUNT(*) > 1`（是哪几列由你读）
 - 称主键/唯一的质量规则 DQ_0002 证件号唯一性检查：`SELECT cert_no, data_date FROM dws.dwb_cust_asset_d WHERE data_date = '20261218' GROUP BY cert_no, data_date HAVING COUNT(*) > 1`（是哪几列由你读）
 - 列名形态线索：度量 99 · 标志 13 · 标识 4 · 时间 4 · 技术 4 · 描述 3 · 分类 3 · 无 2
-- 族候选 8 个（同源 / 同形 / 同名形态至少两条成立的聚在一起）：
-  - G01：24 列，同源+同形+同名形态，固定词 avg，变化轴 bon、dep、fnd、ins、loa、wea × 当期、近1月、近12月、近3月，例 dep_avg_cur
-  - G02：24 列，同源+同形+同名形态，固定词 bal，变化轴 bon、dep、fnd、ins、loa、wea × 当期、近1月、近12月、近3月，例 dep_bal_cur
-  - G03：24 列，同源+同形+同名形态，固定词 cnt，变化轴 bon、dep、fnd、ins、loa、wea × 当期、近1月、近12月、近3月，例 dep_cnt_cur
-  - G04：24 列，同源+同形+同名形态，固定词 txn，变化轴 bon、dep、fnd、ins、loa、wea × 当期、近1月、近12月、近3月，例 dep_txn_cur
-  - G05：6 列，同源+同形+同名形态，固定词 is、hold，变化轴 bon、dep、fnd、ins、loa、wea，例 is_hold_dep
-  - G06：6 列，同源+同形+同名形态，固定词 is、hold、12m，变化轴 bon、dep、fnd、ins、loa、wea，例 is_hold_dep_12m
-  - G07：4 列，同源+同形，固定词 无，变化轴 —，例 cust_name
-  - G08：2 列，同源+同名形态，固定词 region，变化轴 lvl、name，例 region_name
 
 ## 数据检查
 - 还没有记录数据检查：以上全部只是静态证据
 
-## 下一步
-- 看列清单（可按来源表、加工类型、全链路、用法筛）：`--stage fields --from ods_cust --usage join`；加 `--json` 拿原始记录
-- 看单列全部证据：`--stage inspect --field F012`；看族候选成员：`--stage inspect --family G01`；看某一步：`--stage inspect --step step_1`
-- 读得差不多就写说明书：把 manual_skeleton.json 另存为 manual.json，按 `--stage schema` 填五个要素，每条信息带依据；写完 `--stage validate`

@@ -2,208 +2,154 @@
 name: dws-asset-ontology
 description: |-
   资产本体技能：回答「这个数据资产是什么」，端到端产出资产说明书 asset_manual.md——说清一行是什么、
-  怎么取数、每列是什么（按族）、度量口径、有哪些矛盾，每条信息带依据与确认程度，并用数据验证。
+  怎么取数、每列是什么（按族）、度量口径、有哪些矛盾，每条信息带依据，并用数据验证。
   输入是逆向技能 /analyze 留在资产目录里的知识草稿；没有就先调 /analyze（本技能负责到底）。
-  模型是分析师：读草稿里的事实、自己判断、自己写 SQL 查数据；工具只组卷、记账、守形式，不解析 SQL。
+  模型是分析师：读草稿里的事实、自己判断、自己写 SQL 用 dbkit 查数据；工具只组卷、记账、提醒，不解析 SQL。
   触发——用户说：本体、语义、这个资产是什么、一行是什么、资产说明书、语义说明书、给本体或语义层用。
 ---
 
 # 资产本体技能（dws-asset-ontology）
 
-## 它做什么
+对一张资产回答"**它是什么**"，写成一份**资产说明书** `asset_manual.md`：一行是什么、怎么取数、每一列
+是什么意思（按族）、度量怎么算、哪里有矛盾。给人看，也给别的模型看——终极用法是别的模型拿着它，
+把用户的问题换成 SQL 去答问。
 
-对一张资产回答"**它是什么**"，写成一份**资产说明书**——不是"怎么加工的"（那是逆向技能
-`dws-pipeline-analyzer` 的过程视角），而是给人和别的模型看的一页说明书：一行是什么、怎么取数、
-每一列是什么意思（按族）、度量怎么算、哪里有矛盾。终极用法：别的模型拿着它，就能把用户的问题
-换成 SQL 去查数、答问。
+## 分工（先读这一节）
 
-说明书落在资产目录根，与过程视角的 `asset_report.html` 并列：`asset_manual.md`（给人读）和
-`asset_manual.json`（结构化全量内容，给模型读）。
+- **引擎**（逆向技能的脚本）把制品解析成事实，落成 `{资产目录}/_internal/knowledge_draft.json`，
+  叫**知识草稿**。它负责追（血缘、关联）和拼（DDL、调度、质量规则）。引擎是单一真相。
+- **你**读懂这些事实，解释它们的含义；有疑问就自己写 SQL 去查数据。判断归你。
+- **工具**只做四件事：把草稿里的事实拼到每一列上给你看；起草一份基础画像 SQL；给你做的每次检查
+  记账并算真假；给说明书提提醒、渲染。**工具不解析 SQL，也不拦你出稿。**
 
-## 分工的逻辑（先读这一节）
+事实从知识草稿来，判断归你。草稿缺的事实是引擎的事，不要自己去读 SQL 原文重新解析。
 
-一张资产的真相分三层：
+## 三步走
 
-- **引擎**（逆向技能的脚本）把制品解析成事实：每列从哪来、怎么加工、在哪一步定义、谁和谁关联、
-  DDL 声明了什么、调度怎么配、质量规则是什么。它负责**追**（血缘、关联）和**拼**（跨制品的事实），
-  落成一份 `{资产目录}/_internal/knowledge_draft.json`，叫**知识草稿**。引擎是单一真相。
-- **模型**（你）读懂这些事实，解释它们的含义：这一行到底是什么、每列是什么角色、哪些列是一族、
-  度量口径是什么；有疑问就自己写 SQL 去查数据。判断归你。
-- **本技能的工具**只做四件事：从知识草稿里选取、拼接到每一列上，渲染给你看（概要、列清单、单列
-  探查）；起草一份可选的基础画像 SQL（纯统计）；给你做的每次数据检查记账、按原始数字判主张；
-  说明书的形式校验与渲染。**工具不解析 SQL**——草稿里缺的事实由引擎补，任务层不从原文自己拆。
+### 第 0 步：拿到资产目录
 
-所以本技能**只读知识草稿，不碰制品，不解析 SQL**。知识草稿只承载确定性的内容（引擎追到、拼到的，
-以及 DDL 里声明的）；需要查数据才能知道的事，放在这里由你做（数据探索）。
-
-## 端到端过程
-
-你只被触发一次，负责到底。七步：
-
-### 第 0 步：找到资产目录（没有就先跑 /analyze）
-
-资产目录 = 逆向技能 `/analyze` 打印的「输出目录」（交付物在根，`_internal/knowledge_draft.json` 在内）。
-
-- 用户已经给过资产目录、且里面有知识草稿 → 直接用。
-- 没有 → 先调逆向技能：
-  ```bash
-  python {dws-pipeline-analyzer 技能目录}/run.py analyze --input {制品目录} --output ./output/
-  ```
-  从它的 stdout 读 `输出目录: …` 这一行，那就是 `{资产目录}`。
-- 资产目录在但没有草稿、或草稿不合形 → 本技能会以退出码 2 报错并给出上面这条命令；照做，
-  不要自己拼草稿。
-
-之后每一步都是：
+资产目录 = 逆向技能 `/analyze` 打印的「输出目录」。用户给过就用；没有就先调：
 
 ```bash
-python {skill_dir}/run.py --asset-dir {资产目录} [--stage …]
+python {dws-pipeline-analyzer 技能目录}/run.py analyze --input {制品目录} --output ./output/
 ```
 
-本技能写两处：`{资产目录}/_internal/ontology/`（过程件）和 `{资产目录}/asset_manual.md|.json`
-（说明书）。**知识草稿只读**——记了多少笔检查，它一个字节不变。
+从它的输出里读 `输出目录: …` 那一行。之后每条命令都是
+`python {skill_dir}/run.py --asset-dir {资产目录} --stage …`。每个阶段做完，工具都会打印**下一步**。
 
-### 第 1 步：准备（工具）
+### 第 1 步：读
 
 ```bash
-python {skill_dir}/run.py --asset-dir {资产目录}            # 等于 --stage prepare
+python {skill_dir}/run.py --asset-dir {资产目录}                               # 概要 + 空骨架 + profile.sql，下一步也印出来
+python {skill_dir}/run.py --asset-dir {资产目录} --stage fields --from ods_cust --usage join   # 筛列
+python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F012                    # 单列 / --template T02 / --step step_1
 ```
-
-落 `_internal/ontology/summary.md`（概要，同时打到 stdout）、`manual_skeleton.json`（空说明书骨架）、
-`profile.sql`（可选的基础画像）。读一遍 stdout 的概要：事实在前（资产、步骤与取数事实、列的构成、
-键与约束、关联），**工具线索**在后。
-
-### 第 2 步：读证据（模型）
-
-概要是入口。哪里要看细，用：
-
-```bash
-python {skill_dir}/run.py --asset-dir {资产目录} --stage fields [--from 表名] [--transform aggregate] [--lineage pass_through] [--usage join] [--hint measure] [--search 关键字] [--expressions] [--json]
-python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F012 | --family G01 | --step step_1 | --search 关键字
-```
-
-`fields` 筛列（条件之间是与的关系），`inspect` 看单列的全部证据（类型注释、DDL 声明、全链路、
-定义步骤、表达式原文、血缘链、物理来源、用法、所在的关联）、某个族候选的成员、某一步的事实。
 
 读的时候带着这些问题：
 
-- **全链路**：`pass_through` 是全链路直取（含义不在这个资产里定义，是借来的，顺着物理来源看上游）；
-  `derived` 是有加工（含义在这里定义，`defined_at` 告诉你在哪一步）；`constant` 是常量/批次变量
-  （多半是技术列）；`unknown` 是只在制品包登记、SQL 里没找到。
-- **族候选**（`G01…`）只是线索：工具把"同来源表、同表达式签名、同命名形态"的列聚在一起，给出固定词
-  和变化轴。核对过的照用（成员列照抄），也可以自己把几列归成一族。
-- **身份候选**：被 DDL 主键/唯一键、GROUP BY 点名的列；行类型线索（对象当前态 / 事件 / 观测）。
-- **质量规则的 SQL 原文**以文本给出：称"主键/唯一"的规则是哪几列，由你读。
+- **全链路**：`pass_through` 是全链路直取（含义是借来的，看上游）；`derived` 是有加工（含义在这里定义，
+  `defined_at` 指明在哪一步）；`constant` 是常量/批次变量；`unknown` 是只在制品包登记。
+- **表达式模板相同的列**（T01…）只是一条事实：这些列的表达式是同一个模板换参数。它们是不是一族、
+  叫什么，由你判断——可以把一组照用，也可以拆开，也可以自己把别的列归成一族。
+- **身份候选、行类型线索**只是线索；称"主键/唯一"的质量规则是哪几列，读它的 SQL 原文。
 
-### 第 3 步：写说明书（模型）
+### 第 2 步：写 manual.json
 
 ```bash
-python {skill_dir}/run.py --stage schema      # 结构说明（不用带 --asset-dir）
+python {skill_dir}/run.py --stage schema      # 结构说明 + 怎么记检查（不用带 --asset-dir）
 ```
 
-把 `manual_skeleton.json` 另存为 `_internal/ontology/manual.json`，按结构说明填五个要素，**每条信息带
-evidence（依据）和 confirmation（确认程度）**：
-
-| 块 | 写什么 |
-|---|---|
-| `row` 一行是什么 | 一句话、关于谁、类型（object/event/observation/unknown）、粒度键、时间口径、更新频率 |
-| `access_rules` 取数规则 | 必带条件及原因、分区列与取最新方法、数据范围与新鲜度、计数和加总的注意点 |
-| `catalog` 列目录 | 按族：业务名、同义说法、含义、角色、成员列、变化轴、单位、空值含义。**每一列恰好属于一个族**（技术列单独成族，role=technical） |
-| `metrics` 度量口径 | 度量（定义、算法模板、过滤、时间窗、能否加总、单位）、枚举（取值、依据）、分类规则 |
-| `conflicts` 矛盾 | **只有矛盾**才放进来，每条带依据。没有就留空数组 |
-
-可选的 `background`：建设背景、设计思路这类资料，格式不限；能读就读，记下用在了哪条信息上，
-读不了就标 `readable: false`、不采用。/analyze 精修写的 `_internal/knowledge_ai.md` 是另一个视角的
-**假设**，不是证据，只能当背景。
-
-确认程度三档：`proposal` 提议 / `static` 静态坐实（草稿里的事实足以支撑）/ `data` 数据坐实
-（必须有工具判过、结论成立的检查记录）。族只能写 proposal/static；行、度量、枚举可以升到 data。
-**没有"待确认清单"**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才进 `conflicts`。
-
-逐列明细不用你写：校验和渲染时工具按族归属从草稿里补上（类型、全链路、来源、表达式、DDL、画像）。
-
-### 第 4 步：第一轮形式校验（工具）
+把 `_internal/ontology/manual_skeleton.json` 另存为 `_internal/ontology/manual.json`，照结构说明填五个
+要素：`row` 一行是什么、`access_rules` 取数规则、`catalog` 列目录（按族，**每一列恰好属于一个族**，
+技术列单独成族）、`metrics` 度量口径、`conflicts` 矛盾。每条信息写上依据 `evidence` 和确认程度
+`confirmation`：`static`（从草稿里的事实得出）或 `data`（数据验证过，要在 evidence 里写检查编号，如 C003）。
 
 ```bash
-python {skill_dir}/run.py --asset-dir {资产目录} --stage validate
+python {skill_dir}/run.py --asset-dir {资产目录} --stage check      # 列出缺口和提醒
+python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 asset_manual.md（随时能出）
 ```
 
-逐条报错（带定位）。常见的退回原因见下文"形式校验会退回什么"。改到 0 错误。
+**没有待确认清单**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才写进 `conflicts`，
+每条带依据。背景资料（建设背景、设计思路）能读就读，记在 `background` 里用在了哪条信息上。
 
-### 第 5 步：数据验证（模型写 SQL，工具记账）
+### 第 3 步：查数据（必做）
 
-**数据验证必须做**。没查过数据的说明书只能是草稿。本技能不连库：你经库访问能力执行 SQL，
-把结果如实记下来。两类：
+用 **dbkit** 执行 SQL。没查过数据的说明书停在「草稿」。
 
-- **可选的基础画像**：`profile.sql` 只有行数和每列的非空数/去重数/最小最大，纯统计。跑完把结果记成
-  两笔：S001 记 `row_count`，其余并成一笔 `profile`。
-- **你自己决定的检查**：整理到哪里起了疑问，就自己写 SQL。至少做所声明粒度键的唯一性检查；
-  度量按定义重算一遍（`recompute`）；枚举看实际取值（`values`）；必带属性查非空（`not_null`）；
-  借来的编码查引用完整性（`ref_integrity`）。
+1. **先跑基础画像**：`_internal/ontology/profile.sql` 只有行数和各列的非空数/去重数/最小最大。
+   逐条执行，把全部结果存进一个文件（每条语句一张表，表之间空一行），记下：
+   ```bash
+   python {skill_dir}/run.py --asset-dir {资产目录} --stage log-profile --result-file profile.txt
+   ```
+2. **再查你自己的疑问**：写 SQL，让结果返回一行数字，再写一句能判真假的主张（列名就是结果别名）。
+   至少对粒度键做一笔唯一性检查——状态升到「已验证」就看它：
+   ```bash
+   python {skill_dir}/run.py --asset-dir {资产目录} --stage log --kind 唯一性 --fields cust_id,data_date --claim "key_cnt = row_cnt" --purpose "每个客户每个日期一行吗" --sql "SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d)) AS key_cnt, (SELECT COUNT(*) FROM dws.dwb_cust_asset_d) AS row_cnt" --result-file r1.txt
+   ```
+   工具按结果把主张算成成立 / 不成立 / 判不了。其他常见写法：非空 `null_cnt = 0`、按定义重算
+   `diff_cnt = 0`、实际取值 `v in ('个人', '企业')`、引用完整性 `orphan_cnt = 0`。
+3. **回头改说明书**：成立的检查，在对应信息的 evidence 里写它的编号、confirmation 改成 `data`；
+   不成立的，改说明书，或把矛盾写进 `conflicts`。粒度键被否证就改 `row.grain_fields`。
+   然后 `--stage check`、`--stage render`。
 
-```bash
-python {skill_dir}/run.py --asset-dir {资产目录} --stage checks       # 检查类型与结果列别名的约定
-python {skill_dir}/run.py --asset-dir {资产目录} --stage log --check unique --fields F001,F128 --purpose "客户+日期是否唯一" --sql "SELECT … AS key_cnt …" --result-file result.txt
-python {skill_dir}/run.py --asset-dir {资产目录} --stage report        # 重判全部记录，出 verification_report.md
+最后向用户汇报：说明书路径、状态、一句话结论（这个资产是什么）、做了哪些检查、有哪些矛盾。
+用大白话，拿具体的列举例。
+
+## manual.json 长什么样（节选）
+
+```json
+{
+  "schema_version": "2.0",
+  "asset": "DWB_CUST_ASSET_D",
+  "row": {
+    "one_sentence": "每个客户在每个数据日期一行，汇总其各产品的余额、账户数与持有情况",
+    "subject": "客户", "kind": "observation",
+    "grain_fields": ["F001", "F128"],
+    "time_basis": "按日快照", "update_frequency": "每日",
+    "evidence": ["DDL 主键 (cust_id, data_date)", "C001：客户+日期唯一性成立"],
+    "confirmation": "data"
+  },
+  "access_rules": {
+    "must_filters": [{"condition": "data_date = '<数据日期>'", "why": "按日分区，取数必须限定数据日期",
+                      "fields": ["F128"], "evidence": ["DDL：PARTITION BY RANGE (data_date)"]}],
+    "partition": {"column": "F128", "how_to_pick_latest": "取 data_date 的最大值", "data_range": "", "evidence": []},
+    "freshness": "", "counting_notes": "一行是客户 × 日；按客户计数先按 cust_id 去重", "evidence": []
+  },
+  "catalog": {"groups": [
+    {"id": "P01", "name": "键与数据日期", "aliases": [], "meaning": "客户 + 数据日期唯一确定一行", "role": "identity",
+     "fields": ["F001", "F128"], "axis": "", "unit": "", "nullable_meaning": "", "evidence": ["DDL 主键"], "confirmation": "static"},
+    {"id": "P04", "name": "各产品余额", "aliases": [], "meaning": "按产品 × 统计口径汇总的账户余额", "role": "measure",
+     "fields": ["F011", "F012"], "axis": "产品 × 时间口径", "unit": "元", "nullable_meaning": "", "evidence": ["同一个表达式模板换参数"], "confirmation": "static"}
+  ]},
+  "metrics": {
+    "measures": [{"name": "各产品余额", "group": "P04", "fields": ["F011"], "definition": "按产品 × 统计口径汇总的账户余额",
+                  "template": "SUM(CASE WHEN … THEN t.balance ELSE 0 END)", "additive": "同一客户各时间口径不可加",
+                  "unit": "元", "evidence": ["表达式原文"], "confirmation": "static"}],
+    "enums": [{"field": "F005", "name": "客户类型名称", "values": [{"value": "个人", "label": "个人"}, {"value": "企业", "label": "企业"}],
+               "evidence": ["表达式里的 CASE 字面量"], "confirmation": "static"}],
+    "rules": []
+  },
+  "conflicts": []
+}
 ```
 
-工具不看 SQL 怎么写，只按检查类型认结果列的**别名**，从原始数字判主张成不成立。每记一笔都会打印
-结论和必验门的状态。读 `verification_report.md`：成立的，把对应信息的 confirmation 升到 `data`
-（evidence 里写上检查编号）；不成立的，不是改检查，是**回头修正说明书**——说明书写错了就改，
-数据和逻辑对不上就写进 `conflicts`。
+## 工具只守两条底线，其余只提醒
 
-### 第 6 步：终轮校验与渲染（工具）
+- **列要全**：没归进任何族的列是**缺口**，`--stage check` 会全量列出。
+- **查没查数据要如实**：「已验证」要求你声明的粒度键恰好被一笔成立的检查验证过；写了 `data` 的信息
+  要引用一笔有结论的检查（成立或不成立都算——否证也是验证）。
 
-```bash
-python {skill_dir}/run.py --asset-dir {资产目录} --stage validate      # 状态：draft / verified
-python {skill_dir}/run.py --asset-dir {资产目录} --stage render [--round N]
-```
-
-出 `{资产目录}/asset_manual.md` 与 `asset_manual.json`。状态升到 **verified** 的条件：形式校验通过、
-有行数记录、所声明的粒度键做过唯一性检查且成立。
-
-### 第 7 步：汇报（模型）
-
-向用户汇报：说明书路径、状态（草稿/已验证）、一句话结论（这个资产是什么）、做了哪些数据检查
-（成立的 / 不成立的）、有哪些矛盾。用大白话，拿具体的列举例。
+其余都只是**提醒**，写在说明书抬头，不影响出稿：用词不在建议范围、枚举取值在表达式原文和记下的实际
+取值里都找不到、必带条件没提到所列的列、没写依据、矛盾没带依据。
 
 ## DDL 没有声明主键、唯一键时怎么办
 
-这是常态：很多表的主键、唯一键在 DDL 里不会显式指定。粒度和身份靠这几样定，**由数据验证兜底**：
-
-1. **质量规则**：称"主键/唯一"的规则，读它的 SQL 原文看是哪几列（概要里以文本给出）。
-2. **GROUP BY**：写最终表那一步的分组列，通常就是粒度键（跟着带出的函数依赖属性不构成身份）。
-3. **MERGE ON**：MERGE 写入的 ON 条件里的列就是身份（`--stage inspect --step {该步}`，写入那一行
-   带着条件原文）。
-4. **写入形态**：分区覆写 + 粒度键里有时间列 → 观测；MERGE 不留历史 → 对象当前态；追加写入 → 事件。
-5. **数据验证**：对候选粒度键做 `unique` 检查。成立才能写 `data`，才能升到已验证。
-
-草稿里没有 DDL 时，概要会明说"未提供 DDL：主键、唯一键、分区、字段类型都以制品包登记和质量规则为准"。
-不要自己去猜 DDL。
-
-## 形式校验会退回什么
-
-| 规则 | 退回的意思 |
-|---|---|
-| 形状 | 必填项没写、枚举取值不对、族编号重复 |
-| 守恒 | 某一列没归进任何族，或同时归进了两个族 |
-| 引用完整 | F 编号不存在；度量的列不在它所属的族里；asset 名不对 |
-| 等级不可升 | 写了 `data` 但没有工具判过、结论成立的检查记录；写了 `human`（定案由人，不开放） |
-| 名实 | 枚举取值在这些列的表达式原文和数据检查记下的实际取值里都找不到；必带条件的原文里没出现所列的列；分区列不是 DDL 声明的分区列 |
-| 状态停在草稿 | 必验门没齐：没有行数记录，或所声明的粒度键没做唯一性检查 / 唯一性被数据否证 |
-
-## 硬规则
-
-- 事实从知识草稿来：不自己解析 SQL / DDL，不读制品目录，不从原文拆东西。草稿里缺什么，是引擎的事。
-- 不改写知识草稿；本技能的可变状态只在 `_internal/ontology/`（`manual.json`、`data_log.jsonl`、
-  `data_evidence.json`、`verification_report.md` 等）。
-- 数据验证必须做；没实际执行过、没有检查记录，不得填结果或写 `data`。结果如实记，不挑好的记。
-- 确认程度不能自己升：`data` 只能来自工具判过、结论成立的检查记录。`human` 不由模型写。
-- 每一列恰好属于一个族，技术列也要归族。
-- 只有矛盾才提醒：`conflicts` 里只放事实之间对不上的地方，每条带依据。
-- 退出码：0 成功 / 1 形式校验不过或探查无结果 / 2 参数错误（含资产目录下没有知识草稿、检查记录不合约）。
+这是常态。粒度和身份靠这几样定，由数据验证兜底：质量规则里称"主键/唯一"的（读 SQL 原文）、写最终表
+那一步的 GROUP BY、MERGE 写入的 ON 条件（`--stage inspect --step {该步}`）、写入形态（分区覆写 + 粒度键
+含时间列 → 观测；MERGE → 对象当前态；追加 → 事件）。草稿里没有 DDL 时概要会明说，不要自己猜。
 
 ## 移植说明
 
 本技能**零第三方依赖**（只靠 Python 标准库），与逆向技能各自独立安装；两者之间只有知识草稿这一个文件。
 放到目标平台的技能目录即可（如 `.agents/skills/dws-asset-ontology/`、`.dsh/skills/`，只扫一层，不要嵌套）。
-不依赖斜杠命令。
+不依赖斜杠命令。退出码：0 成功 / 1 读不了说明书或探查无结果 / 2 参数错误。

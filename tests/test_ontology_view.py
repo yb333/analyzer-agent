@@ -4,7 +4,7 @@
     加载契约   草稿缺失/不合形 → DraftError（带 /analyze 的命令）；草稿只读；数据证据在 side-car
     概要       事实在前（资产、步骤、列的构成、键与约束、关联），线索在后，且标明仅供参考
     列清单/探查 按条件筛列、单列全部证据、族候选成员、某一步的事实
-    线索       族候选（来源表 × 签名 × 命名形态）、角色线索、身份候选、行类型线索
+    线索       表达式模板相同的列、角色线索、身份候选、行类型线索
 
 运行:
     pytest tests/test_ontology_view.py -v
@@ -28,7 +28,7 @@ sys.path.insert(0, str(ONT_FIX))
 import ontology_view as ov  # noqa: E402
 from _golden import make_asset_dir  # noqa: E402
 
-EMPTY_EVIDENCE = {"checks": [], "rows": None, "fields": {}, "errors": []}
+EMPTY_EVIDENCE = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
 
 
 @pytest.fixture(scope="module")
@@ -51,7 +51,7 @@ class TestLoadContract:
 
     def test_dossier_shape(self, dossier):
         assert set(dossier) == {"schema_version", "provenance", "asset", "fields", "relations", "constraints",
-                                "families", "skeleton", "data_evidence"}
+                                "templates", "skeleton", "data_evidence"}
         assert dossier["schema_version"] == "dossier/1"
         assert dossier["asset"]["name"] == "DWB_CUST_ASSET_D" and dossier["asset"]["target_full"] == "dws.dwb_cust_asset_d"
         assert len(dossier["fields"]) == 132 and dossier["fields"][0]["id"] == "F001"
@@ -149,16 +149,20 @@ class TestFactsComeFromTheDraft:
         assert names(sk["reference_field_ids"]) == ["cust_id", "region_id"]
         assert names(sk["partition_field_ids"]) == ["data_date"] and sk["merge_steps"] == []
 
-    def test_family_candidates(self, dossier):
-        fams = {f["id"]: f for f in dossier["families"]}
-        assert len(fams) == 8 and fams["G02"]["member_ids"][:2] == ["F011", "F012"]
-        assert fams["G02"]["basis"] == ["same_origin", "same_shape", "same_naming"]
-        assert "1:bal" in fams["G02"]["fixed_tokens"] and fams["G02"]["confirmed"] is True
-        assert [x["label"] for x in fams["G02"]["axis"]] == ["bon、dep、fnd、ins、loa、wea", "当期、近1月、近12月、近3月"]
-        assert fams["G07"]["basis"] == ["same_origin", "same_shape"] and fams["G07"]["axis"] == []
-        # 候选只是线索：这里 8 个候选互不重叠，共 114 列；其余 18 列由模型自己归组
-        all_members = [i for f in dossier["families"] for i in f["member_ids"]]
-        assert len(all_members) == len(set(all_members)) == 114
+    def test_templates_are_a_fact_not_families(self, dossier):
+        """「表达式模板相同的列」只看引擎给的签名：不拿同源当理由，不给族下结论。"""
+        tpls = {t["id"]: t for t in dossier["templates"]}
+        assert [(t["id"], len(t["member_ids"]), t["example_member"]) for t in dossier["templates"]] == [
+            ("T01", 24, "dep_avg_cur"), ("T02", 24, "dep_bal_cur"), ("T03", 24, "dep_cnt_cur"),
+            ("T04", 24, "dep_txn_cur"), ("T05", 7, "is_hold_dep_12m"), ("T06", 6, "is_hold_dep")]
+        assert tpls["T02"]["member_ids"][:2] == ["F011", "F012"] and tpls["T02"]["origin_tables"] == ["ods.ods_acct_balance_di"]
+        assert tpls["T02"]["example"].startswith("SUM(CASE WHEN t.stat_cycle = 'CUR' AND t.prod_code = 'DEP' THEN t.balance ELSE 0 END)")
+        # 同一个模板不等于一族：12 月持有标志和是否风险客户表达式同构，照实放在一起，怎么归由模型定
+        assert "F120" in tpls["T05"]["member_ids"] and len(tpls["T05"]["member_ids"]) == 7
+        # 单列直取（col）、单列外包一个函数（max(col)）这类谁都一样的模板不列
+        assert not any(f["id"] in all_members for f in dossier["fields"]
+                       for all_members in [[i for t in dossier["templates"] for i in t["member_ids"]]]
+                       if f["name"] in ("cust_id", "cust_name", "region_name", "data_src"))
 
     def test_naming_and_type_hints(self):
         hint = ov.naming_role_hint
@@ -177,7 +181,7 @@ class TestSummary:
     def test_facts_first_then_hints(self, dossier):
         md = ov.render_dossier(dossier)
         heads = ["## 资产（事实）", "## 步骤与取数事实", "## 列的构成（事实）", "## 键与约束（事实）",
-                 "## 关联（事实：主查询、CTE、子查询里的全部关联）", "## 工具线索（仅供参考", "## 数据检查", "## 下一步"]
+                 "## 关联（事实：主查询、CTE、子查询里的全部关联）", "## 工具线索（仅供参考", "## 数据检查"]
         pos = [md.index(h) for h in heads]
         assert pos == sorted(pos) and md.count("\n") <= 300
         hints = md[md.index("## 工具线索"):md.index("## 数据检查")]
@@ -189,10 +193,14 @@ class TestSummary:
         assert "- 全链路直取的列（含义不在本资产定义，是借来的）：cust_id, region_id, region_name, region_lvl" in md
         assert "- DDL 主键：cust_id, data_date｜唯一键：(cert_no, data_date)｜非空列：cust_id, data_date, region_id" in md
         assert "- 还没有记录数据检查：以上全部只是静态证据" in md
+        assert "- 表达式模板相同的列 6 组、共 109 列" in md and "T02：24 列，例 dep_bal_cur" in md
+        assert "族候选" not in md and "同源" not in md.split("## 工具线索")[1]
 
     def test_recorded_checks_and_truncation(self, dossier):
-        dossier["data_evidence"] = {**EMPTY_EVIDENCE, "checks": [{"id": "C001"}, {"id": "C002"}], "rows": 400}
-        assert "- 已记录 2 笔检查，行数 400——明细见 `verification_report.md`" in ov.render_dossier(dossier)
+        dossier["data_evidence"] = {**EMPTY_EVIDENCE, "checks": [{"id": "C001", "holds": True}, {"id": "C002", "holds": False}],
+                                    "rows": 400}
+        assert "- 已记录 2 笔检查（成立 1｜不成立 1｜其余只留证或判不了），行数 400——明细见 `verification_report.md`" \
+            in ov.render_dossier(dossier)
         short = ov.render_dossier(dossier, max_lines=20)
         assert "概要超长已截断" in short and short.count("\n") <= 20
 
@@ -220,6 +228,8 @@ class TestFieldListing:
         assert ov.filter_columns(dossier, from_table="no_such_table") == []
         assert names(ov.filter_columns(dossier, lineage="constant", hint="technical")) == [
             "etl_cycle", "etl_time", "data_src", "del_flag"]
+        assert len(ov.filter_columns(dossier, template="T02")) == 24
+        assert len(ov.filter_columns(dossier, template="T05", lineage="derived")) == 7
 
     def test_render_columns(self, dossier):
         rows = ov.filter_columns(dossier, usage="join")
@@ -230,24 +240,30 @@ class TestFieldListing:
         truncated = ov.render_columns(dossier["fields"], limit=5)
         assert "另有 127 列未列出" in truncated
 
-    def test_inspect_family_field_step_search(self, dossier):
-        fam = ov.inspect_dossier(dossier, family="G02")
-        assert fam.startswith("# 族候选 G02（24 列）——仅供参考") and "dep_bal_cur" in fam
+    def test_inspect_template_field_step_search(self, dossier):
+        tpl = ov.inspect_dossier(dossier, template="T02")
+        assert tpl.startswith("# 模板 T02（24 列）——这些列的表达式是同一个模板换参数") and "dep_bal_cur" in tpl
+        assert "- 族怎么归、这一组叫什么，由你判断" in tpl
         fld = ov.inspect_dossier(dossier, field="F123")
         assert fld.startswith("# 字段 F123：bal_rank_in_region") and "PARTITION BY" in fld
-        assert "- 列名线索（仅供参考）：无｜族候选：不在任何族里" in fld
+        assert "- 列名线索（仅供参考）：无｜表达式模板相同的组：无" in fld
         by_name = ov.inspect_dossier(dossier, field="cust_lvl")
         assert "- 全链路：有加工｜加工类型：pivot｜加工发生在 step_2" in by_name
         assert "- 表达式（step_2）：`CASE WHEN SUM(" in by_name
-        assert "族候选：不在任何族里" in by_name
+        assert "表达式模板相同的组：无" in by_name
+        risk = ov.inspect_dossier(dossier, field="is_risk_cust")
+        assert "表达式模板相同的组：T05" in risk
         step = ov.inspect_dossier(dossier, step="step_2")
         assert step.startswith("# 步骤 step_2：dws.dwb_cust_asset_d（目标表）")
         assert "- 分组：t.cust_id、t.region_id、r.region_name、r.region_lvl" in step
         assert "  - [main] INNER JOIN：dws.tmp_cust_asset_detail.region_id = ods.dim_region.region_id" in step
         hits = ov.inspect_dossier(dossier, search="hold")
         assert "is_hold_dep" in hits and "字段清单（筛出 12 列" in hits
-        for bad in ({"family": "G99"}, {"field": "F999"}, {"step": "step_9"}):
+        for bad in ({"template": "T99"}, {"field": "F999"}, {"step": "step_9"}):
             assert ov.inspect_dossier(dossier, **bad).startswith("未找到")
+
+    def test_find_template(self, dossier):
+        assert ov.find_template(dossier, "t02")["id"] == "T02" and ov.find_template(dossier, "T99") is None
 
     def test_find_column(self, dossier):
         assert ov.find_column(dossier, "f001")["name"] == "cust_id"

@@ -4,11 +4,12 @@
 
 模拟的是真实分工：
     /analyze（引擎）落下知识草稿 → 本体技能读草稿出概要（ontology_view）→
-    模型写说明书（_reference_manual）→ 跑可选的基础画像并记账 →
-    模型按自己的疑问写 SQL 去查并逐笔记账（_sqlite_sim.MODEL_CHECKS）→ 工具判主张 →
+    模型写说明书（_reference_manual）→ 跑基础画像并记账 →
+    模型按自己的疑问写 SQL 和主张去查并逐笔记账（_sqlite_sim.MODEL_CHECKS）→ 工具算真假 →
     模型修订说明书 → 渲染
 
 产出（expected/ 之下，时间戳已归一化）：
+    schema.md                           说明书的结构说明 + 怎么记检查（打给模型看的文档）
     summary.md / profile.sql           本体技能的准备产物
     asset_manual.static.md             静态版渲染的说明书（草稿）
     verification_report.md             数据检查报告
@@ -19,6 +20,7 @@
 
 import contextlib
 import io
+import json
 import re
 import sys
 import tempfile
@@ -53,13 +55,8 @@ def make_asset_dir(root=None) -> Path:
     knowledge.get("meta", {}).pop("_timings", None)       # 与 analyze 落盘时一致
     knowledge["meta"]["analysis_time"] = "2026-01-01 00:00:00"
     (internal / "knowledge_draft.json").write_text(
-        json_dumps(knowledge), encoding="utf-8")
+        json.dumps(knowledge, ensure_ascii=False, indent=2), encoding="utf-8")
     return asset_dir
-
-
-def json_dumps(obj) -> str:
-    import json
-    return json.dumps(obj, ensure_ascii=False, indent=2)
 
 
 def build_dossier(asset_dir: Path) -> dict:
@@ -68,24 +65,15 @@ def build_dossier(asset_dir: Path) -> dict:
 
 
 def log_all_checks(dossier: dict, con) -> list:
-    """像模型一样把做过的检查逐笔记账，返回记录条目列表（数据证据随之回填）。
-
-    先记账可选的基础画像（S001 记 row_count，其余 7 条并成一笔 profile），再记模型自己决定的检查。
-    """
-    work = Path(tempfile.mkdtemp(prefix="ont_log_"))
+    """像模型一样：先跑基础画像并记账，再把自己的检查逐笔记账；返回记录条目列表（数据证据随之回填）。"""
     script = ovc.build_profile_script(dossier)
-    sql_path = work / "profile.sql"
-    sql_path.write_text(ovc.render_script_sql(script), encoding="utf-8")
-    tables = run_sql_text(con, sql_path.read_text(encoding="utf-8"))
-    entries = [ovc.make_check(dossier, "row_count", [], "范围内的总行数（基础画像脚本 S001）",
-                              script["statements"][0]["sql"], [tables["S001"]])]
-    entries.append(ovc.make_check(
-        dossier, "profile", [], "全列基础画像（基础画像脚本 S002 起，共 7 条）",
-        "（见 profile.sql）", [tables[k] for k in sorted(tables) if k != "S001"]))
+    sql = ovc.render_script_sql(script)
+    tables = run_sql_text(con, sql)
+    entries = [ovc.make_profile([tables[k] for k in sorted(tables)], sql=sql)]
     for c in MODEL_CHECKS:
-        entries.append(ovc.make_check(dossier, c["check"], c["fields"], c["purpose"], c["sql"],
-                                      [run_sql(con, c["sql"])]))
-    ovc.judge_checks(dossier, entries)
+        entries.append(ovc.make_check(dossier, c["purpose"], c["sql"], [run_sql(con, c["sql"])],
+                                      fields=c["fields"], kind=c["kind"], claim=c["claim"]))
+    ovc.judge(dossier, entries)
     return entries
 
 
@@ -106,24 +94,26 @@ def main() -> None:
     (expected / "summary.md").write_text(ov.render_dossier(dossier), encoding="utf-8")
     (expected / "profile.sql").write_text(
         _norm_sql(ovc.render_script_sql(ovc.build_profile_script(dossier))), encoding="utf-8")
+    (expected / "schema.md").write_text(om.manual_schema_doc(), encoding="utf-8")
 
     static = reference_manual(dossier)
-    errors = om.validate_manual(static, dossier)
-    assert not errors, errors
-    assert om.manual_status(static, dossier)["status"] == "draft"
+    result = om.check_manual(static, dossier)
+    assert not result["gaps"] and not result["reminders"], result
+    assert result["status"] == "draft"                      # 没查数据：停在草稿
     (expected / "asset_manual.static.md").write_text(
         _norm_time(om.render_manual(static, dossier)), encoding="utf-8")
 
     con = make_db()
     log_all_checks(dossier, con)
-    assert ovc.mandatory_status(dossier, static["row"]["grain_fields"])["verified"]
+    grain = static["row"]["grain_fields"]
+    assert ovc.grain_status(dossier, grain)["holds"] is True
     (expected / "verification_report.md").write_text(
-        ovc.render_verification_report(dossier, static["row"]["grain_fields"]), encoding="utf-8")
+        ovc.render_verification_report(dossier, grain), encoding="utf-8")
 
     verified = reference_manual(dossier, with_data=True)
-    errors = om.validate_manual(verified, dossier)
-    assert not errors, errors
-    assert om.manual_status(verified, dossier)["status"] == "verified"
+    result = om.check_manual(verified, dossier)
+    assert not result["gaps"] and not result["reminders"], result
+    assert result["status"] == "verified"
     (expected / "asset_manual.verified.md").write_text(
         _norm_time(om.render_manual(verified, dossier)), encoding="utf-8")
     print(f"黄金快照已更新: {expected}")
