@@ -1,6 +1,6 @@
 """五张表的参考说明书：我充当模型，对"机会点"这组资产的每一张**从头写**的 asset_manual（schema 2.0）。
 
-对象级样例的输入——对象说明书只能建立在资产说明书之上。每张表列少，族按含义归；借来的列单独成族并写明归谁。
+对象级样例的输入——对象说明书只能建立在资产说明书之上。每张表列少，族按含义归；引用别处的列单独成族并写明归谁。
 按列名定位，不依赖编号。
 
     asset_manual(name, dossier, with_data=True)   with_data=True 时把粒度键的检查编号写进依据、确认程度标 data
@@ -82,7 +82,7 @@ def asset_manual(name: str, d: dict, with_data: bool = True) -> dict:
                    ["cust_id", "manager_id", "apply_no"], ["SQL 里关联了 ods.ods_cust_info_di 取客户号",
                                                             "apply_no 是审批单回写到机会点上的来源单号"],
                    nullable_meaning="apply_no 为空表示这个机会点不是审批转来的，是直接创建的"),
-            _group("P06", "借来的客户名称", "descriptive", "从客户表带出的客户名称；归客户对象所有，这里只是副本", ids, ["cust_name"],
+            _group("P06", "客户名称副本", "descriptive", "从客户表带出的客户名称；归客户对象所有，这里只是副本", ids, ["cust_name"],
                    ["SQL 里 JOIN ods.ods_cust_info_di 带出", "全链路直取"]),
             _group("P07", "技术列", "technical", "加工留痕，不进业务语义", ids, ["etl_time"], ["常量 CURRENT_TIMESTAMP"]),
         ]}
@@ -111,7 +111,7 @@ def asset_manual(name: str, d: dict, with_data: bool = True) -> dict:
             _group("P04", "方案状态", "category", "方案状态代码翻译成中文", ids, ["plan_status_name"], ["表达式里的 CASE 字面量"]),
             _group("P05", "所属机会点", "identity", "这个方案挂在哪个机会点上（一个机会点可以有多个方案）", ids, ["opp_id"],
                    ["SQL 里 JOIN ods.ods_opp_info_di ON p.opp_id = o.opp_id", "物理来源 ods.ods_opp_plan_di.opp_id"]),
-            _group("P06", "借来的", "descriptive", "机会点名称和客户号是带出来的副本；机会点名称归机会点对象所有，客户号归客户对象所有。客户号是建方案时记下的，机会点转派客户后不会更新",
+            _group("P06", "引用副本", "descriptive", "机会点名称和客户号是带出来的副本；机会点名称归机会点对象所有，客户号归客户对象所有。客户号是建方案时记下的，机会点转派客户后不会更新",
                    ids, ["opp_name", "cust_id"],
                    ["opp_name：SQL 里从 ods.ods_opp_info_di 带出，与机会点信息日表的 opp_name 同源",
                     "cust_id：物理来源是 ods.ods_opp_plan_di.cust_id（方案自己的副本），与机会点信息日表的 cust_id 不同源"]),
@@ -153,11 +153,11 @@ def asset_manual(name: str, d: dict, with_data: bool = True) -> dict:
         return m
 
     if name == "DWB_OPP_APPROVAL_D":
-        m["row"] = {"one_sentence": "这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转成的机会点编号。",
+        m["row"] = {"one_sentence": "这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转化出的机会点编号。",
                     "subject": "机会点审批单", "kind": "observation", "grain_fields": [ids["apply_no"], ids["data_date"]],
                     "time_basis": "按日快照；每日重写当天分区", "update_frequency": "每日", "evidence": grain_ev, "confirmation": conf}
         m["access_rules"] = {"must_filters": [filter_row], "partition": partition, "freshness": "每日加工",
-                             "counting_notes": "一行是一张审批单；审批中、驳回的单子没有转成机会点（opp_id 为空）",
+                             "counting_notes": "一行是一张审批单；审批中、驳回的单子没有转化出机会点（opp_id 为空）",
                              "evidence": ["粒度键 (apply_no, data_date)"]}
         m["catalog"] = {"groups": [
             _group("P01", "键与数据日期", "identity", "审批单号 + 数据日期唯一确定一行", ids, ["apply_no", "data_date"], grain_ev, conf),
@@ -168,9 +168,9 @@ def asset_manual(name: str, d: dict, with_data: bool = True) -> dict:
                    ["approve_status", "approve_status_name", "approve_date", "approve_user"],
                    ["中文名是表达式里的 CASE 翻译的；代码本身全链路直取"],
                    nullable_meaning="审批中的单子 approve_date 为空"),
-            _group("P05", "转出的机会点", "identity", "审批通过后转成的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空",
+            _group("P05", "回写的机会点编号", "identity", "审批通过后转化出的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空",
                    ids, ["opp_id"], ["物理来源 ods.ods_opp_apply_di.opp_id"],
-                   nullable_meaning="为空表示还没转成机会点（审批中或被驳回）"),
+                   nullable_meaning="为空表示尚未转化出机会点（审批中或被驳回）"),
             _group("P06", "技术列", "technical", "加工留痕，不进业务语义", ids, ["etl_time"], ["常量 CURRENT_TIMESTAMP"]),
         ]}
         m["metrics"]["measures"] = [

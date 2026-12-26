@@ -233,7 +233,7 @@
       },
       {
         "id": "P06",
-        "name": "借来的客户名称",
+        "name": "客户名称副本",
         "aliases": [],
         "meaning": "从客户表带出的客户名称；归客户对象所有，这里只是副本",
         "role": "descriptive",
@@ -355,7 +355,7 @@
         "comment": "客户名称",
         "type": "VARCHAR(128)",
         "group": "P06",
-        "group_name": "借来的客户名称",
+        "group_name": "客户名称副本",
         "role": "descriptive",
         "lineage_kind": "pass_through",
         "defined_at": "",
@@ -639,7 +639,7 @@
     ]
   },
   "draft_analysis_time": "2026-01-01 00:00:00",
-  "generated_at": "2026-12-26 16:53:07",
+  "generated_at": "2026-12-26 18:38:46",
   "status": "verified",
   "notes": {
     "gaps": [],

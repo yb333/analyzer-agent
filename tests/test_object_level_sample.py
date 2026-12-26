@@ -2,14 +2,15 @@
 
 样例怎么来的见 tests/fixtures/object_level/_build_sample.py（夹具模块都带 opp 前缀，不和 ontology 夹具重名）：
 五张合成资产各过一遍真实引擎、各出一份资产说明书，再按本体的方式拼成对象语义模型
-（定义 / 属性 / 组成部分 / 关系 / 动作 / 数据来源；连接的证据取自引擎的真实产出，跨表检查在 sqlite 假库上真跑）。
+（定义 / 属性 / 组成部分 / 关系 / 动作 / 数据映射；连接的证据取自引擎的真实产出，跨表检查在 sqlite 假库上真跑）。
 
 这里锁住：
     资产这一层    五张表的说明书都是已验证（0 缺口 0 提醒）；对象级依赖的引擎事实都在
-    只存关系      模型里没有取数路径；关系、动作上的引用（键的列、检查、动作、组成部分）都能落地
-    挂接事实      主表里对象键唯一、方案和预测里不唯一；审批表回写的键标成不可靠
-    数据检查      结论是设计出来的那几个（含两处故意埋的不成立）
-    视图          object_model.html 由 object_model.json 渲染，不残留占位符
+    只存关系      模型里没有取数路径；关系与动作用名字互相引用、不设编号；引用（键的列、检查、动作、组成部分）都能落地
+    类型不设限    关系的类型（kind）是模型自己起的名字，没有枚举
+    挂接事实      主表里对象键唯一、方案和预测里不唯一；审批表回写的键、方案表的客户号副本标成失效
+    数据检查      结论是设计出来的那几个（含故意埋的不成立）；基数按数据写，不是想当然的 1..N
+    视图          object_model.html 由 object_model.json 渲染，不残留占位符，不带编号和口语说法
     与仓库一致    docs/samples/object_level/object_model.json 与现场重建的结果相同
 
 运行:
@@ -83,33 +84,49 @@ class TestObjectModel:
         m = built[3]
         assert set(m) == {"schema_version", "object", "properties", "parts", "relations", "actions", "sources",
                           "checks", "issues", "notes"}
-        assert [r["kind"] for r in m["relations"]] == ["包含", "包含", "来源", "关联", "关联", "关联"]
-        assert [a["name"] for a in m["actions"]][:2] == ["审批通过并转成机会点", "直接创建"]
+        assert [r["kind"] for r in m["relations"]] == ["组合", "组合", "来源", "关联", "关联", "关联"]
+        assert [r["name"] for r in m["relations"]] == ["包含方案", "包含预测", "来源于审批单", "属于客户", "针对产品", "由客户经理负责"]
+        assert [a["name"] for a in m["actions"]][:2] == ["审批通过并转化", "直接创建"]
+        assert not any("id" in r for r in m["relations"]) and not any("id" in a for a in m["actions"])   # 按名字引用，不设编号
         assert not any("path" in k or "sql_template" in k for k in m) and "路径" in m["notes"][0]
+
+    def test_relation_kinds_are_free_text(self, built):
+        """关系类型不设枚举：样例里的三种只是模型起的名字；视图按关键词挑线型，认不出的按关联画。"""
+        m = built[3]
+        assert all(isinstance(r["kind"], str) and r["kind"] for r in m["relations"])
+        tpl = (FIX / "object_model_view.html").read_text(encoding="utf-8")
+        for token in ("function style(r)", "return 'association'", "composition", "derivation"):
+            assert token in tpl, token
+        assert "KINDS" not in tpl and "ALLOWED" not in tpl.replace("ALLOWED_", "")  # 视图里也没有一份"允许的类型"清单
 
     def test_identity_and_attachment(self, built):
         _, assets, _, m = built
         o = m["object"]
-        assert o["name"] == "机会点" and o["key"] == {"name": "机会点编号", "column": "opp_id"} and o["count"] == 120
+        assert o["name"] == "机会点" and o["source"] == INFO and o["key"] == {"name": "机会点编号", "column": "opp_id"} and o["count"] == 120
+        assert o["grain"] == "每个机会点一行"
         uniq = {x["asset"]: x["unique"] for x in o["identity_in"]}
         assert uniq == {INFO: True, PLAN: False, FCST: False, APPL: True}
         for x in o["identity_in"]:
             assert set(x["columns"]) <= _columns(assets, x["asset"]) and x["how"]
-        main = next(s for s in m["sources"] if s["role"] == "主表")
+        main = next(s for s in m["sources"] if s["role"] == "主数据源")
         assert main["asset"] == INFO and main["anchor"] == ["opp_id"] and main["anchor_unique"]
-        assert [s["role"] for s in m["sources"]] == ["主表", "明细", "度量", "过程记录", "邻居对象（客户）的主表"]
+        assert [s["role"] for s in m["sources"]] == ["主数据源", "组成部分的数据源", "组成部分的数据源", "关联对象的数据源", "关联对象的数据源"]
+        assert all(s["grain"] for s in m["sources"])
         assert [s["asset"] for s in m["sources"]] == [INFO, PLAN, FCST, APPL, CUST]
         for name in (INFO, PLAN, FCST, APPL):                 # 对象自己的四张表，说明书里"关于谁"都要带上机会点
             assert "机会点" in assets[name][1]["row"]["subject"]
-        assert [s["name"] for s in o["state"]] == ["阶段", "结果"]
-        assert o["classifications"][0]["values"] == [{"value": "审批转来", "count": 58}, {"value": "直接创建", "count": 62}]
+        assert [s["name"] for s in o["state"]] == ["阶段", "结果"] and all(s["flow"] for s in o["state"])
+        assert o["state"][1]["flow"] == "进行中 → 已赢 | 已输"                       # 分叉的流转也写成一行
+        assert o["classifications"][0]["values"] == [{"value": "审批转化", "count": 58}, {"value": "直接创建", "count": 62}]
 
     def test_every_reference_resolves(self, built):
         _, assets, checks, m = built
         check_ids = {c["id"] for c in checks}
-        rel_ids = {r["id"] for r in m["relations"]}
-        act_ids = {a["id"] for a in m["actions"]}
+        rels = {r["name"] for r in m["relations"]}
+        acts = {a["name"] for a in m["actions"]}
+        parts = {p["name"] for p in m["parts"]}
         known = set(assets)
+        assert len(rels) == len(m["relations"]) and len(acts) == len(m["actions"])      # 名字是引用的键，不能重
 
         def source_ok(s, where):
             assert s["asset"] in known and s["column"] in _columns(assets, s["asset"]), where
@@ -121,50 +138,58 @@ class TestObjectModel:
                 for c in it["copies"]:
                     assert c["asset"] in known and c["family"] in _families(assets, c["asset"]), it["name"]
         for p in m["parts"]:
-            assert p["attach_via"] in rel_ids and p["source"] in known
+            assert p["source"] in known and p["name"] in {r["to"] for r in m["relations"]}   # 每个组成部分都有关系把它挂在对象上
             assert set(p["key"] + p["attach_key"]) <= _columns(assets, p["source"])
             for it in p["properties"]:
                 source_ok(it["source"], f"{p['name']}.{it['name']}")
             for c in p["carried_copies"]:
                 assert set(c["columns"]) <= _columns(assets, c["asset"])
         for r in m["relations"]:
-            assert r["kind"] in ("关联", "包含", "来源") and r["evidence"] and r["cardinality"], r["id"]
-            assert set(r["checks"]) <= check_ids, r["id"]
+            n = r["name"]
+            assert r["from"] == "机会点" and r["evidence"] and r["multiplicity"]["from"] and r["multiplicity"]["to"], n
+            assert set(r["checks"]) <= check_ids and {e["level"] for e in r["evidence"]} <= {"ETL 加工中已关联", "血缘同源", "数据检查", "静态事实"}, n
             for ref in (r.get("produced_by"), r.get("changed_by")):
-                assert not ref or ref in act_ids, r["id"]
+                assert not ref or ref in acts, n
             for k in r["keys"]:
-                assert k["from"]["asset"] in known and k["from"]["column"] in _columns(assets, k["from"]["asset"]), r["id"]
+                assert k["from"]["asset"] in known and k["from"]["column"] in _columns(assets, k["from"]["asset"]), n
                 if k.get("to"):
-                    assert k["to"]["asset"] in known and k["to"]["column"] in _columns(assets, k["to"]["asset"]), r["id"]
-                assert k.get("reliable", True) in (True, False) and (k.get("reliable", True) or k.get("note")), r["id"]
+                    assert k["to"]["asset"] in known and k["to"]["column"] in _columns(assets, k["to"]["asset"]), n
+                assert k.get("reliable", True) in (True, False) and (k.get("reliable", True) or (k.get("note") and k.get("issue"))), n
             if r.get("target") and not r["target"]["known"]:
-                assert len(r["keys"]) == 1 and r["target"]["note"], r["id"]
+                assert len(r["keys"]) == 1 and r["target"]["note"], n
         for a in m["actions"]:
-            assert a["effect"] and a["basis"] in ("有记录", "只记了当前值", "数据推断"), a["id"]
+            assert a["effect"] and a["acts_on"] in ({"机会点"} | parts) and a["basis"] in ("事件记录", "状态快照", "数据推断"), a["name"]
             assert set(a["checks"]) <= check_ids
             for rec in a["recorded_in"]:
-                assert rec["asset"] in known and set(rec["columns"]) <= _columns(assets, rec["asset"]), a["id"]
+                assert rec["asset"] in known and set(rec["columns"]) <= _columns(assets, rec["asset"]), a["name"]
         for i in m["issues"]:
-            assert i["evidence"] and set(i["affects"]) <= (rel_ids | act_ids)
+            assert i["evidence"] and set(i["affects"]) <= (rels | acts)
         for s in m["sources"]:
-            assert s["asset"] in known and set(s["anchor"]) <= _columns(assets, s["asset"]) and s["feeds"]
+            f = s["feeds"]
+            assert s["asset"] in known and set(s["anchor"]) <= _columns(assets, s["asset"])
+            assert set(f) == {"object", "properties", "parts", "relations", "actions"}
+            assert set(f["relations"]) <= rels and set(f["actions"]) <= acts and set(f["parts"]) <= parts and f["properties"] >= 0
 
     def test_checks_show_what_was_planted(self, built):
         _, _, checks, m = built
         holds = {c["id"]: c["holds"] for c in checks}
         assert holds == {"O001": True, "O002": True, "O003": False, "O004": True, "O005": True, "O006": True,
-                         "O007": False, "O008": None}
+                         "O007": False, "O008": None, "O009": False, "O010": False}
         values = {c["id"]: c["values"] for c in checks}
         assert values["O003"]["orphan_cnt"] == 3 and values["O007"]["diff_cnt"] == 16      # 故意埋的两处
         assert values["O006"]["multi_cnt"] == 3 and values["O005"]["blank_cnt"] == 62
-        verified = {r["id"]: r["verified"] for r in m["relations"]}
-        assert verified == {"R01": "data", "R02": "data_warn", "R03": "data", "R04": "data", "R05": "static", "R06": "static"}
-        r04 = next(r for r in m["relations"] if r["id"] == "R04")
+        assert values["O009"]["no_plan_cnt"] == 28 and values["O010"]["no_fcst_cnt"] == 10  # 数据说了：不是每个机会点都有方案和预测
+        verified = {r["name"]: r["verified"] for r in m["relations"]}
+        assert verified == {"包含方案": "data", "包含预测": "data_warn", "来源于审批单": "data", "属于客户": "data",
+                            "针对产品": "static", "由客户经理负责": "static"}
+        by = {r["name"]: r for r in m["relations"]}
+        assert by["包含方案"]["multiplicity"] == {"from": "1", "to": "0..N"} and by["包含预测"]["multiplicity"] == {"from": "0..1", "to": "0..N"}
+        r04 = by["属于客户"]
         assert r04["keys"][0]["reliable"] is True and r04["keys"][1]["reliable"] is False      # 方案表的客户号副本
-        r03 = next(r for r in m["relations"] if r["id"] == "R03")
-        assert r03["keys"][1]["reliable"] is False and "只记第一个" in r03["keys"][1]["note"]   # 审批表回写
-        inferred = [a["id"] for a in m["actions"] if a["basis"] == "数据推断"]
-        assert inferred == ["A05"] and {i["kind"] for i in m["issues"]} == {"挂不上", "副本过期", "回写不完整"}
+        r03 = by["来源于审批单"]
+        assert r03["keys"][1]["reliable"] is False and r03["keys"][1]["issue"] == "回写仅记首个"   # 审批表回写
+        inferred = [a["name"] for a in m["actions"] if a["basis"] == "数据推断"]
+        assert inferred == ["客户转派"] and {i["kind"] for i in m["issues"]} == {"引用悬空", "冗余副本失效", "回写不完整"}
 
 
 class TestViewAndRepo:
@@ -176,8 +201,13 @@ class TestViewAndRepo:
         assert "__PAYLOAD__" not in html
         payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))
         assert payload["model"] == model and set(payload["assets"]) == {a["name"] for a in ASSETS}
-        for tab in ("概览", "定义", "属性", "关系", "动作", "数据来源"):            # 标签页由脚本渲染，查模板里的清单
+        for tab in ("概览", "对象定义", "属性", "关系", "动作", "数据映射"):            # 标签页由脚本渲染，查模板里的清单
             assert f", '{tab}'" in tpl, tab
+        for gone in ("来龙去脉", "对不上的地方", "用哪列认出对象", "只记了当前值", "数据推断</", "r.id", "a.id"):   # 不留编号和口语说法
+            assert gone not in tpl, gone
+        assert "marker-start" in tpl or "S.diamond" in tpl                                 # 组合线：菱形在整体一方
+        for token in ("multiplicity", "keyText", "relChips", "«${st}»"):
+            assert token in tpl, token
 
     def test_committed_sample_matches_a_fresh_build(self, built):
         """仓库里的样例就是现在这套代码和夹具生成的；改了任何一边都要重新生成。"""
