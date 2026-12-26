@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>机会点 · 对象语义模型（样例）</title>
+<style>
+  :root { --ink:#1d2433; --mute:#64748b; --line:#e2e8f0; --bg:#f6f8fb; --card:#fff;
+          --navy:#1e3a5f; --teal:#0f766e; --amber:#b45309; --red:#b91c1c; --green:#15803d; --blue:#1d4ed8; --violet:#6d28d9; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 26px 24px 60px; }
+  header.hero { background: var(--card); border:1px solid var(--line); border-radius: 14px; padding: 22px 26px; }
+  .kicker { color: var(--mute); font-size: 13px; letter-spacing: .08em; }
+  h1 { font-size: 28px; margin: 4px 0 6px; }
+  h1 .kind { color: var(--mute); font-size: 17px; font-weight: 500; margin-left: 10px; }
+  .lead { margin: 0 0 14px; font-size: 16px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { background: var(--bg); border:1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  .chip b { color: var(--navy); }
+  nav.tabs { display:flex; gap:4px; margin: 18px 0 14px; border-bottom:1px solid var(--line); }
+  nav.tabs button { background:none; border:none; border-bottom: 2px solid transparent; padding: 9px 14px; font: inherit; color:var(--mute); cursor:pointer; }
+  nav.tabs button.on { color: var(--navy); border-bottom-color: var(--navy); font-weight: 600; }
+  section.page { display:none; } section.page.on { display:block; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 18px; margin: 0 0 10px; color: var(--navy); }
+  .card h3 { font-size: 15px; margin: 16px 0 6px; color: var(--navy); }
+  .grid2 { display:grid; grid-template-columns: 1.1fr .9fr; gap:16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width:100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align:left; padding: 8px 10px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { color: var(--mute); font-weight: 600; background: var(--bg); white-space: nowrap; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
+  .badge { display:inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border:1px solid; white-space:nowrap; }
+  .b-main { color:#fff; background:var(--navy); border-color:var(--navy); }
+  .b-role { color:var(--navy); border-color:#c7d2e3; background:#eef2f8; }
+  .b-sql, .b-ok { color:var(--green); border-color:#bbf7d0; background:#f0fdf4; }
+  .b-same { color:var(--amber); border-color:#fde68a; background:#fffbeb; }
+  .b-data { color:var(--blue); border-color:#bfdbfe; background:#eff6ff; }
+  .b-bad { color:var(--red); border-color:#fecaca; background:#fef2f2; }
+  .b-draft { color:var(--mute); border-color:var(--line); background:var(--bg); }
+  .b-asc { color:var(--teal); border-color:#99f6e4; background:#f0fdfa; }
+  .b-comp { color:var(--blue); border-color:#bfdbfe; background:#eff6ff; }
+  .b-src { color:var(--violet); border-color:#ddd6fe; background:#f5f3ff; }
+  .b-act { color:var(--amber); border-color:#fde68a; background:#fffbeb; }
+  .b-mea { color:var(--navy); border-color:#c7d2e3; background:#eef2f8; }
+  .muted { color: var(--mute); } .small { font-size: 13px; }
+  .asset-link { color: var(--navy); font-weight: 600; cursor:pointer; text-decoration: underline dotted; }
+  details { margin-top: 8px; } summary { cursor:pointer; color: var(--navy); }
+  .fam { border:1px solid var(--line); border-radius: 8px; margin: 8px 0; overflow:hidden; }
+  .fam > summary { padding: 8px 12px; background: var(--bg); }
+  .fam .body { padding: 4px 12px 10px; }
+  .flow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .flow .step { background:#eef2f8; border:1px solid #c7d2e3; border-radius:8px; padding: 6px 12px; white-space:nowrap; }
+  .flow .step.obj { background: var(--navy); color:#fff; border-color: var(--navy); font-weight: 600; }
+  .flow .step.proc { background:#fffbeb; border-color:#fde68a; }
+  .flow .ar { color: var(--mute); font-size: 13px; text-align:center; }
+  .flow .ar b { display:block; color: var(--amber); font-size: 12px; }
+  .subflow { margin: 10px 0 0 8px; color: var(--navy); }
+  .subflow .lab { color: var(--mute); margin-right: 6px; }
+  .srcs { display:grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 12px; }
+  @media (max-width: 900px) { .srcs { grid-template-columns: 1fr 1fr; } }
+  .src { border:1px dashed #94a3b8; border-radius: 10px; padding: 10px 12px; background: var(--bg); cursor:pointer; }
+  .src:hover { border-color: var(--navy); border-style: solid; }
+  .src .feeds { color: var(--mute); font-size: 12.5px; margin-top: 4px; }
+  svg { width:100%; height:auto; display:block; }
+  svg text { font-family: inherit; }
+  .band { font-size: 12px; fill: var(--mute); letter-spacing: .08em; }
+  .node rect { fill:#fff; stroke:#c7d2e3; stroke-width: 1.5; cursor:pointer; }
+  .node.main rect { fill:var(--navy); stroke:var(--navy); }
+  .node.proc rect { fill:#fffbeb; stroke:#f59e0b; }
+  .node.unknown rect { stroke-dasharray: 6 4; }
+  .node:hover rect { stroke: var(--navy); stroke-width: 2.5; }
+  .node text { font-size: 15px; fill: var(--ink); font-weight: 600; }
+  .node text.sub { font-size: 12px; fill: var(--mute); font-weight: 400; }
+  .node.main text { fill:#fff; font-size: 20px; }
+  .node.main text.sub { fill:#cbd5e1; }
+  .edge path { fill:none; stroke:#64748b; stroke-width: 1.7; marker-end: url(#arrow); }
+  .edge.dashed path { stroke-dasharray: 6 5; }
+  .edge.warn path { stroke: var(--amber); marker-end: url(#arrowwarn); }
+  .edge text { font-size: 13px; fill: var(--ink); paint-order: stroke; stroke:#fff; stroke-width: 5px; stroke-linejoin: round; }
+  .edge text.sub { fill: var(--mute); font-size: 12px; }
+  .edge.warn text { fill: var(--amber); }
+  .issue { border-left: 4px solid var(--red); }
+  .issue h3 { color: var(--red); margin-top: 0; }
+  .act { border-left: 4px solid #f59e0b; }
+  .act h3 { margin-top: 0; color: var(--ink); }
+  .notes li { margin: 4px 0; }
+  .val { display:inline-block; background: var(--bg); border:1px solid var(--line); border-radius: 6px; padding: 0 8px; margin: 2px 4px 2px 0; }
+  .valarrow { color: var(--mute); margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero" id="hero"></header>
+  <nav class="tabs" id="tabs"></nav>
+  <section class="page on" id="p-overview"></section>
+  <section class="page" id="p-def"></section>
+  <section class="page" id="p-props"></section>
+  <section class="page" id="p-rel"></section>
+  <section class="page" id="p-act"></section>
+  <section class="page" id="p-src"></section>
+</div>
+<script type="application/json" id="payload">{"model": {"schema_version": "0.2", "object": {"name": "机会点", "definition": "一个可能成交的销售机会：属于某个客户、针对某个产品、有金额、有阶段；由审批单转来或直接创建，名下挂着方案和预测。", "key": {"name": "机会点编号", "column": "opp_id"}, "identity_in": [{"asset": "DWB_OPP_INFO_D", "columns": ["opp_id"], "unique": true, "how": "对象就定义在这张表上：一行一个机会点"}, {"asset": "DWB_OPP_PLAN_D", "columns": ["opp_id"], "unique": false, "how": "每个方案带着所属机会点的编号"}, {"asset": "DWB_OPP_FCST_M", "columns": ["opp_id"], "unique": false, "how": "每个机会点每月一行预测"}, {"asset": "DWB_OPP_APPROVAL_D", "columns": ["opp_id"], "unique": true, "how": "审批通过后回写；只记第一个，审批中、驳回的为空"}], "state": [{"name": "阶段", "asset": "DWB_OPP_INFO_D", "column": "stage_name", "code_column": "stage_code", "values": ["初步接触", "需求确认", "方案报价", "商务谈判"], "flow": "按顺序推进（代码 10 → 40）", "evidence": ["机会点信息日表：表达式里的 CASE 翻译"]}, {"name": "结果", "asset": "DWB_OPP_INFO_D", "column": "status_name", "values": ["进行中", "已赢", "已输"], "flow": "进行中 → 已赢 / 已输", "evidence": ["机会点信息日表：表达式里的 CASE 翻译"]}], "classifications": [{"name": "按来源", "by": {"asset": "DWB_OPP_INFO_D", "column": "apply_no"}, "values": [{"value": "审批转来", "count": 58}, {"value": "直接创建", "count": 62}], "evidence": ["O005：来源审批单号为空（直接创建）的 62 个"]}], "time_basis": "每日快照（data_date）：每天留一份全部机会点的当前状态", "count": 120, "evidence": ["DWB_OPP_INFO_D 的资产说明书：关于「机会点」，粒度键 (opp_id, data_date)", "审批通过才转成机会点（审批表回写机会点编号，机会点记来源审批单号）", "方案、预测都以机会点编号挂接"]}, "properties": [{"name": "基本信息", "items": [{"name": "机会点名称", "source": {"asset": "DWB_OPP_INFO_D", "family": "P02", "column": "opp_name"}, "copies": [{"asset": "DWB_OPP_PLAN_D", "family": "P06", "note": "与主表同源，可以用"}]}, {"name": "产品代码", "source": {"asset": "DWB_OPP_INFO_D", "family": "P02", "column": "prod_code"}, "copies": []}, {"name": "预计成交日期", "source": {"asset": "DWB_OPP_INFO_D", "family": "P02", "column": "expect_date"}, "copies": []}]}, {"name": "金额", "items": [{"name": "机会点金额", "source": {"asset": "DWB_OPP_INFO_D", "family": "P04", "column": "opp_amt"}, "measure": "跨机会点可加；同一机会点跨数据日期不可加（每日都是全量快照）", "copies": []}]}, {"name": "阶段与结果", "items": [{"name": "阶段", "source": {"asset": "DWB_OPP_INFO_D", "family": "P03", "column": "stage_name"}, "copies": []}, {"name": "结果", "source": {"asset": "DWB_OPP_INFO_D", "family": "P03", "column": "status_name"}, "copies": []}]}], "parts": [{"name": "方案", "kind": "明细", "attach_via": "R01", "key": ["plan_id"], "attach_key": ["opp_id"], "cardinality": "1:N", "per_object": "平均 1.96 个", "source": "DWB_OPP_PLAN_D", "properties": [{"name": "方案名称", "source": {"asset": "DWB_OPP_PLAN_D", "family": "P02", "column": "plan_name"}}, {"name": "方案版本", "source": {"asset": "DWB_OPP_PLAN_D", "family": "P02", "column": "plan_ver"}}, {"name": "生效日期", "source": {"asset": "DWB_OPP_PLAN_D", "family": "P02", "column": "eff_date"}}, {"name": "方案金额", "source": {"asset": "DWB_OPP_PLAN_D", "family": "P03", "column": "plan_amt"}, "measure": "跨方案可加；同一方案跨数据日期不可加"}, {"name": "方案状态", "source": {"asset": "DWB_OPP_PLAN_D", "family": "P04", "column": "plan_status_name"}, "values": ["草稿", "已提交", "已确认"]}], "carried_copies": [{"asset": "DWB_OPP_PLAN_D", "columns": ["opp_name", "cust_id"], "note": "方案表还带着机会点名称和客户号两份副本；客户号不可靠，见 R04"}]}, {"name": "预测", "kind": "度量", "attach_via": "R02", "key": ["opp_id", "fcst_month"], "attach_key": ["opp_id"], "cardinality": "1:N", "per_object": "每个机会点 6 行（每月一行）", "source": "DWB_OPP_FCST_M", "properties": [{"name": "预测金额", "source": {"asset": "DWB_OPP_FCST_M", "family": "P02", "column": "fcst_amt"}, "measure": "跨机会点、跨月份可加；同一机会点同一月份跨数据日期不可加"}, {"name": "预测数量", "source": {"asset": "DWB_OPP_FCST_M", "family": "P02", "column": "fcst_qty"}, "measure": "跨机会点、跨月份可加"}, {"name": "预测版本", "source": {"asset": "DWB_OPP_FCST_M", "family": "P03", "column": "fcst_version"}}, {"name": "预测日期", "source": {"asset": "DWB_OPP_FCST_M", "family": "P03", "column": "fcst_date"}}], "carried_copies": []}], "relations": [{"id": "R01", "kind": "包含", "name": "机会点名下有方案", "from": "机会点", "to": "方案", "cardinality": "1:N", "keys": [{"from": {"asset": "DWB_OPP_PLAN_D", "column": "opp_id"}, "to": {"asset": "DWB_OPP_INFO_D", "column": "opp_id"}, "reliable": true}], "evidence": [{"level": "加工里就这么连", "text": "DWB_OPP_PLAN_D 的加工 SQL 里就这么关联：[main] INNER JOIN：ods.ods_opp_plan.opp_id = ods.ods_opp_info.opp_id"}, {"level": "数据", "text": "O002：挂不到机会点的方案 orphan_cnt=0（成立）"}], "checks": ["O002"], "verified": "data", "notes": []}, {"id": "R02", "kind": "包含", "name": "机会点名下有预测（按月）", "from": "机会点", "to": "预测", "cardinality": "1:N", "keys": [{"from": {"asset": "DWB_OPP_FCST_M", "column": "opp_id"}, "to": {"asset": "DWB_OPP_INFO_D", "column": "opp_id"}, "reliable": true}], "evidence": [{"level": "同名", "text": "两列都叫 opp_id，物理来源不同（DWB_OPP_FCST_M 来自 ods.ods_opp_fcst.opp_id，DWB_OPP_INFO_D 来自 ods.ods_opp_info.opp_id）——加工里没有关联，只凭名字不能认定"}, {"level": "数据", "text": "O003：挂不到机会点的预测 orphan_cnt=3（不成立）"}], "checks": ["O003", "O008"], "verified": "data_warn", "notes": ["预测表里有 3 行挂不到机会点（已删除机会点的预测没清掉）"]}, {"id": "R03", "kind": "来源", "name": "机会点由审批单转来", "from": "机会点", "to": "审批单", "cardinality": "N:1（至多一张；直接创建的没有）", "produced_by": "A01", "keys": [{"from": {"asset": "DWB_OPP_INFO_D", "column": "apply_no"}, "to": {"asset": "DWB_OPP_APPROVAL_D", "column": "apply_no"}, "reliable": true}, {"from": {"asset": "DWB_OPP_APPROVAL_D", "column": "opp_id"}, "to": {"asset": "DWB_OPP_INFO_D", "column": "opp_id"}, "reliable": false, "note": "审批表回写的机会点编号只记第一个：3 张审批单各拆成 2 个机会点，会漏"}], "evidence": [{"level": "同名", "text": "两列都叫 apply_no，物理来源不同（DWB_OPP_INFO_D 来自 ods.ods_opp_info.apply_no，DWB_OPP_APPROVAL_D 来自 ods.ods_opp_apply.apply_no）——审批通过后由审批单回写、机会点记来源单号"}, {"level": "数据", "text": "O004：回写的编号都找得到（orphan_cnt=0）"}, {"level": "数据", "text": "O005：来源审批单号都找得到（orphan_cnt=0）；另有 62 个机会点是直接创建的"}, {"level": "数据", "text": "O006：转成多个机会点的审批单 3 张"}], "checks": ["O004", "O005", "O006"], "verified": "data", "notes": ["58 个来自审批单，62 个直接创建"]}, {"id": "R04", "kind": "关联", "name": "机会点属于客户", "from": "机会点", "to": "客户", "cardinality": "N:1", "changed_by": "A05", "keys": [{"from": {"asset": "DWB_OPP_INFO_D", "column": "cust_id"}, "to": {"asset": "DIM_CUSTOMER", "column": "cust_id", "object": "客户"}, "reliable": true}, {"from": {"asset": "DWB_OPP_PLAN_D", "column": "cust_id"}, "to": {"asset": "DIM_CUSTOMER", "column": "cust_id"}, "reliable": false, "note": "方案表自带的客户号是建方案时的副本：16 行与机会点当前客户不一致"}], "evidence": [{"level": "加工里就这么连", "text": "DWB_OPP_INFO_D 的加工 SQL 里就这么关联：[main] INNER JOIN：ods.ods_opp_info.cust_id = ods.ods_cust_info.cust_id"}, {"level": "同名", "text": "两列都叫 cust_id，物理来源不同（DWB_OPP_PLAN_D 来自 ods.ods_opp_plan.cust_id，DWB_OPP_INFO_D 来自 ods.ods_opp_info.cust_id）——方案表那份是建方案时记下的副本"}, {"level": "数据", "text": "O001：找不到客户的机会点 orphan_cnt=0（成立）"}, {"level": "数据", "text": "O007：副本与机会点当前客户号不一致的方案 diff_cnt=16（不成立）"}], "checks": ["O001", "O007"], "verified": "data", "notes": ["5 个机会点转派过客户；它们的方案在方案表里还挂在旧客户名下"]}, {"id": "R05", "kind": "关联", "name": "机会点针对产品", "from": "机会点", "to": "产品", "cardinality": "N:1", "keys": [{"from": {"asset": "DWB_OPP_INFO_D", "column": "prod_code"}}], "target": {"known": false, "note": "这组输入里没有产品的主表，只知道产品代码"}, "evidence": [{"level": "静态", "text": "DWB_OPP_INFO_D 的 prod_code：全链路直取自 ods.ods_opp_info.prod_code"}], "checks": [], "verified": "static", "notes": []}, {"id": "R06", "kind": "关联", "name": "客户经理负责机会点", "from": "机会点", "to": "客户经理", "cardinality": "N:1", "keys": [{"from": {"asset": "DWB_OPP_INFO_D", "column": "manager_id"}}], "target": {"known": false, "note": "这组输入里没有客户经理的主表，只知道编号"}, "evidence": [{"level": "静态", "text": "DWB_OPP_INFO_D 的 manager_id：全链路直取自 ods.ods_opp_info.manager_id"}], "checks": [], "verified": "static", "notes": []}], "actions": [{"id": "A01", "name": "审批通过并转成机会点", "acts_on": "机会点", "effect": "创建对象，并产生关系 R03（来源于审批单）", "recorded_in": [{"asset": "DWB_OPP_APPROVAL_D", "columns": ["approve_status_name", "approve_date", "opp_id"]}, {"asset": "DWB_OPP_INFO_D", "columns": ["apply_no"]}], "basis": "有记录", "checks": ["O004", "O006"], "notes": ["一张审批单可以拆成多个机会点（3 张各拆成 2 个）；审批表只回写第一个"]}, {"id": "A02", "name": "直接创建", "acts_on": "机会点", "effect": "创建对象；没有来源审批单", "recorded_in": [{"asset": "DWB_OPP_INFO_D", "columns": ["apply_no"]}], "basis": "有记录", "checks": ["O005"], "notes": ["没有专门的记录列；来源审批单号为空的就是直接创建的，共 62 个"]}, {"id": "A03", "name": "阶段推进", "acts_on": "机会点", "effect": "改变属性「阶段」", "recorded_in": [{"asset": "DWB_OPP_INFO_D", "columns": ["stage_code", "stage_name"]}], "basis": "只记了当前值", "checks": [], "notes": ["没有流水：什么时候推进的查不到"]}, {"id": "A04", "name": "赢单 / 输单", "acts_on": "机会点", "effect": "改变属性「结果」", "recorded_in": [{"asset": "DWB_OPP_INFO_D", "columns": ["status_name"]}], "basis": "只记了当前值", "checks": [], "notes": []}, {"id": "A05", "name": "转派客户", "acts_on": "机会点", "effect": "改变关系 R04（属于客户）", "recorded_in": [{"asset": "DWB_OPP_INFO_D", "columns": ["cust_id"]}], "basis": "数据推断", "checks": ["O007"], "notes": ["没有专门的记录；从方案表的客户号副本与机会点当前客户号对不上推断出来：5 个机会点换过客户，它们的 16 个方案还挂在旧客户名下"]}, {"id": "A06", "name": "方案的创建、提交、确认", "acts_on": "方案", "effect": "改变方案的「方案状态」", "recorded_in": [{"asset": "DWB_OPP_PLAN_D", "columns": ["plan_status_name"]}], "basis": "只记了当前值", "checks": [], "notes": []}, {"id": "A07", "name": "更新预测", "acts_on": "预测", "effect": "产生新一版的预测", "recorded_in": [{"asset": "DWB_OPP_FCST_M", "columns": ["fcst_version", "fcst_date"]}], "basis": "只记了当前值", "checks": [], "notes": []}], "sources": [{"asset": "DWB_OPP_INFO_D", "role": "主表", "feeds": ["对象的定义、状态、分类", "属性", "关系 R03–R06", "动作 A02–A05"], "anchor": ["opp_id"], "anchor_unique": true, "time_basis": "按日快照，每日重写当天分区", "manual_status": "verified"}, {"asset": "DWB_OPP_PLAN_D", "role": "明细", "feeds": ["组成部分「方案」", "关系 R01", "关系 R04 的不可靠副本", "动作 A06"], "anchor": ["opp_id"], "anchor_unique": false, "time_basis": "按日快照，每日重写当天分区", "manual_status": "verified"}, {"asset": "DWB_OPP_FCST_M", "role": "度量", "feeds": ["组成部分「预测」", "关系 R02", "动作 A07"], "anchor": ["opp_id"], "anchor_unique": false, "time_basis": "按日快照，每日重写当天分区", "manual_status": "verified"}, {"asset": "DWB_OPP_APPROVAL_D", "role": "过程记录", "feeds": ["动作 A01 的记录", "关系 R03 的对面"], "anchor": ["apply_no"], "anchor_unique": true, "time_basis": "按日快照，每日重写当天分区", "manual_status": "verified"}, {"asset": "DIM_CUSTOMER", "role": "邻居对象（客户）的主表", "feeds": ["关系 R04 的对面"], "anchor": ["cust_id"], "anchor_unique": true, "time_basis": "当前态（MERGE，不留历史）", "manual_status": "verified"}], "checks": [{"id": "O001", "kind": "引用完整性", "purpose": "机会点的客户号都能在客户维表里找到吗", "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_info_d o LEFT JOIN dws.dim_customer c ON o.cust_id = c.cust_id WHERE c.cust_id IS NULL", "claim": "orphan_cnt = 0", "holds": true, "result": "orphan_cnt=0", "values": {"orphan_cnt": 0}}, {"id": "O002", "kind": "引用完整性", "purpose": "方案挂的机会点编号都能在机会点信息里找到吗", "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_plan_d p LEFT JOIN dws.dwb_opp_info_d o ON p.opp_id = o.opp_id WHERE o.opp_id IS NULL", "claim": "orphan_cnt = 0", "holds": true, "result": "orphan_cnt=0", "values": {"orphan_cnt": 0}}, {"id": "O003", "kind": "引用完整性", "purpose": "预测挂的机会点编号都能在机会点信息里找到吗", "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_fcst_m f LEFT JOIN dws.dwb_opp_info_d o ON f.opp_id = o.opp_id WHERE o.opp_id IS NULL", "claim": "orphan_cnt = 0", "holds": false, "result": "orphan_cnt=3", "values": {"orphan_cnt": 3}}, {"id": "O004", "kind": "引用完整性", "purpose": "审批单回写的机会点编号都能在机会点信息里找到吗", "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_approval_d a LEFT JOIN dws.dwb_opp_info_d o ON a.opp_id = o.opp_id WHERE a.opp_id IS NOT NULL AND o.opp_id IS NULL", "claim": "orphan_cnt = 0", "holds": true, "result": "orphan_cnt=0", "values": {"orphan_cnt": 0}}, {"id": "O005", "kind": "引用完整性", "purpose": "机会点的来源审批单号（非空的）都能在审批表里找到吗", "sql": "SELECT SUM(CASE WHEN o.apply_no IS NOT NULL AND a.apply_no IS NULL THEN 1 ELSE 0 END) AS orphan_cnt, SUM(CASE WHEN o.apply_no IS NULL THEN 1 ELSE 0 END) AS blank_cnt FROM dws.dwb_opp_info_d o LEFT JOIN dws.dwb_opp_approval_d a ON o.apply_no = a.apply_no", "claim": "orphan_cnt = 0", "holds": true, "result": "orphan_cnt=0, blank_cnt=62", "values": {"orphan_cnt": 0, "blank_cnt": 62}}, {"id": "O006", "kind": "基数", "purpose": "有没有一张审批单转成多个机会点的（回写只记第一个）", "sql": "SELECT COUNT(*) AS multi_cnt FROM (SELECT apply_no FROM dws.dwb_opp_info_d WHERE apply_no IS NOT NULL GROUP BY apply_no HAVING COUNT(*) > 1) t", "claim": "multi_cnt > 0", "holds": true, "result": "multi_cnt=3", "values": {"multi_cnt": 3}}, {"id": "O007", "kind": "副本一致性", "purpose": "近路检查：方案表的客户号与机会点当前的客户号一致吗", "sql": "SELECT SUM(CASE WHEN p.cust_id <> o.cust_id THEN 1 ELSE 0 END) AS diff_cnt, COUNT(*) AS row_cnt FROM dws.dwb_opp_plan_d p JOIN dws.dwb_opp_info_d o ON p.opp_id = o.opp_id", "claim": "diff_cnt = 0", "holds": false, "result": "diff_cnt=16, row_cnt=180", "values": {"diff_cnt": 16, "row_cnt": 180}}, {"id": "O008", "kind": "基数", "purpose": "一个机会点名下平均有几个方案、几行预测（基数）", "sql": "SELECT ROUND((SELECT COUNT(*) FROM dws.dwb_opp_plan_d) * 1.0 / (SELECT COUNT(DISTINCT opp_id) FROM dws.dwb_opp_plan_d), 2) AS plans_per_opp, ROUND((SELECT COUNT(*) FROM dws.dwb_opp_fcst_m WHERE opp_id IN (SELECT opp_id FROM dws.dwb_opp_info_d)) * 1.0 / (SELECT COUNT(DISTINCT opp_id) FROM dws.dwb_opp_fcst_m WHERE opp_id IN (SELECT opp_id FROM dws.dwb_opp_info_d)), 2) AS fcst_rows_per_opp", "claim": "", "holds": null, "result": "plans_per_opp=1.96, fcst_rows_per_opp=6.0", "values": {"plans_per_opp": 1.96, "fcst_rows_per_opp": 6.0}}], "issues": [{"kind": "挂不上", "text": "预测表有 3 行挂不到机会点（已删除机会点的预测没清掉）", "affects": ["R02"], "evidence": ["O003：orphan_cnt=3"]}, {"kind": "副本过期", "text": "方案表的客户号是建方案时的副本，16 行与机会点当前客户号不一致（5 个机会点转派过客户）", "affects": ["R04", "A05"], "evidence": ["O007：diff_cnt=16"]}, {"kind": "回写不完整", "text": "审批单回写的机会点编号只记第一个，3 张审批单各拆成了 2 个机会点", "affects": ["R03", "A01"], "evidence": ["O006：multi_cnt=3"]}], "notes": ["这一层只存关系（关联、包含、来源）和动作，不存取数路径；路径在提问时从关系里现算。", "关系的证据分三等：加工里就这么连（引擎从 SQL 追到的关联）> 两列追到同一个物理列 > 只是同名、靠数据验证。", "一条关系可以有不止一组键：可靠的标了「可靠」，不可靠的写明原因（副本过期、回写不完整）。", "动作大多只有当前值、没有流水；「转派客户」是从数据对不上推断出来的。", "产品、客户经理这组输入里没有主表，只记了代码。", "预测表和审批表之间没有可连的字段：要从一个到另一个，得经过机会点信息表。"]}, "assets": {"DIM_CUSTOMER": {"status": "verified", "row": "这是关于「客户」的当前态表：每个客户一行，记录其名称、类型、所属区域与客户经理。", "families": [{"id": "P01", "name": "键", "role": "identity", "meaning": "客户编号，唯一确定一行", "columns": [{"id": "F001", "name": "cust_id", "comment": "客户ID", "type": "VARCHAR(64)", "lineage": "pass_through", "origin": ["ods.ods_cust_info.cust_id"]}]}, {"id": "P02", "name": "客户基本信息", "role": "descriptive", "meaning": "客户自身的名称与类型（P 个人 / C 企业）；归客户对象所有，本表就是它的主表", "columns": [{"id": "F002", "name": "cust_name", "comment": "客户名称", "type": "VARCHAR(128)", "lineage": "pass_through", "origin": ["ods.ods_cust_info.cust_name"]}, {"id": "F003", "name": "cust_type", "comment": "客户类型", "type": "VARCHAR(8)", "lineage": "pass_through", "origin": ["ods.ods_cust_info.cust_type"]}]}, {"id": "P03", "name": "归属信息", "role": "descriptive", "meaning": "客户所属的区域与客户经理", "columns": [{"id": "F004", "name": "region_id", "comment": "区域编码", "type": "VARCHAR(16)", "lineage": "pass_through", "origin": ["ods.ods_cust_info.region_id"]}, {"id": "F005", "name": "manager_id", "comment": "客户经理ID", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_cust_info.manager_id"]}]}, {"id": "P04", "name": "技术列", "role": "technical", "meaning": "加工留痕，不进业务语义", "columns": [{"id": "F006", "name": "etl_time", "comment": "加工时间", "type": "TIMESTAMP", "lineage": "constant", "origin": []}]}]}, "DWB_OPP_INFO_D": {"status": "verified", "row": "这是关于「机会点」的日度快照表：每个机会点在每个数据日期一行，记录它的名称、客户、产品、金额、阶段和状态。", "families": [{"id": "P01", "name": "键与数据日期", "role": "identity", "meaning": "机会点编号 + 数据日期唯一确定一行", "columns": [{"id": "F001", "name": "opp_id", "comment": "机会点编号", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.opp_id"]}, {"id": "F013", "name": "data_date", "comment": "数据日期", "type": "DATE", "lineage": "constant", "origin": []}]}, {"id": "P02", "name": "基本信息", "role": "descriptive", "meaning": "机会点自身的名称、产品、预计成交日期与阶段代码", "columns": [{"id": "F002", "name": "opp_name", "comment": "机会点名称", "type": "VARCHAR(256)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.opp_name"]}, {"id": "F005", "name": "prod_code", "comment": "产品代码", "type": "VARCHAR(8)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.prod_code"]}, {"id": "F012", "name": "expect_date", "comment": "预计成交日期", "type": "DATE", "lineage": "pass_through", "origin": ["ods.ods_opp_info.expect_date"]}, {"id": "F007", "name": "stage_code", "comment": "阶段代码", "type": "VARCHAR(8)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.stage_code"]}]}, {"id": "P03", "name": "阶段与状态", "role": "category", "meaning": "阶段代码、状态代码翻译成中文", "columns": [{"id": "F008", "name": "stage_name", "comment": "阶段名称", "type": "VARCHAR(32)", "lineage": "derived", "origin": ["ods.ods_opp_info.stage_code"]}, {"id": "F009", "name": "status_name", "comment": "状态", "type": "VARCHAR(16)", "lineage": "derived", "origin": ["ods.ods_opp_info.status"]}]}, {"id": "P04", "name": "机会点金额", "role": "measure", "meaning": "机会点的金额（当期快照）", "columns": [{"id": "F006", "name": "opp_amt", "comment": "机会点金额", "type": "DECIMAL(20,2)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.opp_amt"]}]}, {"id": "P05", "name": "关联对象", "role": "descriptive", "meaning": "属于哪个客户、谁负责、来自哪张审批单（直接创建的为空）", "columns": [{"id": "F003", "name": "cust_id", "comment": "客户ID", "type": "VARCHAR(64)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.cust_id"]}, {"id": "F010", "name": "manager_id", "comment": "客户经理ID", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.manager_id"]}, {"id": "F011", "name": "apply_no", "comment": "来源审批单号", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.apply_no"]}]}, {"id": "P06", "name": "借来的客户名称", "role": "descriptive", "meaning": "从客户表带出的客户名称；归客户对象所有，这里只是副本", "columns": [{"id": "F004", "name": "cust_name", "comment": "客户名称", "type": "VARCHAR(128)", "lineage": "pass_through", "origin": ["ods.ods_cust_info.cust_name"]}]}, {"id": "P07", "name": "技术列", "role": "technical", "meaning": "加工留痕，不进业务语义", "columns": [{"id": "F014", "name": "etl_time", "comment": "加工时间", "type": "TIMESTAMP", "lineage": "constant", "origin": []}]}]}, "DWB_OPP_PLAN_D": {"status": "verified", "row": "这是关于「机会点方案」的日度快照表：每个机会点方案在每个数据日期一行，记录它属于哪个机会点、方案名称、金额与状态。", "families": [{"id": "P01", "name": "键与数据日期", "role": "identity", "meaning": "方案ID + 数据日期唯一确定一行", "columns": [{"id": "F001", "name": "plan_id", "comment": "方案ID", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.plan_id"]}, {"id": "F010", "name": "data_date", "comment": "数据日期", "type": "DATE", "lineage": "constant", "origin": []}]}, {"id": "P02", "name": "方案内容", "role": "descriptive", "meaning": "方案自己的名称、版本、生效日期", "columns": [{"id": "F005", "name": "plan_name", "comment": "方案名称", "type": "VARCHAR(256)", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.plan_name"]}, {"id": "F008", "name": "plan_ver", "comment": "方案版本", "type": "INTEGER", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.plan_ver"]}, {"id": "F009", "name": "eff_date", "comment": "生效日期", "type": "DATE", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.eff_date"]}]}, {"id": "P03", "name": "方案金额", "role": "measure", "meaning": "方案的金额", "columns": [{"id": "F006", "name": "plan_amt", "comment": "方案金额", "type": "DECIMAL(20,2)", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.plan_amt"]}]}, {"id": "P04", "name": "方案状态", "role": "category", "meaning": "方案状态代码翻译成中文", "columns": [{"id": "F007", "name": "plan_status_name", "comment": "方案状态", "type": "VARCHAR(16)", "lineage": "derived", "origin": ["ods.ods_opp_plan.plan_status"]}]}, {"id": "P05", "name": "所属机会点", "role": "identity", "meaning": "这个方案挂在哪个机会点上（一个机会点可以有多个方案）", "columns": [{"id": "F002", "name": "opp_id", "comment": "机会点编号", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.opp_id"]}]}, {"id": "P06", "name": "借来的", "role": "descriptive", "meaning": "机会点名称和客户号是带出来的副本；机会点名称归机会点对象所有，客户号归客户对象所有。客户号是建方案时记下的，机会点转派客户后不会更新", "columns": [{"id": "F003", "name": "opp_name", "comment": "机会点名称", "type": "VARCHAR(256)", "lineage": "pass_through", "origin": ["ods.ods_opp_info.opp_name"]}, {"id": "F004", "name": "cust_id", "comment": "客户ID", "type": "VARCHAR(64)", "lineage": "pass_through", "origin": ["ods.ods_opp_plan.cust_id"]}]}, {"id": "P07", "name": "技术列", "role": "technical", "meaning": "加工留痕，不进业务语义", "columns": [{"id": "F011", "name": "etl_time", "comment": "加工时间", "type": "TIMESTAMP", "lineage": "constant", "origin": []}]}]}, "DWB_OPP_FCST_M": {"status": "verified", "row": "这是关于「机会点预测」的日度快照表：每个机会点在每个预测月份、每个数据日期一行，记录预测的金额与数量。", "families": [{"id": "P01", "name": "键与数据日期", "role": "identity", "meaning": "机会点编号 + 预测月份 + 数据日期唯一确定一行", "columns": [{"id": "F001", "name": "opp_id", "comment": "机会点编号", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_fcst.opp_id"]}, {"id": "F002", "name": "fcst_month", "comment": "预测月份", "type": "VARCHAR(6)", "lineage": "pass_through", "origin": ["ods.ods_opp_fcst.fcst_month"]}, {"id": "F007", "name": "data_date", "comment": "数据日期", "type": "DATE", "lineage": "constant", "origin": []}]}, {"id": "P02", "name": "预测度量", "role": "measure", "meaning": "对某个月预测的金额与数量（按机会点、月份汇总）", "columns": [{"id": "F003", "name": "fcst_amt", "comment": "预测金额", "type": "DECIMAL(20,2)", "lineage": "derived", "origin": ["ods.ods_opp_fcst.fcst_amt"]}, {"id": "F004", "name": "fcst_qty", "comment": "预测数量", "type": "DECIMAL(20,2)", "lineage": "derived", "origin": ["ods.ods_opp_fcst.fcst_qty"]}]}, {"id": "P03", "name": "预测版本", "role": "descriptive", "meaning": "这一版预测的版本号与预测日期", "columns": [{"id": "F005", "name": "fcst_version", "comment": "预测版本", "type": "INTEGER", "lineage": "derived", "origin": ["ods.ods_opp_fcst.fcst_version"]}, {"id": "F006", "name": "fcst_date", "comment": "预测日期", "type": "DATE", "lineage": "derived", "origin": ["ods.ods_opp_fcst.fcst_date"]}]}, {"id": "P04", "name": "技术列", "role": "technical", "meaning": "加工留痕，不进业务语义", "columns": [{"id": "F008", "name": "etl_time", "comment": "加工时间", "type": "TIMESTAMP", "lineage": "constant", "origin": []}]}]}, "DWB_OPP_APPROVAL_D": {"status": "verified", "row": "这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转成的机会点编号。", "families": [{"id": "P01", "name": "键与数据日期", "role": "identity", "meaning": "审批单号 + 数据日期唯一确定一行", "columns": [{"id": "F001", "name": "apply_no", "comment": "审批单号", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.apply_no"]}, {"id": "F011", "name": "data_date", "comment": "数据日期", "type": "DATE", "lineage": "constant", "origin": []}]}, {"id": "P02", "name": "申请内容", "role": "descriptive", "meaning": "申请的是哪个客户、哪个产品、多少钱、什么时候提的", "columns": [{"id": "F002", "name": "cust_id", "comment": "客户ID", "type": "VARCHAR(64)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.cust_id"]}, {"id": "F003", "name": "prod_code", "comment": "产品代码", "type": "VARCHAR(8)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.prod_code"]}, {"id": "F005", "name": "apply_date", "comment": "申请日期", "type": "DATE", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.apply_date"]}]}, {"id": "P03", "name": "申请金额", "role": "measure", "meaning": "申请的金额", "columns": [{"id": "F004", "name": "apply_amt", "comment": "申请金额", "type": "DECIMAL(20,2)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.apply_amt"]}]}, {"id": "P04", "name": "审批结果", "role": "category", "meaning": "审批状态代码与它的中文名，以及审批日期、审批人", "columns": [{"id": "F006", "name": "approve_status", "comment": "审批状态代码", "type": "VARCHAR(8)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.approve_status"]}, {"id": "F007", "name": "approve_status_name", "comment": "审批状态", "type": "VARCHAR(16)", "lineage": "derived", "origin": ["ods.ods_opp_apply.approve_status"]}, {"id": "F008", "name": "approve_date", "comment": "审批日期", "type": "DATE", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.approve_date"]}, {"id": "F010", "name": "approve_user", "comment": "审批人", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.approve_user"]}]}, {"id": "P05", "name": "转出的机会点", "role": "identity", "meaning": "审批通过后转成的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空", "columns": [{"id": "F009", "name": "opp_id", "comment": "机会点编号", "type": "VARCHAR(32)", "lineage": "pass_through", "origin": ["ods.ods_opp_apply.opp_id"]}]}, {"id": "P06", "name": "技术列", "role": "technical", "meaning": "加工留痕，不进业务语义", "columns": [{"id": "F012", "name": "etl_time", "comment": "加工时间", "type": "TIMESTAMP", "lineage": "constant", "origin": []}]}]}}}</script>
+<script>
+const DATA = JSON.parse(document.getElementById('payload').textContent);
+const M = DATA.model, DRILL = DATA.assets;
+const O = M.object, PARTS = M.parts, RELS = M.relations, ACTS = M.actions, SOURCES = M.sources;
+const MAIN = (SOURCES.find((s) => s.role === '主表') || {}).asset;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v) => (typeof v === 'number' ? v.toLocaleString('zh-CN') : esc(v));
+const assetLink = (name) => `<span class="asset-link" data-asset="${esc(name)}">${esc(name)}</span>`;
+const badge = (text, cls) => `<span class="badge ${cls}">${esc(text)}</span>`;
+const KCLS = {'关联': 'b-asc', '包含': 'b-comp', '来源': 'b-src'};
+const LV = {'加工里就这么连': 'b-sql', '同源': 'b-sql', '同名': 'b-same', '数据': 'b-data', '静态': 'b-draft'};
+const VCLS = {data: 'b-ok', data_warn: 'b-same', refuted: 'b-bad', static: 'b-draft'};
+const VTXT = {data: '数据验证通过', data_warn: '验证过，有要注意的', refuted: '验证下来不可靠', static: '没有用数据验证'};
+const BCLS = {'有记录': 'b-ok', '只记了当前值': 'b-same', '数据推断': 'b-same'};
+const rel = (id) => RELS.find((r) => r.id === id);
+const act = (id) => ACTS.find((a) => a.id === id);
+const goTab = (name) => { document.querySelector(`nav.tabs button[data-tab="${name}"]`).click(); window.scrollTo(0, 0); };
+
+function renderHero() {
+  $('hero').innerHTML = `
+    <div class="kicker">对象语义模型（样例）· 底层 object_model.json，本页只是视图</div>
+    <h1>${esc(O.name)}<span class="kind">对象</span></h1>
+    <p class="lead">${esc(O.definition)}</p>
+    <div class="chips">
+      <span class="chip">键 <b><code>${esc(O.key.column)}</code></b>（${esc(O.key.name)}）</span>
+      <span class="chip">现有 <b>${num(O.count)}</b> 个</span>
+      <span class="chip">属性 <b>${M.properties.reduce((n, g) => n + g.items.length, 0)}</b> 项，组成部分 <b>${PARTS.length}</b> 个</span>
+      <span class="chip">关系 <b>${RELS.length}</b> 条</span>
+      <span class="chip">动作 <b>${ACTS.length}</b> 个</span>
+      <span class="chip">数据来源 <b>${SOURCES.length}</b> 张表</span>
+      ${M.issues.length ? `<span class="chip">对不上的地方 <b style="color:var(--red)">${M.issues.length}</b> 条</span>` : ''}
+    </div>`;
+}
+
+function renderTabs() {
+  const tabs = [['overview', '概览'], ['def', '定义'], ['props', '属性'], ['rel', '关系'], ['act', '动作'], ['src', '数据来源']];
+  $('tabs').innerHTML = tabs.map(([id, t], i) => `<button data-tab="${id}" class="${i === 0 ? 'on' : ''}">${t}</button>`).join('');
+  $('tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    document.querySelectorAll('nav.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('section.page').forEach((s) => s.classList.toggle('on', s.id === 'p-' + b.dataset.tab));
+  });
+}
+
+// ── 下钻：某张表的族与列（来自那张表的资产说明书）──
+function familyBlock(name, famId) {
+  const f = (DRILL[name].families || []).find((x) => x.id === famId); if (!f) return '';
+  const rows = f.columns.map((c) => `<tr><td class="mono">${esc(c.id)}</td><td class="mono">${esc(c.name)}</td><td>${esc(c.comment)}</td>
+      <td class="mono">${esc(c.type || '—')}</td><td>${esc({pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'}[c.lineage] || c.lineage)}</td>
+      <td class="mono small">${esc(c.origin.join('、') || '常量/变量')}</td></tr>`).join('');
+  return `<details class="fam"><summary>${esc(f.id)} ${esc(f.name)} <span class="muted small">${esc(f.meaning)}</span></summary>
+    <div class="body"><table><thead><tr><th>编号</th><th>列</th><th>中文名</th><th>类型</th><th>全链路</th><th>物理来源</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+function assetPanel(name) {
+  const s = SOURCES.find((x) => x.asset === name) || {};
+  const d = DRILL[name] || {families: [], status: '—'};
+  return `<div class="card" id="asset-panel">
+    <h2>${esc(name)} ${s.role ? badge(s.role, s.role === '主表' ? 'b-main' : 'b-role') : ''} ${badge(d.status === 'verified' ? '资产说明书：已验证' : '资产说明书：草稿', d.status === 'verified' ? 'b-ok' : 'b-draft')}</h2>
+    <div class="small"><span class="muted">一行是什么：</span>${esc(d.row || '')}</div>
+    ${s.anchor ? `<div class="small" style="margin-top:6px"><span class="muted">用哪列认出对象：</span><code>${esc(s.anchor.join(', '))}</code>
+      ${s.anchor_unique === true ? badge('在这张表里唯一', 'b-ok') : badge('在这张表里不唯一（一对多）', 'b-same')}
+      <span class="muted">｜${esc(s.time_basis || '')}</span></div>
+    <div class="small"><span class="muted">供给模型的哪部分：</span>${(s.feeds || []).map(esc).join('；')}</div>` : ''}
+    <h3>这张表的族（来自资产说明书，点开看逐列）</h3>${d.families.map((f) => familyBlock(name, f.id)).join('') || '<div class="muted">没有这张表的资产说明书</div>'}
+  </div>`;
+}
+
+// ── 概览：来龙去脉 + 以对象为中心的关系图 + 数据来源 ──
+function lifecycle() {
+  const st = (n) => O.state.find((s) => s.name === n) || {values: []};
+  const a = (id, txt) => `<span class="ar"><b>${esc(id)} ${esc(txt)}</b>→</span>`;
+  const vals = (arr) => arr.map((v, i) => (i ? '<span class="valarrow">→</span>' : '') + `<span class="val">${esc(v)}</span>`).join('');
+  return `<h3>来龙去脉（动作）</h3>
+    <div class="flow"><span class="step proc">审批单</span>${a('A01', '审批通过并转成')}<span class="step obj">${esc(O.name)}</span>${a('A03', '阶段推进')}<span class="step">阶段</span>${a('A04', '赢 / 输')}<span class="step">结果</span></div>
+    <div class="subflow"><span class="lab">A02 直接创建：${esc(O.name)} ←（没有审批单）</span></div>
+    <div class="subflow"><span class="lab">A03 阶段：</span>${vals(st('阶段').values)}</div>
+    <div class="subflow"><span class="lab">A04 结果：</span>${vals(st('结果').values)}</div>
+    <div class="subflow"><span class="lab">A05 转派客户：</span>随时可能发生，改变「属于客户」这条关系</div>`;
+}
+const NW = {main: [460, 250, 260, 116], proc: [475, 24, 230, 68], left: [60, 0, 200, 72], right: [890, 0, 214, 88]};
+function graph() {
+  const cx = (b) => b[0] + b[2] / 2, cy = (b) => b[1] + b[3] / 2;
+  const main = NW.main, proc = NW.proc;
+  const L = {'客户': 170, '产品': 300, '客户经理': 430}, R = {'方案': 180, '预测': 330};
+  const boxOf = (name) => name === O.name ? main : name === '审批单' ? proc : (name in L ? [NW.left[0], L[name], NW.left[2], NW.left[3]] : [NW.right[0], R[name], NW.right[2], NW.right[3]]);
+  // 从对象出发的几条边，起点在对象盒子的边上错开，标签放在线的上方
+  const START = {R04: -34, R05: 0, R06: 34, R01: -22, R02: 22};
+  const node = (name, lines, cls, asset) => { const b = boxOf(name); const base = cls.includes('main') ? 58 : 48; return `<g class="node ${cls}" ${asset ? `data-asset="${esc(asset)}"` : ''} transform="translate(${b[0]},${b[1]})">
+      <rect width="${b[2]}" height="${b[3]}" rx="12"/><text x="16" y="${cls.includes('main') ? 36 : 27}">${esc(name)}</text>
+      ${lines.map((t, i) => `<text x="16" y="${base + i * 18}" class="sub">${esc(t)}</text>`).join('')}</g>`; };
+  const edge = (id, a, b, cls, l1, l2) => {
+    const ba = boxOf(a), bb = boxOf(b);
+    let x1, y1, x2, y2;
+    if (Math.abs(cx(ba) - cx(bb)) < 1) { const down = cy(ba) < cy(bb); x1 = cx(ba); y1 = ba[1] + (down ? ba[3] : 0); x2 = cx(bb); y2 = bb[1] + (down ? 0 : bb[3]); }
+    else { const left = cx(ba) < cx(bb); const dy = (START[id] || 0); x1 = ba[0] + (left ? ba[2] : 0); y1 = cy(ba) + dy; x2 = bb[0] + (left ? 0 : bb[2]); y2 = cy(bb); }
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, vert = Math.abs(x1 - x2) < 1;
+    const lx = vert ? mx + 14 : mx, ly = vert ? my - 6 : my - 20, anchor = vert ? 'start' : 'middle';   // 横向的标签放在线的中点上方
+    return `<g class="edge ${cls}" data-link="${id}"><path d="M${x1},${y1} L${x2},${y2}"><title>${esc(l1)} ${esc(l2)}</title></path>
+      <text x="${lx}" y="${ly}" text-anchor="${anchor}">${esc(l1)}</text><text x="${lx}" y="${ly + 17}" text-anchor="${anchor}" class="sub">${esc(l2)}</text></g>`;
+  };
+  const v = (id) => VTXT[(rel(id) || {}).verified] || '';
+  return `<svg viewBox="0 0 1164 520" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+    <marker id="arrowwarn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker></defs>
+    <text class="band" x="475" y="14">来龙去脉</text><text class="band" x="60" y="150">关联的对象</text><text class="band" x="890" y="160">包含的部分</text>
+    ${edge('R03', '审批单', O.name, '', 'A01 审批通过并转成 · R03 来源', `N:1 · ${v('R03')}`)}
+    ${edge('R04', O.name, '客户', '', 'R04 属于 · N:1', 'cust_id · 数据验证通过')}
+    ${edge('R05', O.name, '产品', 'dashed', 'R05 针对 · N:1', 'prod_code · 没有主表')}
+    ${edge('R06', O.name, '客户经理', 'dashed', 'R06 负责 · N:1', 'manager_id · 没有主表')}
+    ${edge('R01', O.name, '方案', '', 'R01 包含 · 1:N', 'opp_id · 数据验证通过')}
+    ${edge('R02', O.name, '预测', 'warn', 'R02 包含 · 1:N 按月', 'opp_id · 有要注意的')}
+    ${node('审批单', ['审批表的记录'], 'proc', 'DWB_OPP_APPROVAL_D')}
+    ${node(O.name, [`键 ${O.key.column} · ${O.time_basis.split('（')[0]} · ${O.count} 个`, 'A03 阶段推进 · A04 赢 / 输', 'A05 转派客户'], 'main', MAIN)}
+    ${node('客户', ['另一个对象'], '', 'DIM_CUSTOMER')}
+    ${node('产品', ['这组输入里没有主表'], 'unknown', '')}
+    ${node('客户经理', ['这组输入里没有主表'], 'unknown', '')}
+    ${node('方案', ['明细 · ' + esc((PARTS.find((p) => p.name === '方案') || {}).per_object || ''), 'A06 创建 / 提交 / 确认'], '', 'DWB_OPP_PLAN_D')}
+    ${node('预测', ['度量 · 每个机会点 6 行', 'A07 更新'], '', 'DWB_OPP_FCST_M')}
+  </svg>`;
+}
+let selected = null;
+function renderOverview() {
+  const facts = `<div class="card"><h2>${esc(O.name)}是什么</h2><div>${esc(O.definition)}</div>
+      <h3>怎么读这份模型</h3><ol class="notes">${M.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ol></div>`;
+  $('p-overview').innerHTML = `
+    <div class="card"><h2>概览</h2>${lifecycle()}
+      <h3>对象关系图</h3>${graph()}
+      <div class="small muted">中间是对象本身；箭头从对象指出去。实线是有数据来源的，虚线表示这组输入里没有那个对象的主表。<span style="color:var(--amber)">橙色</span>是验证过但有要注意的地方。点实线的表名可以下钻。</div>
+      <h3>数据来源（映射到资产）</h3><div class="srcs">${SOURCES.map((s) => `<div class="src" data-asset="${esc(s.asset)}">
+        <div>${assetLink(s.asset)}</div><div style="margin:4px 0">${badge(s.role, s.role === '主表' ? 'b-main' : 'b-role')}</div>
+        <div class="feeds">供给：${(s.feeds || []).map(esc).join('；')}</div></div>`).join('')}</div>
+    </div>
+    <div class="grid2"><div>${facts}</div><div id="overview-side">${selected ? assetPanel(selected) : '<div class="card muted">点图里或数据来源里的表名，看它的族和逐列明细（来自那张表的资产说明书）。</div>'}</div></div>`;
+}
+
+// ── 定义 ──
+function renderDef() {
+  const idn = O.identity_in.map((x) => `<tr><td>${assetLink(x.asset)}</td><td><code>${esc(x.columns.join(', '))}</code></td>
+      <td>${x.unique ? badge('唯一（一行就是这个对象）', 'b-ok') : badge('不唯一（多行对应一个对象）', 'b-same')}</td><td>${esc(x.how)}</td></tr>`).join('');
+  const states = O.state.map((s) => `<div class="card"><h3>${esc(s.name)} <span class="muted small">${assetLink(s.asset)} · <code>${esc(s.column)}</code>${s.code_column ? '（代码 <code>' + esc(s.code_column) + '</code>）' : ''}</span></h3>
+      <div>${(s.values || []).map((v, i) => (i ? '<span class="valarrow">→</span>' : '') + `<span class="val">${esc(v)}</span>`).join('')}</div>
+      <div class="small muted">${esc(s.flow)}｜依据：${s.evidence.map(esc).join('；')}</div></div>`).join('');
+  const cls = O.classifications.map((c) => `<tr><td>${esc(c.name)}</td><td>${assetLink(c.by.asset)} · <code>${esc(c.by.column)}</code></td>
+      <td>${c.values.map((v) => `<span class="val">${esc(v.value)}${v.count != null ? ' <b>' + num(v.count) + '</b>' : ''}</span>`).join('')}</td><td class="small">${c.evidence.map(esc).join('；')}</td></tr>`).join('');
+  $('p-def').innerHTML = `<div class="card"><h2>${esc(O.name)}是什么</h2><div>${esc(O.definition)}</div>
+      <div class="small" style="margin-top:8px"><span class="muted">键：</span><code>${esc(O.key.column)}</code>（${esc(O.key.name)}）｜<span class="muted">现有</span> ${num(O.count)} 个｜${esc(O.time_basis)}</div>
+      <h3>依据</h3><ul>${O.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>
+    <div class="card"><h2>在各张表里怎么认出它</h2><table><thead><tr><th>表</th><th>用哪列</th><th>对象键在这张表里</th><th>说明</th></tr></thead><tbody>${idn}</tbody></table></div>
+    <h2 style="font-size:18px;color:var(--navy)">状态</h2>${states}
+    <div class="card"><h2>分类</h2><table><thead><tr><th>按什么分</th><th>看哪列</th><th>取值</th><th>依据</th></tr></thead><tbody>${cls}</tbody></table></div>`;
+}
+
+// ── 属性 ──
+const KINDC = {'明细': 'b-comp', '度量': 'b-mea'};
+function propTable(items) {
+  const seen = new Set();
+  const fams = items.map((it) => it.source || {}).filter((s) => s.asset && s.family).filter((s) => {
+    const k = s.asset + '|' + s.family; if (seen.has(k)) return false; seen.add(k); return true; });
+  return `<table><thead><tr><th>属性</th><th>来自哪张表的哪一列</th><th>说明</th><th>别处的副本</th></tr></thead><tbody>${items.map((it) => {
+    const s = it.source || {};
+    return `<tr><td><b>${esc(it.name)}</b></td>
+      <td>${s.asset ? `${assetLink(s.asset)} · 族 <code>${esc(s.family || '')}</code> · 列 <code>${esc(s.column || '')}</code>` : '<span class="muted">—</span>'}</td>
+      <td class="small">${it.measure ? badge('度量', 'b-mea') + ' ' + esc(it.measure) : ''}${it.values ? '<div>取值：' + it.values.map(esc).join('、') + '</div>' : ''}</td>
+      <td class="small">${(it.copies || []).map((c) => `${assetLink(c.asset)}${c.family ? ' 的族 <code>' + esc(c.family) + '</code>' : ''}：${esc(c.note)}`).join('<br>') || '<span class="muted">没有</span>'}</td></tr>`;
+  }).join('')}</tbody></table>
+  ${fams.length ? `<div class="small muted" style="margin-top:8px">涉及的族（点开看逐列明细）：</div>${fams.map((s) => familyBlock(s.asset, s.family)).join('')}` : ''}`;
+}
+function renderProps() {
+  const groups = M.properties.map((g) => `<h3>${esc(g.name)}</h3>${propTable(g.items)}`).join('');
+  const parts = PARTS.map((p) => `<div class="card"><h2>${esc(p.name)} ${badge(p.kind, KINDC[p.kind] || 'b-role')} ${badge(p.cardinality, 'b-role')} <span class="muted small">挂在对象上：通过 ${esc(p.attach_via)}，用 <code>${esc(p.attach_key.join(', '))}</code>｜${esc(p.per_object)}</span></h2>
+      <div class="small muted">部分自己的键：<code>${esc(p.key.join(', '))}</code>｜数据来源：${assetLink(p.source)}</div>
+      ${propTable(p.properties)}
+      ${(p.carried_copies || []).length ? `<div class="small" style="margin-top:8px"><span class="muted">这个部分的表里还带着：</span>${p.carried_copies.map((c) => `${assetLink(c.asset)} 的 <code>${esc(c.columns.join(', '))}</code>：${esc(c.note)}`).join('；')}</div>` : ''}</div>`).join('');
+  $('p-props').innerHTML = `<div class="card"><h2>自己的属性</h2><div class="small muted" style="margin-bottom:8px">每一项指向资产说明书里的族和列；点族名看逐列明细。</div>${groups}</div>
+    <h2 style="font-size:18px;color:var(--navy)">名下的部分</h2><div class="small muted" style="margin:-6px 0 10px">它们不是独立的对象，是${esc(O.name)}的组成部分；关系页里的「包含」说的就是它们怎么挂上来。</div>${parts}`;
+}
+
+// ── 关系 ──
+function renderRel() {
+  const rows = RELS.map((r) => {
+    const keys = r.keys.map((k) => `<div style="margin:2px 0">${assetLink(k.from.asset)} <code>${esc(k.from.column)}</code>${k.to ? ` → ${k.to.object ? '<b>' + esc(k.to.object) + '</b> ' : ''}${assetLink(k.to.asset)} <code>${esc(k.to.column)}</code>` : ''}
+        ${k.reliable === false ? badge('不可靠', 'b-bad') + ` <span class="small muted">${esc(k.note)}</span>` : badge('可靠', 'b-ok')}</div>`).join('');
+    const ev = r.evidence.map((e) => `<li>${badge(e.level, LV[e.level] || 'b-role')} ${esc(e.text)}</li>`).join('');
+    return `<tr><td class="mono">${esc(r.id)}</td><td>${badge(r.kind, KCLS[r.kind] || 'b-role')}<div><b>${esc(r.name)}</b></div>
+        <div class="small muted">${esc(r.from)} → ${esc(r.to)}${r.produced_by ? `｜由 ${esc(r.produced_by)} 产生` : ''}${r.changed_by ? `｜会被 ${esc(r.changed_by)} 改变` : ''}</div></td>
+      <td>${esc(r.cardinality)}</td><td>${keys}${r.target && r.target.known === false ? `<div class="small" style="color:var(--amber)">${esc(r.target.note)}</div>` : ''}</td>
+      <td><ul style="margin:0;padding-left:16px">${ev}</ul></td>
+      <td>${badge(VTXT[r.verified], VCLS[r.verified])}${(r.notes || []).map((n) => `<div class="small" style="color:${r.verified === 'data' ? 'var(--mute)' : 'var(--red)'};margin-top:4px">${esc(n)}</div>`).join('')}</td></tr>`;
+  }).join('');
+  $('p-rel').innerHTML = `<div class="card"><h2>关系：和别的对象怎么关联、包含什么、从哪来</h2>
+    <div class="small muted" style="margin-bottom:8px">${badge('关联', 'b-asc')} 和别的对象　${badge('包含', 'b-comp')} 名下的部分　${badge('来源', 'b-src')} 由什么转来。一条关系可以有几组键，可靠的才拿来用。证据：${badge('加工里就这么连', 'b-sql')} ${badge('同名', 'b-same')} ${badge('数据', 'b-data')} ${badge('静态', 'b-draft')}</div>
+    <table><thead><tr><th>编号</th><th>关系</th><th>基数</th><th>用哪两列连</th><th>证据</th><th>结论与注意</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// ── 动作 ──
+function renderAct() {
+  const cards = ACTS.map((a) => `<div class="card act"><h3><span class="mono muted">${esc(a.id)}</span> ${esc(a.name)} <span class="muted small">作用于「${esc(a.acts_on)}」</span> ${badge(a.basis, BCLS[a.basis] || 'b-draft')}</h3>
+      <div><span class="muted">带来什么改变：</span>${esc(a.effect)}</div>
+      <div><span class="muted">记录在哪：</span>${(a.recorded_in || []).map((r) => `${assetLink(r.asset)} 的 ${r.columns.map((c) => '<code>' + esc(c) + '</code>').join('、')}`).join('；') || '<span class="muted">没有记录</span>'}</div>
+      ${(a.notes || []).length ? `<ul class="small" style="margin:6px 0 0">${a.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+      ${(a.checks || []).length ? `<div class="small muted" style="margin-top:4px">依据的数据检查：${a.checks.map(esc).join('、')}</div>` : ''}</div>`).join('');
+  $('p-act').innerHTML = `<div class="small muted" style="margin:4px 0 12px">对象身上会发生的事：被创建、状态变了、换了客户……每一个都写明记录在哪张表的哪几列。「只记了当前值」表示能看到现在是什么样，查不到什么时候变的；「数据推断」表示没有专门记录，是从数据对不上推断出来的。</div>${cards}`;
+}
+
+// ── 数据来源 ──
+function renderSrc() {
+  const src = SOURCES.map((s) => `<tr><td>${assetLink(s.asset)}</td><td>${badge(s.role, s.role === '主表' ? 'b-main' : 'b-role')}</td>
+      <td>${(s.feeds || []).map(esc).join('；')}</td><td><code>${esc((s.anchor || []).join(', '))}</code></td>
+      <td>${s.anchor_unique === true ? '一对一' : s.anchor_unique === false ? '一对多' : '—'}</td><td>${esc(s.time_basis || '')}</td>
+      <td>${badge(s.manual_status === 'verified' ? '已验证' : s.manual_status, s.manual_status === 'verified' ? 'b-ok' : 'b-draft')}</td></tr>`).join('');
+  const ck = M.checks.map((c) => `<tr><td class="mono">${esc(c.id)}</td><td>${esc(c.kind)}</td><td>${esc(c.purpose)}</td><td class="mono">${esc(c.claim || '只留证')}</td>
+      <td>${c.holds === true ? badge('成立', 'b-ok') : c.holds === false ? badge('不成立', 'b-bad') : badge('只留证', 'b-draft')}</td><td class="mono">${esc(c.result)}</td></tr>`).join('');
+  const is = M.issues.map((c) => `<div class="card issue"><h3>${esc(c.kind)}</h3><div>${esc(c.text)}</div>
+      <div class="small" style="margin-top:6px"><span class="muted">关系到：</span>${(c.affects || []).map((x) => `<code>${esc(x)}</code>`).join('、')}｜<span class="muted">依据：</span>${c.evidence.map(esc).join('；')}</div></div>`).join('');
+  $('p-src').innerHTML = `<div class="card"><h2>映射到资产：每张表供给模型的哪部分</h2>
+      <div class="small muted" style="margin-bottom:8px">用哪列认出对象；对象键在这张表里是否唯一，决定一对一还是一对多。</div>
+      <table><thead><tr><th>表</th><th>角色</th><th>供给</th><th>用哪列认出对象</th><th>对象键</th><th>时间口径</th><th>资产说明书</th></tr></thead><tbody>${src}</tbody></table></div>
+    <div class="card"><h2>跨表的数据检查（真跑）</h2>
+      <div class="small muted" style="margin-bottom:8px">每张表自己的粒度键检查记在各自的资产说明书里；这里是表与表之间的检查，是关系和动作的证据。</div>
+      <table><thead><tr><th>编号</th><th>类型</th><th>想确认什么</th><th>主张</th><th>结论</th><th>结果</th></tr></thead><tbody>${ck}</tbody></table></div>
+    <h2 style="font-size:18px;color:var(--navy)">对不上的地方（${M.issues.length} 条）</h2>${is || '<div class="card">没有</div>'}`;
+}
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-asset]');
+  if (!a || !a.dataset.asset) return;
+  selected = a.dataset.asset;
+  renderOverview();
+  const panel = document.getElementById('asset-panel');
+  if (panel) panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+});
+renderHero(); renderTabs(); renderOverview(); renderDef(); renderProps(); renderRel(); renderAct(); renderSrc();
+</script>
+</body>
+</html>
