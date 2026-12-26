@@ -1,0 +1,298 @@
+{
+  "schema_version": "2.0",
+  "asset": "DIM_CUSTOMER",
+  "background": [],
+  "metrics": {
+    "measures": [],
+    "enums": [],
+    "rules": []
+  },
+  "conflicts": [],
+  "row": {
+    "one_sentence": "这是关于「客户」的当前态表：每个客户一行，记录其名称、类型、所属区域与客户经理。",
+    "subject": "客户",
+    "kind": "object",
+    "grain_fields": [
+      "F001"
+    ],
+    "time_basis": "当前态（MERGE 按客户号合并，不留历史）",
+    "update_frequency": "每日",
+    "evidence": [
+      "DDL 主键 (cust_id)",
+      "MERGE 写入：按客户号合并，不留历史",
+      "C001：cust_id 唯一性成立（去重键数 = 行数）"
+    ],
+    "confirmation": "data"
+  },
+  "access_rules": {
+    "must_filters": [],
+    "partition": {
+      "column": "",
+      "how_to_pick_latest": "",
+      "data_range": "",
+      "evidence": []
+    },
+    "freshness": "每日加工",
+    "counting_notes": "一行一个客户；按客户计数直接 COUNT(*)",
+    "evidence": [
+      "粒度键 cust_id"
+    ]
+  },
+  "catalog": {
+    "groups": [
+      {
+        "id": "P01",
+        "name": "键",
+        "aliases": [],
+        "meaning": "客户编号，唯一确定一行",
+        "role": "identity",
+        "fields": [
+          "F001"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "DDL 主键 (cust_id)",
+          "MERGE 写入：按客户号合并，不留历史",
+          "C001：cust_id 唯一性成立（去重键数 = 行数）"
+        ],
+        "confirmation": "data"
+      },
+      {
+        "id": "P02",
+        "name": "客户基本信息",
+        "aliases": [],
+        "meaning": "客户自身的名称与类型（P 个人 / C 企业）；归客户对象所有，本表就是它的主表",
+        "role": "descriptive",
+        "fields": [
+          "F002",
+          "F003"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "来源都是 ods.ods_cust_info_di",
+          "全链路直取，没有加工"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P03",
+        "name": "归属信息",
+        "aliases": [],
+        "meaning": "客户所属的区域与客户经理",
+        "role": "descriptive",
+        "fields": [
+          "F004",
+          "F005"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "来源 ods.ods_cust_info_di",
+          "全链路直取"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P04",
+        "name": "技术列",
+        "aliases": [],
+        "meaning": "加工留痕，不进业务语义",
+        "role": "technical",
+        "fields": [
+          "F006"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "常量 CURRENT_TIMESTAMP"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "columns": [
+      {
+        "id": "F001",
+        "name": "cust_id",
+        "comment": "客户ID",
+        "type": "VARCHAR(64)",
+        "group": "P01",
+        "group_name": "键",
+        "role": "identity",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_cust_info",
+            "field": "cust_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "c.cust_id"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": true,
+        "data": {}
+      },
+      {
+        "id": "F002",
+        "name": "cust_name",
+        "comment": "客户名称",
+        "type": "VARCHAR(128)",
+        "group": "P02",
+        "group_name": "客户基本信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_cust_info",
+            "field": "cust_name"
+          }
+        ],
+        "expressions": {
+          "step_1": "c.cust_name"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F003",
+        "name": "cust_type",
+        "comment": "客户类型",
+        "type": "VARCHAR(8)",
+        "group": "P02",
+        "group_name": "客户基本信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_cust_info",
+            "field": "cust_type"
+          }
+        ],
+        "expressions": {
+          "step_1": "c.cust_type"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F004",
+        "name": "region_id",
+        "comment": "区域编码",
+        "type": "VARCHAR(16)",
+        "group": "P03",
+        "group_name": "归属信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_cust_info",
+            "field": "region_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "c.region_id"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F005",
+        "name": "manager_id",
+        "comment": "客户经理ID",
+        "type": "VARCHAR(32)",
+        "group": "P03",
+        "group_name": "归属信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_cust_info",
+            "field": "manager_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "c.manager_id"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F006",
+        "name": "etl_time",
+        "comment": "加工时间",
+        "type": "TIMESTAMP",
+        "group": "P04",
+        "group_name": "技术列",
+        "role": "technical",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "CURRENT_TIMESTAMP AS etl_time"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      }
+    ]
+  },
+  "draft_analysis_time": "2026-01-01 00:00:00",
+  "generated_at": "2026-12-26 16:30:37",
+  "status": "verified",
+  "notes": {
+    "gaps": [],
+    "reminders": []
+  },
+  "rows": null,
+  "data_checks": [
+    {
+      "id": "C001",
+      "kind": "唯一性",
+      "fields": [
+        "cust_id"
+      ],
+      "purpose": "粒度键唯一吗（每行对应唯一的一个客户）",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    }
+  ]
+}

@@ -1,0 +1,405 @@
+{
+  "schema_version": "2.0",
+  "asset": "DWB_OPP_FCST_M",
+  "background": [],
+  "metrics": {
+    "measures": [
+      {
+        "name": "预测金额",
+        "group": "P02",
+        "fields": [
+          "F003"
+        ],
+        "definition": "某机会点在某个月的预测金额",
+        "template": "SUM(f.fcst_amt)",
+        "filters": [
+          "只取 del_flag = '0' 的预测明细"
+        ],
+        "time_window": "预测月份 fcst_month",
+        "additive": "跨机会点、跨预测月份可加；同一机会点同一月份跨数据日期不可加",
+        "unit": "元",
+        "evidence": [
+          "表达式原文"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "name": "预测数量",
+        "group": "P02",
+        "fields": [
+          "F004"
+        ],
+        "definition": "某机会点在某个月的预测数量",
+        "template": "SUM(f.fcst_qty)",
+        "filters": [],
+        "time_window": "预测月份 fcst_month",
+        "additive": "跨机会点、跨预测月份可加",
+        "unit": "件",
+        "evidence": [
+          "表达式原文"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "enums": [],
+    "rules": []
+  },
+  "conflicts": [],
+  "row": {
+    "one_sentence": "这是关于「机会点预测」的日度快照表：每个机会点在每个预测月份、每个数据日期一行，记录预测的金额与数量。",
+    "subject": "机会点预测",
+    "kind": "observation",
+    "grain_fields": [
+      "F001",
+      "F002",
+      "F007"
+    ],
+    "time_basis": "按日快照；每日重写当天分区。每一行是对未来某个月的预测",
+    "update_frequency": "每日",
+    "evidence": [
+      "DDL 主键 (data_date, fcst_month, opp_id)",
+      "DDL：PARTITION BY RANGE (data_date)",
+      "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
+      "C001：data_date, fcst_month, opp_id 唯一性成立（去重键数 = 行数）"
+    ],
+    "confirmation": "data"
+  },
+  "access_rules": {
+    "must_filters": [
+      {
+        "condition": "data_date = '<数据日期>'",
+        "why": "按日分区，取数必须限定数据日期",
+        "fields": [
+          "F007"
+        ],
+        "evidence": [
+          "DDL：PARTITION BY RANGE (data_date)",
+          "每日重写当天分区（写入方式 TRUNCATE PARTITION）"
+        ]
+      }
+    ],
+    "partition": {
+      "column": "F007",
+      "how_to_pick_latest": "取 data_date 的最大值",
+      "data_range": "现有数据 2026-12-18",
+      "evidence": [
+        "DDL：PARTITION BY RANGE (data_date)",
+        "每日重写当天分区（写入方式 TRUNCATE PARTITION）"
+      ]
+    },
+    "freshness": "每日加工",
+    "counting_notes": "一行是机会点 × 预测月份；一个机会点有 6 行。按机会点汇总要先按机会点收拢；有 3 行挂不到机会点（见对象说明书）",
+    "evidence": [
+      "粒度键 (opp_id, fcst_month, data_date)"
+    ]
+  },
+  "catalog": {
+    "groups": [
+      {
+        "id": "P01",
+        "name": "键与数据日期",
+        "aliases": [],
+        "meaning": "机会点编号 + 预测月份 + 数据日期唯一确定一行",
+        "role": "identity",
+        "fields": [
+          "F001",
+          "F002",
+          "F007"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "DDL 主键 (data_date, fcst_month, opp_id)",
+          "DDL：PARTITION BY RANGE (data_date)",
+          "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
+          "C001：data_date, fcst_month, opp_id 唯一性成立（去重键数 = 行数）"
+        ],
+        "confirmation": "data"
+      },
+      {
+        "id": "P02",
+        "name": "预测度量",
+        "aliases": [],
+        "meaning": "对某个月预测的金额与数量（按机会点、月份汇总）",
+        "role": "measure",
+        "fields": [
+          "F003",
+          "F004"
+        ],
+        "axis": "",
+        "unit": "元 / 件",
+        "nullable_meaning": "",
+        "evidence": [
+          "SUM(f.fcst_amt) / SUM(f.fcst_qty) 按 opp_id, fcst_month 分组"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P03",
+        "name": "预测版本",
+        "aliases": [],
+        "meaning": "这一版预测的版本号与预测日期",
+        "role": "descriptive",
+        "fields": [
+          "F005",
+          "F006"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "MAX(f.fcst_version) / MAX(f.fcst_date)"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P04",
+        "name": "技术列",
+        "aliases": [],
+        "meaning": "加工留痕，不进业务语义",
+        "role": "technical",
+        "fields": [
+          "F008"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "常量 CURRENT_TIMESTAMP"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "columns": [
+      {
+        "id": "F001",
+        "name": "opp_id",
+        "comment": "机会点编号",
+        "type": "VARCHAR(32)",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_fcst",
+            "field": "opp_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "f.opp_id"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": true,
+        "data": {}
+      },
+      {
+        "id": "F002",
+        "name": "fcst_month",
+        "comment": "预测月份",
+        "type": "VARCHAR(6)",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_fcst",
+            "field": "fcst_month"
+          }
+        ],
+        "expressions": {
+          "step_1": "f.fcst_month"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F003",
+        "name": "fcst_amt",
+        "comment": "预测金额",
+        "type": "DECIMAL(20,2)",
+        "group": "P02",
+        "group_name": "预测度量",
+        "role": "measure",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "aggregate",
+        "origin": [
+          {
+            "table": "ods.ods_opp_fcst",
+            "field": "fcst_amt"
+          }
+        ],
+        "expressions": {
+          "step_1": "SUM(f.fcst_amt) AS fcst_amt"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F004",
+        "name": "fcst_qty",
+        "comment": "预测数量",
+        "type": "DECIMAL(20,2)",
+        "group": "P02",
+        "group_name": "预测度量",
+        "role": "measure",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "aggregate",
+        "origin": [
+          {
+            "table": "ods.ods_opp_fcst",
+            "field": "fcst_qty"
+          }
+        ],
+        "expressions": {
+          "step_1": "SUM(f.fcst_qty) AS fcst_qty"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F005",
+        "name": "fcst_version",
+        "comment": "预测版本",
+        "type": "INTEGER",
+        "group": "P03",
+        "group_name": "预测版本",
+        "role": "descriptive",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "aggregate",
+        "origin": [
+          {
+            "table": "ods.ods_opp_fcst",
+            "field": "fcst_version"
+          }
+        ],
+        "expressions": {
+          "step_1": "MAX(f.fcst_version) AS fcst_version"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F006",
+        "name": "fcst_date",
+        "comment": "预测日期",
+        "type": "DATE",
+        "group": "P03",
+        "group_name": "预测版本",
+        "role": "descriptive",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "aggregate",
+        "origin": [
+          {
+            "table": "ods.ods_opp_fcst",
+            "field": "fcst_date"
+          }
+        ],
+        "expressions": {
+          "step_1": "MAX(f.fcst_date) AS fcst_date"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F007",
+        "name": "data_date",
+        "comment": "数据日期",
+        "type": "DATE",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "TO_DATE('${P_CYCLE_ID}', 'YYYYMMDD') AS data_date"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": true,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F008",
+        "name": "etl_time",
+        "comment": "加工时间",
+        "type": "TIMESTAMP",
+        "group": "P04",
+        "group_name": "技术列",
+        "role": "technical",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "CURRENT_TIMESTAMP AS etl_time"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      }
+    ]
+  },
+  "draft_analysis_time": "2026-01-01 00:00:00",
+  "generated_at": "2026-12-26 16:30:37",
+  "status": "verified",
+  "notes": {
+    "gaps": [],
+    "reminders": []
+  },
+  "rows": null,
+  "data_checks": [
+    {
+      "id": "C001",
+      "kind": "唯一性",
+      "fields": [
+        "opp_id",
+        "fcst_month",
+        "data_date"
+      ],
+      "purpose": "粒度键唯一吗（每行对应唯一的一个业务对象）",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    }
+  ]
+}

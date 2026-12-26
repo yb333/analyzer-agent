@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>对象说明书 · 机会点（样例）</title>
+<style>
+  :root { --ink:#1d2433; --mute:#64748b; --line:#e2e8f0; --bg:#f6f8fb; --card:#ffffff;
+          --navy:#1e3a5f; --teal:#0f766e; --amber:#b45309; --red:#b91c1c; --green:#15803d; --blue:#1d4ed8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 24px 60px; }
+  header.hero { background: var(--card); border:1px solid var(--line); border-radius: 14px; padding: 22px 26px; }
+  .kicker { color: var(--mute); font-size: 13px; letter-spacing: .08em; }
+  h1 { font-size: 26px; margin: 4px 0 6px; }
+  h1 .obj { color: var(--navy); }
+  .lead { margin: 0 0 14px; font-size: 16px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { background: var(--bg); border:1px solid var(--line); border-radius: 999px; padding: 3px 12px; font-size: 13px; color: var(--ink); }
+  .chip b { color: var(--navy); }
+  nav.tabs { display:flex; gap:4px; margin: 18px 0 14px; border-bottom:1px solid var(--line); }
+  nav.tabs button { background:none; border:none; border-bottom: 2px solid transparent; padding: 9px 14px; font: inherit; color: var(--mute); cursor:pointer; }
+  nav.tabs button.on { color: var(--navy); border-bottom-color: var(--navy); font-weight: 600; }
+  section.page { display:none; }
+  section.page.on { display:block; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; margin: 0 0 10px; color: var(--navy); }
+  .card h3 { font-size: 15px; margin: 14px 0 6px; }
+  .grid2 { display:grid; grid-template-columns: 1.15fr .85fr; gap:16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width:100%; border-collapse: collapse; font-size: 14px; }
+  table.wide th:nth-child(-n+4), table.wide td:nth-child(-n+4), table.wide th:nth-child(6), table.wide td:nth-child(6),
+  table.wide th:nth-child(7), table.wide td:nth-child(7), table.wide th:nth-child(9), table.wide td:nth-child(9) { white-space: nowrap; }
+  table.wide th:nth-child(5), table.wide td:nth-child(5) { min-width: 280px; }
+  th, td { text-align:left; padding: 8px 10px; border-bottom:1px solid var(--line); vertical-align: top; }
+  th { color: var(--mute); font-weight: 600; background: var(--bg); }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+  code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
+  .badge { display:inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border:1px solid; white-space:nowrap; }
+  .b-main { color:#fff; background:var(--navy); border-color:var(--navy); }
+  .b-role { color:var(--navy); border-color:#c7d2e3; background:#eef2f8; }
+  .b-sql { color:var(--green); border-color:#bbf7d0; background:#f0fdf4; }
+  .b-same { color:var(--amber); border-color:#fde68a; background:#fffbeb; }
+  .b-data { color:var(--blue); border-color:#bfdbfe; background:#eff6ff; }
+  .b-ok { color:var(--green); border-color:#bbf7d0; background:#f0fdf4; }
+  .b-bad { color:var(--red); border-color:#fecaca; background:#fef2f2; }
+  .b-draft { color:var(--mute); border-color:var(--line); background:var(--bg); }
+  .b-kind { color:var(--teal); border-color:#99f6e4; background:#f0fdfa; }
+  .verdict-不采用 { color:var(--amber); border-color:#fde68a; background:#fffbeb; }
+  .verdict-错误 { color:var(--red); border-color:#fecaca; background:#fef2f2; }
+  .verdict-不完整 { color:var(--red); border-color:#fecaca; background:#fef2f2; }
+  .muted { color: var(--mute); }
+  .small { font-size: 13px; }
+  .asset-link { color: var(--navy); font-weight: 600; cursor:pointer; text-decoration: underline dotted; }
+  .hops { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin: 8px 0; }
+  .hop { background:#eef2f8; border:1px solid #c7d2e3; border-radius: 8px; padding: 6px 10px; }
+  .hop small { display:block; color: var(--mute); font-size: 12px; }
+  .arrow { color: var(--mute); font-size: 13px; text-align:center; }
+  .arrow b { display:block; color: var(--navy); }
+  .alt { border-left: 3px solid var(--line); padding: 6px 12px; margin: 8px 0; background: var(--bg); border-radius: 0 8px 8px 0; }
+  details { margin-top: 8px; }
+  summary { cursor:pointer; color: var(--navy); }
+  pre { background:#0f172a; color:#e2e8f0; padding: 12px 14px; border-radius: 8px; overflow:auto; font-size: 13px; line-height: 1.55; }
+  .life { display:flex; flex-wrap:wrap; gap:8px; align-items:center; color: var(--navy); font-weight: 600; }
+  .life .stage { background:#eef2f8; border:1px solid #c7d2e3; border-radius:8px; padding: 4px 12px; white-space:nowrap; }
+  svg { width:100%; height:auto; display:block; }
+  .node rect { fill:#fff; stroke:#c7d2e3; stroke-width:1.5; cursor:pointer; }
+  .node.main rect { fill:var(--navy); stroke:var(--navy); }
+  .node.main text { fill:#fff; }
+  .node:hover rect { stroke: var(--navy); stroke-width: 2.5; }
+  .node text { font-size: 15px; fill: var(--ink); font-weight: 600; }
+  .node text.sub { font-size: 12px; fill: var(--mute); font-weight: 400; }
+  .node.main text.sub { fill:#cbd5e1; }
+  .edge path { fill:none; stroke:#64748b; stroke-width: 1.6; marker-end: url(#arrow); }
+  .edge.bad path { stroke: var(--red); stroke-dasharray: 6 5; marker-end: url(#arrowbad); }
+  .edge.hl path { stroke: var(--navy); stroke-width: 3; }
+  .edge text { font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+  .edge text.sub { fill: var(--mute); font-size: 12px; }
+  .edge.bad text { fill: var(--red); }
+  .edge.bad text.sub { fill: var(--red); }
+  .fam { border:1px solid var(--line); border-radius: 8px; margin: 8px 0; overflow:hidden; }
+  .fam > summary { padding: 8px 12px; background: var(--bg); }
+  .fam .body { padding: 4px 12px 10px; }
+  .pill-row { display:flex; flex-wrap:wrap; gap:6px; }
+  .path { border:1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--card); }
+  .path h3 { margin: 0 0 6px; font-size: 16px; }
+  .conflict { border-left: 4px solid var(--red); }
+  .conflict h3 { color: var(--red); margin-top: 0; }
+  .notes li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero" id="hero"></header>
+  <nav class="tabs" id="tabs"></nav>
+  <section class="page on" id="p-overview"></section>
+  <section class="page" id="p-assets"></section>
+  <section class="page" id="p-aspects"></section>
+  <section class="page" id="p-links"></section>
+  <section class="page" id="p-paths"></section>
+  <section class="page" id="p-checks"></section>
+</div>
+<script type="application/json" id="payload">__PAYLOAD__</script>
+<script>
+const DATA = JSON.parse(document.getElementById('payload').textContent);
+const M = DATA.object, DRILL = DATA.assets;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const asset = (name) => M.assets.find((a) => a.asset === name) || {asset: name};
+const ROLE = {'主表': '主表', '补充': '补充说明', '过程': '过程（前置/后续）', '邻居对象的主表': '邻居对象的主表'};
+const KIND = {'属性': '属性', '明细': '明细', '度量': '度量', '过程': '过程', '关联': '关联对象'};
+const LINKKIND = {'挂接': '挂接在对象上', '关联': '对象之间', '延续': '过程延续'};
+const MODE = {'展开': '展开（粒度变细）', '先收拢': '先收拢再挂回', '收拢': '汇总'};
+const LV = {'加工里就这么连': 'b-sql', '同源': 'b-sql', '同名': 'b-same', '数据': 'b-data'};
+const assetLink = (name) => `<span class="asset-link" data-asset="${esc(name)}">${esc(name)}</span>`;
+const badge = (text, cls) => `<span class="badge ${cls}">${esc(text)}</span>`;
+
+function renderHero() {
+  const o = M.object;
+  const nLink = M.links.length, nPath = M.paths.length, nBad = M.conflicts.length;
+  $('hero').innerHTML = `
+    <div class="kicker">对象说明书（样例）· 底层 object_manual.json，本页只是视图</div>
+    <h1><span class="obj">${esc(o.name)}</span></h1>
+    <p class="lead">${esc(o.one_sentence)}</p>
+    <div class="chips">
+      <span class="chip">主表 <b>${esc(o.main_asset)}</b></span>
+      <span class="chip">对象的键 <b><code>${esc(o.key)}</code></b></span>
+      <span class="chip">表 <b>${M.assets.length}</b> 张</span>
+      <span class="chip">连接 <b>${nLink}</b> 条</span>
+      <span class="chip">典型路径 <b>${nPath}</b> 条</span>
+      <span class="chip">数据检查 <b>${M.checks.length}</b> 笔</span>
+      ${nBad ? `<span class="chip">矛盾 <b style="color:var(--red)">${nBad}</b> 条</span>` : ''}
+    </div>`;
+}
+
+function renderTabs() {
+  const tabs = [['overview', '概览'], ['assets', '表与挂接'], ['aspects', '有什么'], ['links', '怎么连'], ['paths', '典型路径'], ['checks', '检查与矛盾']];
+  $('tabs').innerHTML = tabs.map(([id, t], i) => `<button data-tab="${id}" class="${i === 0 ? 'on' : ''}">${t}</button>`).join('');
+  $('tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    document.querySelectorAll('nav.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('section.page').forEach((s) => s.classList.toggle('on', s.id === 'p-' + b.dataset.tab));
+  });
+}
+
+// ── 概览：关系图 + 生命周期 + 资产卡片 ──
+const POS = {DIM_CUSTOMER: [110, 190], DWB_OPP_INFO_D: [500, 190], DWB_OPP_PLAN_D: [880, 75], DWB_OPP_FCST_M: [880, 320], DWB_OPP_APPROVAL_D: [500, 345]};
+const SHORT = {DIM_CUSTOMER: '客户维表', DWB_OPP_INFO_D: '机会点信息', DWB_OPP_PLAN_D: '机会点方案', DWB_OPP_FCST_M: '机会点预测', DWB_OPP_APPROVAL_D: '机会点审批'};
+const NW = 176, NH = 60;
+function borderPoint(center, toward) {           // 从矩形中心朝 toward 走，交到矩形边上的点
+  const hw = NW / 2, hh = NH / 2; let dx = toward[0] - center[0], dy = toward[1] - center[1];
+  if (!dx && !dy) return center;
+  const t = Math.min(hw / Math.abs(dx || 1e-6), hh / Math.abs(dy || 1e-6));
+  return [center[0] + dx * t, center[1] + dy * t];
+}
+function graph() {
+  const W = 1080, H = 450;
+  const OFFSET = {L03: -190, L04: 170, L06: 130};
+  const edges = M.links.map((l) => {
+    const a = POS[l.from.asset], b = POS[l.to.asset]; if (!a || !b) return '';
+    const ca = [a[0] + NW / 2, a[1] + NH / 2], cb = [b[0] + NW / 2, b[1] + NH / 2];
+    const [x1, y1] = borderPoint(ca, cb), [x2, y2] = borderPoint(cb, ca);
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+    const off = OFFSET[l.id] || 0;
+    const cx = mx - dy / len * off, cy = my + dx / len * off;
+    const lx = (x1 + 2 * cx + x2) / 4, ly = (y1 + 2 * cy + y2) / 4;      // 标签放在曲线真正的中点上
+    const cls = 'edge' + (l.confirmed === 'refuted' ? ' bad' : '');
+    const lv = {加工里就这么连: '加工里就这么连', 同名: '同名 + 数据验证'}[l.evidence[0].level] || l.evidence[0].level;
+    return `<g class="${cls}" data-link="${l.id}">
+      <path d="M${x1},${y1} Q${cx},${cy} ${x2},${y2}"><title>${esc(l.name)}：${esc(l.cardinality)}</title></path>
+      <text x="${lx}" y="${ly - 3}" text-anchor="middle">${esc(l.id)} ${esc(l.from.column)} = ${esc(l.to.column)}</text>
+      <text x="${lx}" y="${ly + 13}" text-anchor="middle" class="sub">${esc(l.cardinality.split('（')[0])} · ${esc(lv)}${l.confirmed === 'refuted' ? ' · 不可靠' : ''}</text></g>`;
+  }).join('');
+  const nodes = M.assets.map((a) => {
+    const p = POS[a.asset]; if (!p) return '';
+    return `<g class="node${a.role === '主表' ? ' main' : ''}" data-asset="${esc(a.asset)}" transform="translate(${p[0]},${p[1]})">
+      <rect width="${NW}" height="${NH}" rx="10"/><text x="14" y="25">${esc(SHORT[a.asset] || a.asset)}</text>
+      <text x="14" y="45" class="sub">${esc(a.object)} · ${esc(ROLE[a.role] || a.role)}</text></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+      <marker id="arrowbad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/></marker></defs>
+    ${edges}${nodes}</svg>`;
+}
+
+function familyBlock(name, famId) {
+  const f = (DRILL[name].families || []).find((x) => x.id === famId); if (!f) return '';
+  const rows = f.columns.map((c) => `<tr><td class="mono">${esc(c.id)}</td><td class="mono">${esc(c.name)}</td><td>${esc(c.comment)}</td>
+      <td class="mono">${esc(c.type || '—')}</td><td>${esc({pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'}[c.lineage] || c.lineage)}</td>
+      <td class="mono small">${esc(c.origin.join('、') || '常量/变量')}</td></tr>`).join('');
+  return `<details class="fam"><summary>${esc(f.id)} ${esc(f.name)} <span class="muted small">${esc(f.meaning)}</span></summary>
+    <div class="body"><table><thead><tr><th>编号</th><th>列</th><th>中文名</th><th>类型</th><th>全链路</th><th>物理来源</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+}
+
+function assetPanel(name) {
+  const a = asset(name), d = DRILL[name] || {families: [], status: '—'};
+  const fams = d.families.map((f) => familyBlock(name, f.id)).join('');
+  return `<div class="card" id="asset-panel">
+    <h2>${esc(name)} ${badge(ROLE[a.role] || a.role || '', 'b-role')} ${badge(d.status === 'verified' ? '资产说明书：已验证' : '资产说明书：草稿', d.status === 'verified' ? 'b-ok' : 'b-draft')}</h2>
+    <div class="small"><span class="muted">一行是什么：</span>${esc(d.row || a.row || '')}</div>
+    <div class="small" style="margin-top:6px"><span class="muted">挂接键：</span><code>${esc((a.anchor || []).join(', '))}</code>
+      ${a.anchor_unique === true ? badge('对象键在这张表里唯一（一对一）', 'b-ok') : a.anchor_unique === false ? badge('对象键在这张表里不唯一（一对多）', 'b-same') : ''}
+      <span class="muted">｜${esc(a.rows_per_object || '')}</span></div>
+    <div class="small" style="margin-top:6px"><span class="muted">时间口径：</span>${esc(a.time_basis || '')}</div>
+    <h3>这张表的族（来自资产说明书，点开看逐列）</h3>${fams || '<div class="muted">没有这张表的资产说明书</div>'}
+  </div>`;
+}
+
+let selected = null;
+function renderOverview() {
+  const facts = `<div class="card"><h2>对象的依据</h2><ul>${M.object.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>
+      <h3>怎么读这份说明书</h3><ol class="notes">${M.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ol></div>`;
+  $('p-overview').innerHTML = `
+    <div class="card"><h2>这个对象由哪些表描述、怎么连着</h2>${graph()}
+      <div class="small muted">点表名看它的族和列；<span style="color:var(--red)">红色虚线</span>是验证下来不可靠的近路。箭头指向被挂接的一侧。</div>
+      <h3>来龙去脉</h3><div class="life">${M.object.lifecycle.split('→').map((s) => `<span class="stage">${esc(s.trim())}</span>`).join('<span class="arrow">→</span>')}</div>
+    </div>
+    <div class="grid2"><div>${facts}</div><div id="overview-side">${selected ? assetPanel(selected) : '<div class="card muted">点上面关系图里的表名，看它的族和逐列明细（来自那张表的资产说明书）。</div>'}</div></div>`;
+}
+
+function renderAssets() {
+  const rows = M.assets.map((a) => `<tr>
+      <td>${assetLink(a.asset)}</td><td>${esc(a.object)}</td><td>${badge(ROLE[a.role] || a.role, a.role === '主表' ? 'b-main' : 'b-role')}</td>
+      <td>${esc(a.stage)}</td><td>${esc(a.row)}</td><td><code>${esc((a.anchor || []).join(', '))}</code></td>
+      <td>${a.anchor_unique === true ? '一对一' : a.anchor_unique === false ? '一对多' : '—'}<div class="muted small">${esc(a.rows_per_object || '')}</div></td>
+      <td>${esc(a.time_basis || '')}</td><td>${badge(a.manual_status === 'verified' ? '已验证' : a.manual_status, a.manual_status === 'verified' ? 'b-ok' : 'b-draft')}</td></tr>`).join('');
+  const side = selected ? assetPanel(selected) : '<div class="card muted">点一个表名，看它的族和逐列明细（来自那张表的资产说明书）。</div>';
+  $('p-assets').innerHTML = `<div class="card"><h2>表与挂接</h2>
+      <div class="small muted" style="margin-bottom:8px">每张表用哪列认出是哪个机会点（挂接键）；对象键在这张表里是否唯一，决定它是「一对一」还是「一对多」。</div>
+      <table class="wide"><thead><tr><th>表</th><th>属于</th><th>角色</th><th>阶段</th><th>一行是什么</th><th>挂接键</th><th>对象键唯一吗</th><th>时间口径</th><th>资产说明书</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${selected ? assetPanel(selected) : '<div class="card muted">点一个表名，看它的族和逐列明细（来自那张表的资产说明书）。</div>'}`;
+}
+
+function renderAspects() {
+  const cards = M.aspects.map((x) => {
+    const famNames = (ref) => ref.families.map((f) => { const g = (DRILL[ref.asset].families || []).find((y) => y.id === f); return g ? g.name : f; }).join('、');
+    const owner = x.owner;
+    const copies = (x.copies || []).map((c) => `<li>${assetLink(c.asset)} 的 ${esc(famNames(c))}：${esc(c.note || '')}</li>`).join('');
+    return `<div class="card"><h2>${esc(x.name)} ${badge(KIND[x.kind] || x.kind, 'b-kind')}${x.attach_via ? ' ' + badge('通过 ' + x.attach_via + ' 挂接', 'b-role') : ''}</h2>
+      <div>${esc(x.meaning)}</div>
+      <h3>归属（以谁为准）</h3><div>${assetLink(owner.asset)} 的 ${esc(famNames(owner))}</div>
+      ${owner.families.map((f) => familyBlock(owner.asset, f)).join('')}
+      ${copies ? `<h3>别处的副本</h3><ul>${copies}</ul>` : ''}</div>`;
+  }).join('');
+  $('p-aspects').innerHTML = `<div class="small muted" style="margin:6px 0 12px">对象只说「有什么」，每一列是什么、从哪来，在归属那张表的资产说明书里（点族名展开）。</div>${cards}`;
+}
+
+function renderLinks() {
+  const rows = M.links.map((l) => {
+    const ev = l.evidence.map((e) => `<li>${badge(e.level, LV[e.level] || 'b-role')} ${esc(e.text)}</li>`).join('');
+    const conf = l.confirmed === 'data' ? badge('数据验证通过', 'b-ok') : l.confirmed === 'data_warn' ? badge('验证过，有要注意的', 'b-same')
+      : l.confirmed === 'refuted' ? badge('验证下来不可靠', 'b-bad') : badge('未用数据验证', 'b-draft');
+    return `<tr><td class="mono">${esc(l.id)}</td><td>${esc(l.name)}<div class="muted small">${esc(LINKKIND[l.kind] || l.kind)}</div></td>
+      <td class="mono">${assetLink(l.from.asset)}<br>${esc(l.from.column)}</td><td class="mono">${l.to.object ? esc(l.to.object) + '<br>' : ''}${assetLink(l.to.asset)}<br>${esc(l.to.column)}</td>
+      <td>${esc(l.cardinality)}</td><td><ul style="margin:0;padding-left:16px">${ev}</ul></td><td>${conf}${l.note ? `<div class="small" style="color:var(--red);margin-top:4px">${esc(l.note)}</div>` : ''}</td></tr>`;
+  }).join('');
+  $('p-links').innerHTML = `<div class="card"><h2>连接：哪两列连、基数多少、证据是什么</h2>
+    <div class="small muted" style="margin-bottom:8px">证据分三等：<span class="badge b-sql">加工里就这么连</span>（引擎从 SQL 追到的关联，最硬）　<span class="badge b-same">同名</span>（只是名字像，要靠数据验证）　<span class="badge b-data">数据</span>（真跑出来的结果）</div>
+    <table><thead><tr><th>编号</th><th>连接</th><th>从</th><th>到</th><th>基数</th><th>证据</th><th>结论</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function hopChain(hops) {
+  return hops.map((h, i) => {
+    const node = `<div class="hop">${esc(SHORT[h.asset] || h.asset)}<small>粒度：${esc(h.grain)}</small></div>`;
+    if (i === 0 || !h.link) return (i ? `<div class="arrow">${h.mode ? esc(MODE[h.mode] || h.mode) : '→'}<b>↓</b></div>` : '') + node;
+    const l = M.links.find((x) => x.id === h.link);
+    return `<div class="arrow">${esc(h.link)} · ${esc(MODE[h.mode] || h.mode)}<b>${esc(l ? l.cardinality.split('（')[0] : '')} →</b>${h.note ? `<span class="small muted">${esc(h.note)}</span>` : ''}</div>` + node;
+  }).join('');
+}
+
+function renderPaths() {
+  $('p-paths').innerHTML = M.paths.map((p, n) => {
+    const alts = p.alternatives.map((a) => `<div class="alt"><div>${badge(a.verdict, 'verdict-' + a.verdict)} ${a.hops.map((h) => M.links.find((x) => x.id === h) ? `<code>${esc(h)}</code>` : `<b>${esc(SHORT[h] || h)}</b>`).join(' → ')}</div>
+        <div class="small">${esc(a.why)}</div>${a.sample ? `<div class="small" style="color:var(--red)">${esc(a.sample.note)}</div>` : ''}</div>`).join('');
+    const params = Object.entries(p.sample.params).map(([k, v]) => `${esc(k)} = <code>${esc(v)}</code>`).join('，');
+    return `<div class="path"><h3>${n + 1}. ${esc(p.question)}</h3>
+      <div class="small muted">入口：${esc(SHORT[p.entry.asset] || p.entry.asset)}（${esc(p.entry.how)}）　要的是：${esc(p.want)}</div>
+      <div class="hops">${hopChain(p.hops)}</div>
+      <div><b>为什么走这条：</b>${esc(p.why)}</div>
+      <div class="small muted" style="margin-top:4px"><b>粒度提醒：</b>${esc(p.grain_note)}</div>
+      ${alts ? `<h3>别的走法</h3>${alts}` : ''}
+      <div class="small" style="margin-top:8px">${badge('SQL 已在样例库上真跑', 'b-ok')} ${params} → ${p.sample.rows} 行</div>
+      <details><summary>看 SQL 模板</summary><pre>${esc(p.sql_template)}</pre></details></div>`;
+  }).join('');
+}
+
+function renderChecks() {
+  const ck = M.checks.map((c) => `<tr><td class="mono">${esc(c.id)}</td><td>${esc(c.kind)}</td><td>${esc(c.purpose)}</td>
+      <td class="mono">${esc(c.claim || '只留证')}</td>
+      <td>${c.holds === true ? badge('成立', 'b-ok') : c.holds === false ? badge('不成立', 'b-bad') : badge('只留证', 'b-draft')}</td>
+      <td class="mono">${esc(c.result)}</td></tr>`).join('');
+  const cf = M.conflicts.map((c) => `<div class="card conflict"><h3>${esc(c.kind)}</h3><div>${esc(c.text)}</div>
+      <div class="small" style="margin-top:6px"><span class="muted">依据：</span>${c.evidence.map(esc).join('；')}</div>
+      <div class="small"><span class="muted">取数时怎么办：</span>${esc(c.advice)}</div></div>`).join('');
+  $('p-checks').innerHTML = `<div class="card"><h2>跨表的数据检查（对象级，真跑）</h2>
+      <div class="small muted" style="margin-bottom:8px">每一张表自己的粒度键检查记在各自的资产说明书里；这里是表与表之间的检查。</div>
+      <table><thead><tr><th>编号</th><th>类型</th><th>想确认什么</th><th>主张</th><th>结论</th><th>结果</th></tr></thead><tbody>${ck}</tbody></table></div>
+      ${cf ? `<h2 style="font-size:17px;color:var(--navy)">矛盾（${M.conflicts.length} 条）</h2>${cf}` : '<div class="card">没有矛盾</div>'}`;
+}
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-asset]');
+  if (!a) return;
+  selected = a.dataset.asset;
+  renderOverview(); renderAssets();
+  const panel = document.getElementById('asset-panel');
+  if (panel && (e.target.closest('#p-assets') || e.target.closest('#p-overview'))) panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+});
+renderHero(); renderTabs(); renderOverview(); renderAssets(); renderAspects(); renderLinks(); renderPaths(); renderChecks();
+</script>
+</body>
+</html>

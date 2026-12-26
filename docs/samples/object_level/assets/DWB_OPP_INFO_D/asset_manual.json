@@ -1,0 +1,662 @@
+{
+  "schema_version": "2.0",
+  "asset": "DWB_OPP_INFO_D",
+  "background": [],
+  "metrics": {
+    "measures": [
+      {
+        "name": "机会点金额",
+        "group": "P04",
+        "fields": [
+          "F006"
+        ],
+        "definition": "机会点的金额（当期快照）",
+        "template": "a.opp_amt",
+        "filters": [
+          "只取 del_flag = '0' 的机会点"
+        ],
+        "time_window": "当期",
+        "additive": "跨机会点、跨客户可加；同一机会点跨数据日期不可加（每日都是全量快照）",
+        "unit": "元",
+        "evidence": [
+          "表达式原文"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "enums": [
+      {
+        "field": "F008",
+        "name": "阶段名称",
+        "values": [
+          {
+            "value": "初步接触",
+            "label": "初步接触"
+          },
+          {
+            "value": "需求确认",
+            "label": "需求确认"
+          },
+          {
+            "value": "方案报价",
+            "label": "方案报价"
+          },
+          {
+            "value": "商务谈判",
+            "label": "商务谈判"
+          },
+          {
+            "value": "未知",
+            "label": "未知"
+          }
+        ],
+        "evidence": [
+          "表达式里的 CASE 字面量"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "field": "F009",
+        "name": "状态",
+        "values": [
+          {
+            "value": "进行中",
+            "label": "进行中"
+          },
+          {
+            "value": "已赢",
+            "label": "已赢"
+          },
+          {
+            "value": "已输",
+            "label": "已输"
+          },
+          {
+            "value": "未知",
+            "label": "未知"
+          }
+        ],
+        "evidence": [
+          "表达式里的 CASE 字面量"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "rules": []
+  },
+  "conflicts": [],
+  "row": {
+    "one_sentence": "这是关于「机会点」的日度快照表：每个机会点在每个数据日期一行，记录它的名称、客户、产品、金额、阶段和状态。",
+    "subject": "机会点",
+    "kind": "observation",
+    "grain_fields": [
+      "F001",
+      "F013"
+    ],
+    "time_basis": "按日快照；每日重写当天分区（data_date 由批次变量 P_CYCLE_ID 生成）",
+    "update_frequency": "每日",
+    "evidence": [
+      "DDL 主键 (data_date, opp_id)",
+      "DDL：PARTITION BY RANGE (data_date)",
+      "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
+      "C001：data_date, opp_id 唯一性成立（去重键数 = 行数）"
+    ],
+    "confirmation": "data"
+  },
+  "access_rules": {
+    "must_filters": [
+      {
+        "condition": "data_date = '<数据日期>'",
+        "why": "按日分区，取数必须限定数据日期",
+        "fields": [
+          "F013"
+        ],
+        "evidence": [
+          "DDL：PARTITION BY RANGE (data_date)",
+          "每日重写当天分区（写入方式 TRUNCATE PARTITION）"
+        ]
+      }
+    ],
+    "partition": {
+      "column": "F013",
+      "how_to_pick_latest": "取 data_date 的最大值",
+      "data_range": "现有数据 2026-12-18",
+      "evidence": [
+        "DDL：PARTITION BY RANGE (data_date)",
+        "每日重写当天分区（写入方式 TRUNCATE PARTITION）"
+      ]
+    },
+    "freshness": "每日加工",
+    "counting_notes": "一行是机会点 × 日；数机会点个数要限定一个数据日期；按客户汇总金额前先确认客户号取的是本表的（方案表里的客户号是副本，见对象说明书）",
+    "evidence": [
+      "粒度键 (opp_id, data_date)"
+    ]
+  },
+  "catalog": {
+    "groups": [
+      {
+        "id": "P01",
+        "name": "键与数据日期",
+        "aliases": [],
+        "meaning": "机会点编号 + 数据日期唯一确定一行",
+        "role": "identity",
+        "fields": [
+          "F001",
+          "F013"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "DDL 主键 (data_date, opp_id)",
+          "DDL：PARTITION BY RANGE (data_date)",
+          "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
+          "C001：data_date, opp_id 唯一性成立（去重键数 = 行数）"
+        ],
+        "confirmation": "data"
+      },
+      {
+        "id": "P02",
+        "name": "基本信息",
+        "aliases": [],
+        "meaning": "机会点自身的名称、产品、预计成交日期与阶段代码",
+        "role": "descriptive",
+        "fields": [
+          "F002",
+          "F005",
+          "F012",
+          "F007"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "来源 ods.ods_opp_info_di",
+          "全链路直取"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P03",
+        "name": "阶段与状态",
+        "aliases": [],
+        "meaning": "阶段代码、状态代码翻译成中文",
+        "role": "category",
+        "fields": [
+          "F008",
+          "F009"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "表达式里的 CASE 字面量"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P04",
+        "name": "机会点金额",
+        "aliases": [],
+        "meaning": "机会点的金额（当期快照）",
+        "role": "measure",
+        "fields": [
+          "F006"
+        ],
+        "axis": "",
+        "unit": "元",
+        "nullable_meaning": "",
+        "evidence": [
+          "来源 ods.ods_opp_info_di"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P05",
+        "name": "关联对象",
+        "aliases": [],
+        "meaning": "属于哪个客户、谁负责、来自哪张审批单（直接创建的为空）",
+        "role": "descriptive",
+        "fields": [
+          "F003",
+          "F010",
+          "F011"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "apply_no 为空表示这个机会点不是审批转来的，是直接创建的",
+        "evidence": [
+          "SQL 里关联了 ods.ods_cust_info_di 取客户号",
+          "apply_no 是审批单回写到机会点上的来源单号"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P06",
+        "name": "借来的客户名称",
+        "aliases": [],
+        "meaning": "从客户表带出的客户名称；归客户对象所有，这里只是副本",
+        "role": "descriptive",
+        "fields": [
+          "F004"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "SQL 里 JOIN ods.ods_cust_info_di 带出",
+          "全链路直取"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P07",
+        "name": "技术列",
+        "aliases": [],
+        "meaning": "加工留痕，不进业务语义",
+        "role": "technical",
+        "fields": [
+          "F014"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "常量 CURRENT_TIMESTAMP"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "columns": [
+      {
+        "id": "F001",
+        "name": "opp_id",
+        "comment": "机会点编号",
+        "type": "VARCHAR(32)",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "opp_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.opp_id"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": true,
+        "data": {}
+      },
+      {
+        "id": "F002",
+        "name": "opp_name",
+        "comment": "机会点名称",
+        "type": "VARCHAR(256)",
+        "group": "P02",
+        "group_name": "基本信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "opp_name"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.opp_name"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F003",
+        "name": "cust_id",
+        "comment": "客户ID",
+        "type": "VARCHAR(64)",
+        "group": "P05",
+        "group_name": "关联对象",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "cust_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.cust_id"
+        },
+        "nullable": false,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F004",
+        "name": "cust_name",
+        "comment": "客户名称",
+        "type": "VARCHAR(128)",
+        "group": "P06",
+        "group_name": "借来的客户名称",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_cust_info",
+            "field": "cust_name"
+          }
+        ],
+        "expressions": {
+          "step_1": "c.cust_name"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F005",
+        "name": "prod_code",
+        "comment": "产品代码",
+        "type": "VARCHAR(8)",
+        "group": "P02",
+        "group_name": "基本信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "prod_code"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.prod_code"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F006",
+        "name": "opp_amt",
+        "comment": "机会点金额",
+        "type": "DECIMAL(20,2)",
+        "group": "P04",
+        "group_name": "机会点金额",
+        "role": "measure",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "opp_amt"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.opp_amt"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F007",
+        "name": "stage_code",
+        "comment": "阶段代码",
+        "type": "VARCHAR(8)",
+        "group": "P02",
+        "group_name": "基本信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "stage_code"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.stage_code"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F008",
+        "name": "stage_name",
+        "comment": "阶段名称",
+        "type": "VARCHAR(32)",
+        "group": "P03",
+        "group_name": "阶段与状态",
+        "role": "category",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "case_when",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "stage_code"
+          }
+        ],
+        "expressions": {
+          "step_1": "CASE WHEN a.stage_code = '10' THEN '初步接触' WHEN a.stage_code = '20' THEN '需求确认' WHEN a.stage_code = '30' THEN '方案报价' WHEN a.stage_code = '40' THEN '商务谈判' ELSE '未知' END AS stage_name"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F009",
+        "name": "status_name",
+        "comment": "状态",
+        "type": "VARCHAR(16)",
+        "group": "P03",
+        "group_name": "阶段与状态",
+        "role": "category",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "case_when",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "status"
+          }
+        ],
+        "expressions": {
+          "step_1": "CASE WHEN a.status = '1' THEN '进行中' WHEN a.status = '2' THEN '已赢' WHEN a.status = '3' THEN '已输' ELSE '未知' END AS status_name"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F010",
+        "name": "manager_id",
+        "comment": "客户经理ID",
+        "type": "VARCHAR(32)",
+        "group": "P05",
+        "group_name": "关联对象",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "manager_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.manager_id"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F011",
+        "name": "apply_no",
+        "comment": "来源审批单号",
+        "type": "VARCHAR(32)",
+        "group": "P05",
+        "group_name": "关联对象",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "apply_no"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.apply_no"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F012",
+        "name": "expect_date",
+        "comment": "预计成交日期",
+        "type": "DATE",
+        "group": "P02",
+        "group_name": "基本信息",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_info",
+            "field": "expect_date"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.expect_date"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F013",
+        "name": "data_date",
+        "comment": "数据日期",
+        "type": "DATE",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "TO_DATE('${P_CYCLE_ID}', 'YYYYMMDD') AS data_date"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": true,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F014",
+        "name": "etl_time",
+        "comment": "加工时间",
+        "type": "TIMESTAMP",
+        "group": "P07",
+        "group_name": "技术列",
+        "role": "technical",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "CURRENT_TIMESTAMP AS etl_time"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      }
+    ]
+  },
+  "draft_analysis_time": "2026-01-01 00:00:00",
+  "generated_at": "2026-12-26 16:30:37",
+  "status": "verified",
+  "notes": {
+    "gaps": [],
+    "reminders": []
+  },
+  "rows": null,
+  "data_checks": [
+    {
+      "id": "C001",
+      "kind": "唯一性",
+      "fields": [
+        "opp_id",
+        "data_date"
+      ],
+      "purpose": "粒度键唯一吗（每行对应唯一的一个业务对象）",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    }
+  ]
+}

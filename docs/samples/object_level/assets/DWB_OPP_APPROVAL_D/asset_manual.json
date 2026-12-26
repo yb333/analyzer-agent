@@ -1,0 +1,556 @@
+{
+  "schema_version": "2.0",
+  "asset": "DWB_OPP_APPROVAL_D",
+  "background": [],
+  "metrics": {
+    "measures": [
+      {
+        "name": "申请金额",
+        "group": "P03",
+        "fields": [
+          "F004"
+        ],
+        "definition": "审批单申请的金额",
+        "template": "a.apply_amt",
+        "filters": [],
+        "time_window": "当期",
+        "additive": "跨审批单可加；同一单跨数据日期不可加",
+        "unit": "元",
+        "evidence": [
+          "表达式原文"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "enums": [
+      {
+        "field": "F007",
+        "name": "审批状态",
+        "values": [
+          {
+            "value": "审批中",
+            "label": "审批中"
+          },
+          {
+            "value": "通过",
+            "label": "通过"
+          },
+          {
+            "value": "驳回",
+            "label": "驳回"
+          },
+          {
+            "value": "未知",
+            "label": "未知"
+          }
+        ],
+        "evidence": [
+          "表达式里的 CASE 字面量"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "rules": []
+  },
+  "conflicts": [],
+  "row": {
+    "one_sentence": "这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转成的机会点编号。",
+    "subject": "机会点审批单",
+    "kind": "observation",
+    "grain_fields": [
+      "F001",
+      "F011"
+    ],
+    "time_basis": "按日快照；每日重写当天分区",
+    "update_frequency": "每日",
+    "evidence": [
+      "DDL 主键 (apply_no, data_date)",
+      "DDL：PARTITION BY RANGE (data_date)",
+      "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
+      "C001：apply_no, data_date 唯一性成立（去重键数 = 行数）"
+    ],
+    "confirmation": "data"
+  },
+  "access_rules": {
+    "must_filters": [
+      {
+        "condition": "data_date = '<数据日期>'",
+        "why": "按日分区，取数必须限定数据日期",
+        "fields": [
+          "F011"
+        ],
+        "evidence": [
+          "DDL：PARTITION BY RANGE (data_date)",
+          "每日重写当天分区（写入方式 TRUNCATE PARTITION）"
+        ]
+      }
+    ],
+    "partition": {
+      "column": "F011",
+      "how_to_pick_latest": "取 data_date 的最大值",
+      "data_range": "现有数据 2026-12-18",
+      "evidence": [
+        "DDL：PARTITION BY RANGE (data_date)",
+        "每日重写当天分区（写入方式 TRUNCATE PARTITION）"
+      ]
+    },
+    "freshness": "每日加工",
+    "counting_notes": "一行是一张审批单；审批中、驳回的单子没有转成机会点（opp_id 为空）",
+    "evidence": [
+      "粒度键 (apply_no, data_date)"
+    ]
+  },
+  "catalog": {
+    "groups": [
+      {
+        "id": "P01",
+        "name": "键与数据日期",
+        "aliases": [],
+        "meaning": "审批单号 + 数据日期唯一确定一行",
+        "role": "identity",
+        "fields": [
+          "F001",
+          "F011"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "DDL 主键 (apply_no, data_date)",
+          "DDL：PARTITION BY RANGE (data_date)",
+          "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
+          "C001：apply_no, data_date 唯一性成立（去重键数 = 行数）"
+        ],
+        "confirmation": "data"
+      },
+      {
+        "id": "P02",
+        "name": "申请内容",
+        "aliases": [],
+        "meaning": "申请的是哪个客户、哪个产品、多少钱、什么时候提的",
+        "role": "descriptive",
+        "fields": [
+          "F002",
+          "F003",
+          "F005"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "来源 ods.ods_opp_apply_di",
+          "全链路直取"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P03",
+        "name": "申请金额",
+        "aliases": [],
+        "meaning": "申请的金额",
+        "role": "measure",
+        "fields": [
+          "F004"
+        ],
+        "axis": "",
+        "unit": "元",
+        "nullable_meaning": "",
+        "evidence": [
+          "来源 ods.ods_opp_apply_di"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P04",
+        "name": "审批结果",
+        "aliases": [],
+        "meaning": "审批状态代码与它的中文名，以及审批日期、审批人",
+        "role": "category",
+        "fields": [
+          "F006",
+          "F007",
+          "F008",
+          "F010"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "审批中的单子 approve_date 为空",
+        "evidence": [
+          "中文名是表达式里的 CASE 翻译的；代码本身全链路直取"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P05",
+        "name": "转出的机会点",
+        "aliases": [],
+        "meaning": "审批通过后转成的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空",
+        "role": "identity",
+        "fields": [
+          "F009"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "为空表示还没转成机会点（审批中或被驳回）",
+        "evidence": [
+          "物理来源 ods.ods_opp_apply_di.opp_id"
+        ],
+        "confirmation": "static"
+      },
+      {
+        "id": "P06",
+        "name": "技术列",
+        "aliases": [],
+        "meaning": "加工留痕，不进业务语义",
+        "role": "technical",
+        "fields": [
+          "F012"
+        ],
+        "axis": "",
+        "unit": "",
+        "nullable_meaning": "",
+        "evidence": [
+          "常量 CURRENT_TIMESTAMP"
+        ],
+        "confirmation": "static"
+      }
+    ],
+    "columns": [
+      {
+        "id": "F001",
+        "name": "apply_no",
+        "comment": "审批单号",
+        "type": "VARCHAR(32)",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "apply_no"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.apply_no"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": true,
+        "data": {}
+      },
+      {
+        "id": "F002",
+        "name": "cust_id",
+        "comment": "客户ID",
+        "type": "VARCHAR(64)",
+        "group": "P02",
+        "group_name": "申请内容",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "cust_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.cust_id"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F003",
+        "name": "prod_code",
+        "comment": "产品代码",
+        "type": "VARCHAR(8)",
+        "group": "P02",
+        "group_name": "申请内容",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "prod_code"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.prod_code"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F004",
+        "name": "apply_amt",
+        "comment": "申请金额",
+        "type": "DECIMAL(20,2)",
+        "group": "P03",
+        "group_name": "申请金额",
+        "role": "measure",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "apply_amt"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.apply_amt"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F005",
+        "name": "apply_date",
+        "comment": "申请日期",
+        "type": "DATE",
+        "group": "P02",
+        "group_name": "申请内容",
+        "role": "descriptive",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "apply_date"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.apply_date"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F006",
+        "name": "approve_status",
+        "comment": "审批状态代码",
+        "type": "VARCHAR(8)",
+        "group": "P04",
+        "group_name": "审批结果",
+        "role": "category",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "approve_status"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.approve_status"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F007",
+        "name": "approve_status_name",
+        "comment": "审批状态",
+        "type": "VARCHAR(16)",
+        "group": "P04",
+        "group_name": "审批结果",
+        "role": "category",
+        "lineage_kind": "derived",
+        "defined_at": "step_1",
+        "transform_type": "case_when",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "approve_status"
+          }
+        ],
+        "expressions": {
+          "step_1": "CASE WHEN a.approve_status = '0' THEN '审批中' WHEN a.approve_status = '1' THEN '通过' WHEN a.approve_status = '2' THEN '驳回' ELSE '未知' END AS approve_status_name"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F008",
+        "name": "approve_date",
+        "comment": "审批日期",
+        "type": "DATE",
+        "group": "P04",
+        "group_name": "审批结果",
+        "role": "category",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "approve_date"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.approve_date"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F009",
+        "name": "opp_id",
+        "comment": "机会点编号",
+        "type": "VARCHAR(32)",
+        "group": "P05",
+        "group_name": "转出的机会点",
+        "role": "identity",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "opp_id"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.opp_id"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F010",
+        "name": "approve_user",
+        "comment": "审批人",
+        "type": "VARCHAR(32)",
+        "group": "P04",
+        "group_name": "审批结果",
+        "role": "category",
+        "lineage_kind": "pass_through",
+        "defined_at": "",
+        "transform_type": "direct",
+        "origin": [
+          {
+            "table": "ods.ods_opp_apply",
+            "field": "approve_user"
+          }
+        ],
+        "expressions": {
+          "step_1": "a.approve_user"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F011",
+        "name": "data_date",
+        "comment": "数据日期",
+        "type": "DATE",
+        "group": "P01",
+        "group_name": "键与数据日期",
+        "role": "identity",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "TO_DATE('${P_CYCLE_ID}', 'YYYYMMDD') AS data_date"
+        },
+        "nullable": false,
+        "is_pk": true,
+        "is_unique": false,
+        "is_partition": true,
+        "is_distribute": false,
+        "data": {}
+      },
+      {
+        "id": "F012",
+        "name": "etl_time",
+        "comment": "加工时间",
+        "type": "TIMESTAMP",
+        "group": "P06",
+        "group_name": "技术列",
+        "role": "technical",
+        "lineage_kind": "constant",
+        "defined_at": "step_1",
+        "transform_type": "value",
+        "origin": [],
+        "expressions": {
+          "step_1": "CURRENT_TIMESTAMP AS etl_time"
+        },
+        "nullable": true,
+        "is_pk": false,
+        "is_unique": false,
+        "is_partition": false,
+        "is_distribute": false,
+        "data": {}
+      }
+    ]
+  },
+  "draft_analysis_time": "2026-01-01 00:00:00",
+  "generated_at": "2026-12-26 16:30:37",
+  "status": "verified",
+  "notes": {
+    "gaps": [],
+    "reminders": []
+  },
+  "rows": null,
+  "data_checks": [
+    {
+      "id": "C001",
+      "kind": "唯一性",
+      "fields": [
+        "apply_no",
+        "data_date"
+      ],
+      "purpose": "粒度键唯一吗（每行对应唯一的一个业务对象）",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    }
+  ]
+}

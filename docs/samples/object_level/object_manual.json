@@ -1,0 +1,689 @@
+{
+  "schema_version": "0.1",
+  "object": {
+    "name": "机会点",
+    "aliases": [],
+    "one_sentence": "一个可能成交的销售机会：属于某个客户、针对某个产品、有金额、有阶段；前面有审批单，后面挂着方案和预测。",
+    "main_asset": "DWB_OPP_INFO_D",
+    "key": "opp_id",
+    "lifecycle": "审批单（前置）→ 机会点（本体，每日快照）→ 方案、预测（后续的补充说明）",
+    "evidence": [
+      "DWB_OPP_INFO_D 说明书：关于「机会点」，粒度键 (opp_id, data_date)",
+      "审批通过才转成机会点（审批表回写机会点编号）",
+      "方案、预测都以机会点编号挂接"
+    ],
+    "confirmation": "static"
+  },
+  "assets": [
+    {
+      "asset": "DWB_OPP_INFO_D",
+      "object": "机会点",
+      "role": "主表",
+      "stage": "本体",
+      "row": "一行是一个机会点在某数据日期的状态",
+      "anchor": [
+        "opp_id"
+      ],
+      "anchor_unique": true,
+      "rows_per_object": "1",
+      "time_basis": "按日快照，每日重写当天分区",
+      "manual_status": "verified"
+    },
+    {
+      "asset": "DWB_OPP_PLAN_D",
+      "object": "机会点",
+      "role": "补充",
+      "stage": "后续",
+      "row": "一行是一个机会点方案在某数据日期的状态",
+      "anchor": [
+        "opp_id"
+      ],
+      "anchor_unique": false,
+      "rows_per_object": "平均 1.96 个",
+      "time_basis": "按日快照，每日重写当天分区",
+      "manual_status": "verified"
+    },
+    {
+      "asset": "DWB_OPP_FCST_M",
+      "object": "机会点",
+      "role": "补充",
+      "stage": "后续",
+      "row": "一行是一个机会点在一个预测月份的预测",
+      "anchor": [
+        "opp_id"
+      ],
+      "anchor_unique": false,
+      "rows_per_object": "平均 6.0 行",
+      "time_basis": "按日快照，每日重写当天分区",
+      "manual_status": "verified"
+    },
+    {
+      "asset": "DWB_OPP_APPROVAL_D",
+      "object": "机会点",
+      "role": "过程",
+      "stage": "前置",
+      "row": "一行是一张审批单在某数据日期的状态",
+      "anchor": [
+        "apply_no"
+      ],
+      "anchor_unique": true,
+      "rows_per_object": "审批单自己的键；通过后转成机会点",
+      "time_basis": "按日快照，每日重写当天分区",
+      "manual_status": "verified"
+    },
+    {
+      "asset": "DIM_CUSTOMER",
+      "object": "客户",
+      "role": "邻居对象的主表",
+      "stage": "—",
+      "row": "一行是一个客户的当前状态",
+      "anchor": [
+        "cust_id"
+      ],
+      "anchor_unique": true,
+      "rows_per_object": "1",
+      "time_basis": "当前态（MERGE，不留历史）",
+      "manual_status": "verified"
+    }
+  ],
+  "aspects": [
+    {
+      "name": "基本信息",
+      "kind": "属性",
+      "meaning": "机会点自己的名称、产品、预计成交日期、阶段、状态、金额",
+      "owner": {
+        "asset": "DWB_OPP_INFO_D",
+        "families": [
+          "P02",
+          "P03",
+          "P04"
+        ]
+      },
+      "copies": [
+        {
+          "asset": "DWB_OPP_PLAN_D",
+          "families": [
+            "P06"
+          ],
+          "note": "方案表带了一份机会点名称（与主表同源）"
+        }
+      ]
+    },
+    {
+      "name": "方案",
+      "kind": "明细",
+      "meaning": "机会点名下的方案，一个机会点可以有多个",
+      "owner": {
+        "asset": "DWB_OPP_PLAN_D",
+        "families": [
+          "P02",
+          "P03",
+          "P04"
+        ]
+      },
+      "attach_via": "L01",
+      "copies": []
+    },
+    {
+      "name": "预测",
+      "kind": "度量",
+      "meaning": "对机会点未来各个月份的金额与数量的预测，一个机会点 6 行",
+      "owner": {
+        "asset": "DWB_OPP_FCST_M",
+        "families": [
+          "P02",
+          "P03"
+        ]
+      },
+      "attach_via": "L02",
+      "copies": []
+    },
+    {
+      "name": "审批（来龙去脉）",
+      "kind": "过程",
+      "meaning": "机会点在成为机会点之前的审批单：申请了什么、谁批的、什么时候批的",
+      "owner": {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "families": [
+          "P02",
+          "P03",
+          "P04"
+        ]
+      },
+      "attach_via": "L04",
+      "copies": []
+    },
+    {
+      "name": "关联对象",
+      "kind": "关联",
+      "meaning": "属于哪个客户、谁负责、来自哪张审批单",
+      "owner": {
+        "asset": "DWB_OPP_INFO_D",
+        "families": [
+          "P05",
+          "P06"
+        ]
+      },
+      "copies": [
+        {
+          "asset": "DWB_OPP_PLAN_D",
+          "families": [
+            "P06"
+          ],
+          "note": "方案表的客户号副本——不可靠，见 L06"
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "id": "L01",
+      "name": "方案挂在机会点上",
+      "from": {
+        "asset": "DWB_OPP_PLAN_D",
+        "column": "opp_id"
+      },
+      "to": {
+        "asset": "DWB_OPP_INFO_D",
+        "column": "opp_id"
+      },
+      "kind": "挂接",
+      "cardinality": "N:1",
+      "evidence": [
+        {
+          "level": "加工里就这么连",
+          "text": "DWB_OPP_PLAN_D 的加工 SQL 里就关联了：[main] INNER JOIN：ods.ods_opp_plan.opp_id = ods.ods_opp_info.opp_id"
+        },
+        {
+          "level": "数据",
+          "text": "O002：挂不到机会点的方案 orphan_cnt=0（成立）"
+        }
+      ],
+      "checks": [
+        "O002"
+      ],
+      "confirmed": "data",
+      "note": ""
+    },
+    {
+      "id": "L02",
+      "name": "预测挂在机会点上",
+      "from": {
+        "asset": "DWB_OPP_FCST_M",
+        "column": "opp_id"
+      },
+      "to": {
+        "asset": "DWB_OPP_INFO_D",
+        "column": "opp_id"
+      },
+      "kind": "挂接",
+      "cardinality": "N:1（一个机会点 6 行，每月一行）",
+      "evidence": [
+        {
+          "level": "同名",
+          "text": "两列都叫 opp_id，但物理来源不同（预测表来自 ods.ods_opp_fcst.opp_id，机会点信息来自 ods.ods_opp_info.opp_id）——加工里没有关联，只凭名字不能认定"
+        },
+        {
+          "level": "数据",
+          "text": "O003：挂不到机会点的预测 orphan_cnt=3（不成立，见矛盾 1）"
+        }
+      ],
+      "checks": [
+        "O003",
+        "O008"
+      ],
+      "confirmed": "data_warn",
+      "note": "预测表里有 3 行挂不到机会点：取数时要过滤掉"
+    },
+    {
+      "id": "L03",
+      "name": "审批单回写的机会点",
+      "from": {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "opp_id"
+      },
+      "to": {
+        "asset": "DWB_OPP_INFO_D",
+        "column": "opp_id"
+      },
+      "kind": "延续",
+      "cardinality": "1:1（只记第一个；一单拆成多个时其余的不记）",
+      "evidence": [
+        {
+          "level": "同名",
+          "text": "两列都叫 opp_id，物理来源不同；审批通过后由审批单回写"
+        },
+        {
+          "level": "数据",
+          "text": "O004：回写的编号都找得到（orphan_cnt=0）；O006：有 multi_cnt=3 张审批单转成了多个机会点"
+        }
+      ],
+      "checks": [
+        "O004",
+        "O006"
+      ],
+      "confirmed": "data_warn",
+      "note": "回写不完整：由审批单找机会点要走 L04 反查"
+    },
+    {
+      "id": "L04",
+      "name": "机会点来自审批单",
+      "from": {
+        "asset": "DWB_OPP_INFO_D",
+        "column": "apply_no"
+      },
+      "to": {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "apply_no"
+      },
+      "kind": "延续",
+      "cardinality": "N:1",
+      "evidence": [
+        {
+          "level": "同名",
+          "text": "两列都叫 apply_no，物理来源不同（机会点信息来自 ods.ods_opp_info.apply_no，审批表来自 ods.ods_opp_apply.apply_no）"
+        },
+        {
+          "level": "数据",
+          "text": "O005：来源审批单号都找得到（orphan_cnt=0）；另有 62 个机会点是直接创建的（来源为空）"
+        }
+      ],
+      "checks": [
+        "O005"
+      ],
+      "confirmed": "data",
+      "note": ""
+    },
+    {
+      "id": "L05",
+      "name": "机会点属于客户",
+      "from": {
+        "asset": "DWB_OPP_INFO_D",
+        "column": "cust_id"
+      },
+      "to": {
+        "object": "客户",
+        "asset": "DIM_CUSTOMER",
+        "column": "cust_id"
+      },
+      "kind": "关联",
+      "cardinality": "N:1",
+      "evidence": [
+        {
+          "level": "加工里就这么连",
+          "text": "DWB_OPP_INFO_D 的加工 SQL 里就关联了：[main] INNER JOIN：ods.ods_opp_info.cust_id = ods.ods_cust_info.cust_id"
+        },
+        {
+          "level": "数据",
+          "text": "O001：找不到客户的机会点 orphan_cnt=0（成立）"
+        }
+      ],
+      "checks": [
+        "O001"
+      ],
+      "confirmed": "data",
+      "note": ""
+    },
+    {
+      "id": "L06",
+      "name": "（近路）方案表自带的客户号",
+      "from": {
+        "asset": "DWB_OPP_PLAN_D",
+        "column": "cust_id"
+      },
+      "to": {
+        "object": "客户",
+        "asset": "DIM_CUSTOMER",
+        "column": "cust_id"
+      },
+      "kind": "关联",
+      "cardinality": "N:1",
+      "evidence": [
+        {
+          "level": "同名",
+          "text": "与机会点信息的 cust_id 同名，但物理来源不同（方案表来自 ods.ods_opp_plan.cust_id，机会点信息来自 ods.ods_opp_info.cust_id）：它是建方案时记下的副本"
+        },
+        {
+          "level": "数据",
+          "text": "O007：与机会点当前客户号不一致的方案 diff_cnt=16, row_cnt=180（不成立，见矛盾 2）"
+        }
+      ],
+      "checks": [
+        "O007"
+      ],
+      "confirmed": "refuted",
+      "note": "不可靠：转派过客户的机会点，它的方案还挂在旧客户名下"
+    }
+  ],
+  "checks": [
+    {
+      "id": "O001",
+      "kind": "引用完整性",
+      "purpose": "机会点的客户号都能在客户维表里找到吗",
+      "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_info_d o LEFT JOIN dws.dim_customer c ON o.cust_id = c.cust_id WHERE c.cust_id IS NULL",
+      "claim": "orphan_cnt = 0",
+      "holds": true,
+      "result": "orphan_cnt=0",
+      "values": {
+        "orphan_cnt": 0
+      }
+    },
+    {
+      "id": "O002",
+      "kind": "引用完整性",
+      "purpose": "方案挂的机会点编号都能在机会点信息里找到吗",
+      "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_plan_d p LEFT JOIN dws.dwb_opp_info_d o ON p.opp_id = o.opp_id WHERE o.opp_id IS NULL",
+      "claim": "orphan_cnt = 0",
+      "holds": true,
+      "result": "orphan_cnt=0",
+      "values": {
+        "orphan_cnt": 0
+      }
+    },
+    {
+      "id": "O003",
+      "kind": "引用完整性",
+      "purpose": "预测挂的机会点编号都能在机会点信息里找到吗",
+      "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_fcst_m f LEFT JOIN dws.dwb_opp_info_d o ON f.opp_id = o.opp_id WHERE o.opp_id IS NULL",
+      "claim": "orphan_cnt = 0",
+      "holds": false,
+      "result": "orphan_cnt=3",
+      "values": {
+        "orphan_cnt": 3
+      }
+    },
+    {
+      "id": "O004",
+      "kind": "引用完整性",
+      "purpose": "审批单回写的机会点编号都能在机会点信息里找到吗",
+      "sql": "SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_approval_d a LEFT JOIN dws.dwb_opp_info_d o ON a.opp_id = o.opp_id WHERE a.opp_id IS NOT NULL AND o.opp_id IS NULL",
+      "claim": "orphan_cnt = 0",
+      "holds": true,
+      "result": "orphan_cnt=0",
+      "values": {
+        "orphan_cnt": 0
+      }
+    },
+    {
+      "id": "O005",
+      "kind": "引用完整性",
+      "purpose": "机会点的来源审批单号（非空的）都能在审批表里找到吗",
+      "sql": "SELECT SUM(CASE WHEN o.apply_no IS NOT NULL AND a.apply_no IS NULL THEN 1 ELSE 0 END) AS orphan_cnt, SUM(CASE WHEN o.apply_no IS NULL THEN 1 ELSE 0 END) AS blank_cnt FROM dws.dwb_opp_info_d o LEFT JOIN dws.dwb_opp_approval_d a ON o.apply_no = a.apply_no",
+      "claim": "orphan_cnt = 0",
+      "holds": true,
+      "result": "orphan_cnt=0, blank_cnt=62",
+      "values": {
+        "orphan_cnt": 0,
+        "blank_cnt": 62
+      }
+    },
+    {
+      "id": "O006",
+      "kind": "基数",
+      "purpose": "有没有一张审批单转成多个机会点的（回写只记第一个）",
+      "sql": "SELECT COUNT(*) AS multi_cnt FROM (SELECT apply_no FROM dws.dwb_opp_info_d WHERE apply_no IS NOT NULL GROUP BY apply_no HAVING COUNT(*) > 1) t",
+      "claim": "multi_cnt > 0",
+      "holds": true,
+      "result": "multi_cnt=3",
+      "values": {
+        "multi_cnt": 3
+      }
+    },
+    {
+      "id": "O007",
+      "kind": "副本一致性",
+      "purpose": "近路检查：方案表的客户号与机会点当前的客户号一致吗",
+      "sql": "SELECT SUM(CASE WHEN p.cust_id <> o.cust_id THEN 1 ELSE 0 END) AS diff_cnt, COUNT(*) AS row_cnt FROM dws.dwb_opp_plan_d p JOIN dws.dwb_opp_info_d o ON p.opp_id = o.opp_id",
+      "claim": "diff_cnt = 0",
+      "holds": false,
+      "result": "diff_cnt=16, row_cnt=180",
+      "values": {
+        "diff_cnt": 16,
+        "row_cnt": 180
+      }
+    },
+    {
+      "id": "O008",
+      "kind": "基数",
+      "purpose": "一个机会点名下平均有几个方案、几行预测（基数）",
+      "sql": "SELECT ROUND((SELECT COUNT(*) FROM dws.dwb_opp_plan_d) * 1.0 / (SELECT COUNT(DISTINCT opp_id) FROM dws.dwb_opp_plan_d), 2) AS plans_per_opp, ROUND((SELECT COUNT(*) FROM dws.dwb_opp_fcst_m WHERE opp_id IN (SELECT opp_id FROM dws.dwb_opp_info_d)) * 1.0 / (SELECT COUNT(DISTINCT opp_id) FROM dws.dwb_opp_fcst_m WHERE opp_id IN (SELECT opp_id FROM dws.dwb_opp_info_d)), 2) AS fcst_rows_per_opp",
+      "claim": "",
+      "holds": null,
+      "result": "plans_per_opp=1.96, fcst_rows_per_opp=6.0",
+      "values": {
+        "plans_per_opp": 1.96,
+        "fcst_rows_per_opp": 6.0
+      }
+    }
+  ],
+  "paths": [
+    {
+      "question": "某个客户提供的机会点方案",
+      "entry": {
+        "asset": "DIM_CUSTOMER",
+        "how": "客户编号"
+      },
+      "want": "方案清单",
+      "hops": [
+        {
+          "asset": "DIM_CUSTOMER",
+          "grain": "客户"
+        },
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "grain": "机会点",
+          "link": "L05",
+          "mode": "展开",
+          "note": "一个客户有多个机会点"
+        },
+        {
+          "asset": "DWB_OPP_PLAN_D",
+          "grain": "方案",
+          "link": "L01",
+          "mode": "展开",
+          "note": "一个机会点可能有多个方案"
+        }
+      ],
+      "why": "走主线：客户 → 机会点主表 → 方案。两跳都有证据、都验证过；结果一行一个方案。",
+      "alternatives": [
+        {
+          "hops": [
+            "DIM_CUSTOMER",
+            "L06",
+            "DWB_OPP_PLAN_D"
+          ],
+          "verdict": "不采用",
+          "why": "只要一跳，但方案表的客户号是建方案时的副本：16 行与机会点当前客户不一致（O007）——转派过客户的机会点，方案会留在旧客户名下",
+          "sample": {
+            "rows": 6,
+            "note": "同一个客户：走主线 12 行，走近路 6 行"
+          }
+        }
+      ],
+      "grain_note": "一行一个方案；要数机会点个数得先按机会点去重",
+      "sql_template": "SELECT c.cust_name, o.opp_id, o.opp_name, p.plan_id, p.plan_name, p.plan_amt\nFROM dws.dim_customer c\nJOIN dws.dwb_opp_info_d o ON o.cust_id = c.cust_id AND o.data_date = '2026-12-18'\nJOIN dws.dwb_opp_plan_d p ON p.opp_id = o.opp_id AND p.data_date = '2026-12-18'\nWHERE c.cust_id = 'C0034'",
+      "sample": {
+        "params": {
+          "客户编号": "C0034"
+        },
+        "rows": 12
+      }
+    },
+    {
+      "question": "某个客户的机会点金额合计",
+      "entry": {
+        "asset": "DIM_CUSTOMER",
+        "how": "客户编号"
+      },
+      "want": "机会点个数、金额合计",
+      "hops": [
+        {
+          "asset": "DIM_CUSTOMER",
+          "grain": "客户"
+        },
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "grain": "机会点",
+          "link": "L05",
+          "mode": "展开"
+        },
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "grain": "客户",
+          "mode": "收拢",
+          "note": "按客户汇总：个数、金额"
+        }
+      ],
+      "why": "到主表就停。金额在主表上，不要带方案表或预测表——会按方案数、月份数重复。",
+      "alternatives": [
+        {
+          "hops": [
+            "DIM_CUSTOMER",
+            "L05",
+            "DWB_OPP_INFO_D",
+            "L01",
+            "DWB_OPP_PLAN_D"
+          ],
+          "verdict": "错误",
+          "why": "带方案表后机会点金额会按方案数重复",
+          "sample": {
+            "note": "金额合计从 7,490,000 被放大成 25,590,000（有 3 个方案的机会点被数了 3 次）"
+          }
+        }
+      ],
+      "grain_note": "先各自在自己那一层收拢，再往上挂",
+      "sql_template": "SELECT c.cust_id, c.cust_name, COUNT(*) AS opp_cnt, SUM(o.opp_amt) AS opp_amt_total\nFROM dws.dim_customer c\nJOIN dws.dwb_opp_info_d o ON o.cust_id = c.cust_id AND o.data_date = '2026-12-18'\nWHERE c.cust_id = 'C0034'\nGROUP BY c.cust_id, c.cust_name",
+      "sample": {
+        "params": {
+          "客户编号": "C0034"
+        },
+        "rows": 1
+      }
+    },
+    {
+      "question": "某个客户的机会点，以及它们未来 6 个月的预测金额合计",
+      "entry": {
+        "asset": "DIM_CUSTOMER",
+        "how": "客户编号"
+      },
+      "want": "每个机会点一行：名称、金额、预测合计",
+      "hops": [
+        {
+          "asset": "DIM_CUSTOMER",
+          "grain": "客户"
+        },
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "grain": "机会点",
+          "link": "L05",
+          "mode": "展开"
+        },
+        {
+          "asset": "DWB_OPP_FCST_M",
+          "grain": "机会点",
+          "link": "L02",
+          "mode": "先收拢",
+          "note": "预测表先按机会点把 6 个月加起来，再挂回机会点"
+        }
+      ],
+      "why": "预测是一对多，直接连会一个机会点变 6 行；先按机会点收拢再挂回，粒度保持一行一个机会点。",
+      "alternatives": [
+        {
+          "hops": [
+            "DWB_OPP_INFO_D",
+            "L02",
+            "DWB_OPP_FCST_M"
+          ],
+          "verdict": "错误",
+          "why": "直接连预测表：机会点金额会按月份数重复",
+          "sample": {
+            "note": "同一个客户的 4 个机会点变成了 18 行，每个机会点的金额重复了 6 次"
+          }
+        }
+      ],
+      "grain_note": "没有预测的机会点也要保留（左连接）",
+      "sql_template": "SELECT o.opp_id, o.opp_name, o.opp_amt, f.fcst_amt_6m\nFROM dws.dwb_opp_info_d o\nJOIN dws.dim_customer c ON c.cust_id = o.cust_id\nLEFT JOIN (SELECT opp_id, SUM(fcst_amt) AS fcst_amt_6m FROM dws.dwb_opp_fcst_m\n           WHERE data_date = '2026-12-18' GROUP BY opp_id) f ON f.opp_id = o.opp_id\nWHERE c.cust_id = 'C0034' AND o.data_date = '2026-12-18'",
+      "sample": {
+        "params": {
+          "客户编号": "C0034"
+        },
+        "rows": 4
+      }
+    },
+    {
+      "question": "某张审批单后来产生的全部机会点",
+      "entry": {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "how": "审批单号"
+      },
+      "want": "机会点清单",
+      "hops": [
+        {
+          "asset": "DWB_OPP_APPROVAL_D",
+          "grain": "审批单"
+        },
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "grain": "机会点",
+          "link": "L04",
+          "mode": "展开",
+          "note": "反过来走：用机会点表里的来源审批单号找，拆单的也能找全"
+        }
+      ],
+      "why": "L04 是 N:1 的，反过来就是一张审批单对多个机会点，走它能把拆单的找全。",
+      "alternatives": [
+        {
+          "hops": [
+            "DWB_OPP_APPROVAL_D",
+            "L03",
+            "DWB_OPP_INFO_D"
+          ],
+          "verdict": "不完整",
+          "why": "回写的机会点编号只记第一个",
+          "sample": {
+            "note": "这张审批单走 L03 只找到 1 个，走 L04 找到 2 个"
+          }
+        }
+      ],
+      "grain_note": "只数已转成的；审批中、驳回的单子一个也没有",
+      "sql_template": "SELECT a.apply_no, o.opp_id, o.opp_name, o.opp_amt\nFROM dws.dwb_opp_approval_d a\nJOIN dws.dwb_opp_info_d o ON o.apply_no = a.apply_no AND o.data_date = '2026-12-18'\nWHERE a.apply_no = 'A20260053' AND a.data_date = '2026-12-18'",
+      "sample": {
+        "params": {
+          "审批单号": "A20260053"
+        },
+        "rows": 2
+      }
+    }
+  ],
+  "conflicts": [
+    {
+      "kind": "挂不上",
+      "text": "预测表有 3 行挂不到机会点（已删除机会点的预测没清掉）",
+      "evidence": [
+        "O003：orphan_cnt=3"
+      ],
+      "advice": "取数时用内连接，或先过滤掉挂不上的行"
+    },
+    {
+      "kind": "副本过期",
+      "text": "方案表的客户号是建方案时的副本，16 行与机会点当前客户号不一致（5 个机会点转派过客户）",
+      "evidence": [
+        "O007：diff_cnt>0"
+      ],
+      "advice": "涉及客户归属的取数走机会点信息表，不用方案表的客户号"
+    },
+    {
+      "kind": "回写不完整",
+      "text": "审批单回写的机会点编号只记第一个，3 张审批单各拆成了 2 个机会点",
+      "evidence": [
+        "O006：multi_cnt=3"
+      ],
+      "advice": "由审批单找机会点时，用机会点表里的来源审批单号反查"
+    }
+  ],
+  "notes": [
+    "连接的证据分三等：加工里就这么连（引擎从 SQL 追到的关联）> 两列追到同一个物理列 > 只是同名、靠数据验证。",
+    "路径里的「展开」是粒度变细（一对多），「先收拢」是先在那一层按对象键汇总再挂回去，「收拢」是最终汇总。",
+    "预测表和审批表之间没有可连的字段：要从一个到另一个，得经过机会点信息表。"
+  ]
+}
