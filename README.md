@@ -2,7 +2,7 @@
 
 DWS 数据仓库 ETL 资产理解工具——帮你快速理解一个 ETL 资产的数据从哪来、怎么加工的、字段怎么映射的，自动生成文档。
 
-在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。安装时会同步装到 dsh（DeepSeek Harness），那边用 `/dws-pipeline-analyzer` 或自然语言触发。仓库里有三个技能：`dws-pipeline-analyzer`（过程视角：怎么加工的）、`dws-asset-ontology`（语义视角：这个资产是什么）和 `dws-object-ontology`（对象视角：一组表描述的对象是什么、怎么连）。
+在 dsh（DeepSeek Harness）里使用：输入 `/dws-pipeline-analyzer` 或直接用自然语言说需求，就能分析一个 ETL 资产。仓库里有三个技能：`dws-pipeline-analyzer`（过程视角：怎么加工的）、`dws-asset-ontology`（语义视角：这个资产是什么）和 `dws-object-ontology`（对象视角：一组表描述的对象是什么、怎么连）。
 
 > 📋 **[更新日志](更新日志.md)** — 每次更新了什么，看这里
 
@@ -26,21 +26,21 @@ git pull
 
 **macOS / Linux**：终端里执行 `bash install.sh`
 
-安装脚本会自动完成：创建 Python 虚拟环境 → 安装依赖（openpyxl、sqlglot）→ 复制工具文件到 codeagent 目录，并同步安装到 dsh 技能目录（`~/.agents/skills/`）。
+安装脚本会自动完成：创建 Python 虚拟环境 → 安装依赖（openpyxl、sqlglot）→ 把三个技能复制到 dsh 技能目录（`~/.agents/skills/`），dsh 会自动发现。
 
 > **前提条件**：电脑上已装 Python 3.10+（[下载地址](https://www.python.org/downloads/)）。Windows 装完 Python 后需要重新打开命令行窗口。
 
-### 第 3 步：在 codeagent 里使用
+### 第 3 步：在 dsh 里使用
 
-1. 打开 codeagent（就是你们平时用的 AI 对话工具）
-2. 在对话框里输入命令，比如：
+1. 打开 dsh（DeepSeek Harness），选好工作区（建议选制品所在的目录，产物会生成在它下面）
+2. 在对话框里输入，比如：
 
 ```
-/analyze @execution_tasks.xlsx      # 单独给术加制品包
-/analyze @制品目录/                  # 推荐：资产全部制品放一个目录
+/dws-pipeline-analyzer 分析这个制品包：execution_tasks.xlsx
+/dws-pipeline-analyzer 分析这个制品目录：路径/to/制品目录     # 推荐：资产全部制品放一个目录
 ```
 
-把 `@` 后面换成你的实际文件或目录（直接拖进对话框也行，会自动变成 `@文件名`）。
+把路径换成你的实际文件或目录。另外两个技能用法一样：`/dws-asset-ontology`（这个资产是什么）、`/dws-object-ontology`（一组表描述的对象是什么）。不带 `/技能名`、直接用自然语言说需求也可以，dsh 会按技能描述自动选用。
 
 等几秒钟，就会在 `output/{资产名}/` 目录下生成三个交付文件：
 - **mapping.xlsx** — 字段映射：每个字段从哪个源表哪个字段来的（实体级+属性级，DDL 有则带类型/中文名/主键分布键）
@@ -49,13 +49,13 @@ git pull
 
 （knowledge 过程文件在同级 `_internal/` 子目录里，一般不用管它。）
 
-> **用 dsh（DeepSeek Harness）的话**：技能已同步装到 `~/.agents/skills/`，dsh 会自动发现。输入 `/dws-pipeline-analyzer` 再带上制品路径，或直接用自然语言说需求（"分析这个制品包"）；要"这个资产是什么"的说明书用 `/dws-asset-ontology`。`/analyze` 这类斜杠命令在 dsh 里暂不可用。
-
 就这么简单！下面是更多能力的说明。
 
 ---
 
 ## 能力总览
+
+> **写法说明**：下表和下文的 `/analyze`、`/export-spec` 这类斜杠命令，是原 codeagent(opencode) 的写法；opencode 已下线，这些命令不再可用。在 dsh 里统一写成 `/dws-pipeline-analyzer` + 要做的事（带上是哪个文件或目录），或直接用自然语言说需求，能力本身和产物不变。
 
 | 能力 | 命令 | 做什么 |
 |------|------|--------|
@@ -73,8 +73,6 @@ git pull
 ---
 
 ## 各能力详解
-
-> **推荐用法**：在 AI 对话里用斜杠命令 + `@` 引用文件的方式触发，如 `/analyze @execution_tasks.xlsx`、`/analyze-chain @规则组目录`。这种方式输入明确、上下文完整、可复现。自然语言（"分析这个 ETL"）也支持，但识别输入类型时可能需要多轮确认。
 
 ### 1. 资产文档化（/analyze）
 
