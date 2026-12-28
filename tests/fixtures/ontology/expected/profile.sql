@@ -1,8 +1,7 @@
 -- profile 脚本：dws.dwb_cust_asset_d
 -- 方言：dws｜范围：全表｜生成时间：<T>
--- 基础画像：数据验证的第一步。只有行数与各列的非空数/去重数/最小最大，不含任何判断
--- 用 dbkit 逐条执行，把全部结果存进一个文件（每条语句一张表，表与表之间空一行），
--- 再 --stage log-profile --result-file 记下
+-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），
+-- 结果按编号存成 profile/results/编号.txt，再 --stage log-profile --result-file profile/results 记下
 
 -- [S001] 范围内的总行数
 SELECT COUNT(*) AS row_cnt

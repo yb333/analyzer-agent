@@ -1,8 +1,8 @@
 -- 关联列画像脚本：对象级数据验证的第一步
 -- 生成时间：<T>
--- 只有每张表每个关联列的行数、去重数、空值数，不含任何判断；每条语句带上该表的必带条件
--- 条件里的占位符（如 <数据日期>）换成实际值再执行；用 dbkit 逐条执行，
--- 把全部结果存进一个文件（每条语句一张表，表与表之间空一行），再 --stage log-profile --result-file 记下
+-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），
+-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果按编号存成 profile/results/编号.txt，
+-- 再 --stage log-profile --result-file profile/results 记下
 
 -- [S001] DIM_CUSTOMER.cust_id：行数、去重数、空值数
 SELECT COUNT(*) AS row_cnt, COUNT(DISTINCT cust_id) AS distinct_cnt, SUM(CASE WHEN cust_id IS NULL THEN 1 ELSE 0 END) AS null_cnt

@@ -78,7 +78,18 @@ class TestProfileScriptIsFactsOnly:
         sql = ovc.render_script_sql(ovc.build_profile_script(dossier))
         for word in ("DISTINCT cust_id, data_date", "GROUP BY", "ORDER BY", "LIMIT", "FETCH"):
             assert word not in sql, word
-        assert "-- 再 --stage log-profile --result-file 记下" in sql and "dbkit" in sql
+        assert "--stage log-profile --result-file profile/results 记下" in sql and "dbkit" in sql
+
+    def test_each_statement_is_its_own_runnable_file(self, dossier, tmp_path):
+        """内网的库访问工具只认 select / with 开头的单条脚本：每条语句一个文件，第一行就是语句本身，不带注释和分号。"""
+        script = ovc.build_profile_script(dossier)
+        files = ovc.write_script_files(script, tmp_path / "profile")
+        assert len(files) == len(script["statements"]) == 8
+        for f, s in zip(files, script["statements"]):
+            text = f.read_text(encoding="utf-8")
+            assert text.splitlines()[0].upper().startswith("SELECT") and ";" not in text and not text.lstrip().startswith("--")
+            assert s["id"].replace(" ", "_") in f.name or s["id"] in f.name
+        assert files[0].name.startswith("01_") and files[-1].name.startswith("08_")
 
     def test_readonly_single_statement_and_scope(self, dossier):
         script = ovc.build_profile_script(dossier, scope="data_date = '2026-12-18'")
@@ -107,6 +118,21 @@ class TestParseResultText:
         assert [t["columns"] for t in tables] == [["F001_notnull", "F001_distinct"], ["F002_notnull", "F002_distinct"]]
         quoted = ovc.parse_result_text('v,n\n"a,b",3\n')
         assert quoted[0]["rows"] == [["a,b", "3"]]
+
+    def test_real_world_noise_is_dropped(self, tmp_path):
+        """内网实测暴露的四种：BOM 不剥、dbkit 的脚注被当成一张表、纯竖线分隔不认、表格边框行当成数据。"""
+        assert ovc.parse_result_text("\ufefforphan_cnt\n3\n\n_1 rows in 456 ms_\n") == [
+            {"columns": ["orphan_cnt"], "rows": [["3"]]}]
+        assert ovc.parse_result_text("a|b|c\n1|2|3\n") == [{"columns": ["a", "b", "c"], "rows": [["1", "2", "3"]]}]
+        psql = " v | n \n---+---\n 个人 | 195\n(1 row)\n\nTime: 2.5 ms\n"
+        assert ovc.parse_result_text(psql) == [{"columns": ["v", "n"], "rows": [["个人", "195"]]}]
+        mysql = "+----+----+\n| a  | b  |\n+----+----+\n| 1  | 2  |\n+----+----+\n2 rows in set (0.01 sec)\n"
+        assert ovc.parse_result_text(mysql) == [{"columns": ["a", "b"], "rows": [["1", "2"]]}]
+        two = "orphan_cnt\n0\n_1 rows in 3 ms_\n\ndiff_cnt\n16\n_1 rows in 2 ms_\n"      # 两条语句的结果拼在一起
+        assert [t["rows"] for t in ovc.parse_result_text(two)] == [[["0"]], [["16"]]]
+        f = tmp_path / "r.txt"
+        f.write_text("\ufeffx\n1\n", encoding="utf-8")
+        assert ovc.parse_result_file(f) == [{"columns": ["x"], "rows": [["1"]]}]
 
     def test_roundtrip_from_sqlite(self, con):
         table = run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")
@@ -138,6 +164,22 @@ class TestClaim:
         t = _table(["v", "n"], [["个人", "5"], ["企业", "0"]])
         assert ovc.evaluate_claim("n > 0", t) is False
         assert ovc.evaluate_claim("n >= 0", t) is True
+
+    def test_multi_row_results_with_aggregates(self):
+        """多行结果不用改成一行：按列汇总再比（max / min / sum / count / distinct / count_rows），或按行 all / any。"""
+        t = _table(["stage", "n", "flag"], [["a", "5", "1"], ["b", "7", "0"], ["c", "", "1"]])
+        assert ovc.evaluate_claim("max(n) < 10", t) is True and ovc.evaluate_claim("max(n) < 6", t) is False
+        assert ovc.evaluate_claim("sum(n) = 12", t) is True                          # 空值不计
+        assert ovc.evaluate_claim("count(n) = 2 and distinct(flag) = 2 and count_rows() = 3", t) is True
+        assert ovc.evaluate_claim("max(n) / sum(n) < 0.6", t) is True
+        assert ovc.evaluate_claim("all(flag = 1)", t) is False and ovc.evaluate_claim("any(flag = 0)", t) is True
+        assert ovc.evaluate_claim("all(flag = 1)", _table(["flag"], [["1"], [""]])) is None    # 有一行判不了、又没有假行
+        assert ovc.evaluate_claim("sum(stage) = 0", t) is None                       # 字符串加不了
+        assert ovc.evaluate_claim("max(n) > 0", _table(["n"], [])) is None           # 没有行
+        assert ovc.claim_names("max(n) / sum(n) < 0.6 and count_rows() = 3") == ["n"]   # 函数名不是列
+        for bad in ("avg(n) > 1", "max(n, m) > 1", "max() > 1", "count_rows(n) > 1", "os.system(1)", "max(n)(m) > 1"):
+            with pytest.raises(ovc.CheckError):
+                ovc.compile_claim(bad)
 
     def test_undecidable_is_not_false(self):
         assert ovc.evaluate_claim("a = 1", _table(["a"], [])) is None             # 结果为空

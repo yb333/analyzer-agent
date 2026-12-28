@@ -42,7 +42,7 @@ python {dws-pipeline-analyzer 技能目录}/run.py analyze --input {制品目录
 ### 第 1 步：读
 
 ```bash
-python {skill_dir}/run.py --asset-dir {资产目录}                               # 概要 + 空骨架 + profile.sql，下一步也印出来
+python {skill_dir}/run.py --asset-dir {资产目录}                               # 概要 + 空骨架 + profile/（每条语句一个文件），下一步也印出来
 python {skill_dir}/run.py --asset-dir {资产目录} --stage fields --from ods_cust --usage join   # 筛列
 python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F012                    # 单列 / --template T02 / --step step_1
 ```
@@ -81,18 +81,18 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 as
 
 用 **dbkit** 执行 SQL。没查过数据的说明书停在「草稿」。
 
-1. **先跑基础画像**：`_internal/ontology/profile.sql` 只有行数和各列的非空数/去重数/最小最大。
-   逐条执行，把全部结果存进一个文件（每条语句一张表，表之间空一行），记下：
+1. **先跑基础画像**：`_internal/ontology/profile/` 下每条语句一个文件（行数和各列的非空数/去重数/最小最大；第一行就是 SELECT）。
+   逐个用 dbkit 执行，每条结果按编号存成 `profile/results/编号.txt`，记下：
    ```bash
-   python {skill_dir}/run.py --asset-dir {资产目录} --stage log-profile --result-file profile.txt
+   python {skill_dir}/run.py --asset-dir {资产目录} --stage log-profile --result-file _internal/ontology/profile/results
    ```
-2. **再查你自己的疑问**：写 SQL，让结果返回一行数字，再写一句能判真假的主张（列名就是结果别名）。
+2. **再查你自己的疑问**：写 SQL，让结果返回数字，再写一句能判真假的主张（列名就是结果别名；多行结果按列汇总写 `max(n) < 100`、
+   `sum(diff_cnt) = 0`，按行写 `all(cnt > 0)`）。
    至少对粒度键做一笔唯一性检查——状态升到「已验证」就看它：
    ```bash
    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --kind 唯一性 --fields cust_id,data_date --claim "key_cnt = row_cnt" --purpose "每个客户每个日期一行吗" --sql "SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d)) AS key_cnt, (SELECT COUNT(*) FROM dws.dwb_cust_asset_d) AS row_cnt" --result-file r1.txt
    ```
-   工具按结果把主张算成成立 / 不成立 / 判不了。其他常见写法：非空 `null_cnt = 0`、按定义重算
-   `diff_cnt = 0`、实际取值 `v in ('个人', '企业')`、引用完整性 `orphan_cnt = 0`。
+   工具按结果把主张算成成立 / 不成立 / 判不了。其他常见写法：非空 `null_cnt = 0`、重算 `diff_cnt = 0`、取值 `v in ('个人', '企业')`、引用完整性 `orphan_cnt = 0`。
 3. **回头改说明书**：成立的检查，在对应信息的 evidence 里写它的编号、confirmation 改成 `data`；
    不成立的，改说明书，或把矛盾写进 `conflicts`。粒度键被否证就改 `row.grain_fields`。
    然后 `--stage check`、`--stage render`。

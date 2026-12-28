@@ -60,7 +60,7 @@ python {dws-asset-ontology 技能目录}/run.py --asset-dir {对象目录}/{资�
 ### 第 1 步：读
 
 ```bash
-python {skill_dir}/run.py --object-dir {对象目录}                              # 跨表事实 facts.md + 空骨架 + profile.sql，下一步也印出来
+python {skill_dir}/run.py --object-dir {对象目录}                              # 跨表事实 facts.md + 空骨架 + profile/（每条语句一个文件），下一步也印出来
 python {skill_dir}/run.py --object-dir {对象目录} --stage inspect --column opp_id     # 某列在各表里是什么
 python {skill_dir}/run.py --object-dir {对象目录} --stage inspect --asset 表名        # 某张表的要点
 python {skill_dir}/run.py --object-dir {对象目录} --stage inspect --search 关键字
@@ -97,12 +97,13 @@ python {skill_dir}/run.py --object-dir {对象目录} --stage render     # 出 o
 
 用 **dbkit** 执行 SQL。没查过数据的模型停在「草稿」。
 
-1. **先跑关联列画像**：`_internal/object/profile.sql` 是每张表每个关联列的行数、去重数、空值数（把 `<数据日期>`
-   换成实际日期）。逐条执行，结果存进一个文件（每条语句一张表，表之间空一行），记下：
+1. **先跑关联列画像**：`_internal/object/profile/` 下每条语句一个文件（每张表每个关联列的行数、去重数、空值数，带上该表的
+   必带条件；把 `<数据日期>` 换成实际日期）。逐个用 dbkit 执行，每条结果按编号存成 `profile/results/编号.txt`，记下：
    ```bash
-   python {skill_dir}/run.py --object-dir {对象目录} --stage log-profile --result-file profile.txt
+   python {skill_dir}/run.py --object-dir {对象目录} --stage log-profile --result-file _internal/object/profile/results
    ```
-2. **再查自己的疑问**：写 SQL（跨表，带上各表的必带条件），让结果返回一行数字，再写一句能判真假的主张。
+2. **再查自己的疑问**：写 SQL（跨表，带上各表的必带条件），让结果返回数字，再写一句能判真假的主张（结果多行也行——
+   按列汇总写 `max(n) < 100`、`sum(diff_cnt) = 0`，按行写 `all(orphan_cnt = 0)`）。
    **两端都有数据的每条关系至少查一笔引用完整性**：
    ```bash
    python {skill_dir}/run.py --object-dir {对象目录} --stage log --kind 引用完整性 --tables 表A,表B --claim "orphan_cnt = 0" --purpose "每个方案都能关联到机会点吗" --sql "SELECT COUNT(*) AS orphan_cnt FROM … LEFT JOIN … WHERE …" --result-file r1.txt

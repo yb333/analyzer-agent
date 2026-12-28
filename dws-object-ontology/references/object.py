@@ -12,7 +12,7 @@
     python run.py --object-dir {对象目录} --assets {资产目录1},{资产目录2},…   # 资产目录不在对象目录下时，逐个指定（登记 + 准备）
     python run.py --object-dir {对象目录} --stage inspect --asset 表名 | --column 列名 | --search 关键字
     python run.py --stage schema                                           # 模型的结构 + 怎么记检查（不用带 --object-dir）
-    python run.py --object-dir {对象目录} --stage log-profile --result-file 画像结果.txt
+    python run.py --object-dir {对象目录} --stage log-profile --result-file _internal/object/profile/results
     python run.py --object-dir {对象目录} --stage log --purpose "…" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.txt
     python run.py --object-dir {对象目录} --stage report       # 重判全部记录，出检查报告
     python run.py --object-dir {对象目录} --stage check        # 模型的提醒（缺口 / 提醒），不拦
@@ -91,16 +91,24 @@ def _load_model(args) -> dict:
     return model
 
 
-def _read_text(inline: str, path: str, what: str) -> str:
+def _read_text(inline: str, paths, what: str) -> str:
+    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
     if inline:
         return inline
-    if path:
-        p = Path(path)
+    if isinstance(paths, (str, Path)) and not str(paths):
+        return ""                                   # 没给（argparse 的空字符串），别把 Path("") 当成当前目录
+    out = []
+    for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
+        p = Path(p)
         if not p.exists():
             print(f"错误: {what}文件不存在 {p}", file=sys.stderr)
             sys.exit(2)
-        return p.read_text(encoding="utf-8", errors="replace")
-    return ""
+        files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".txt", ".result", ".csv")) if p.is_dir() else [p]
+        if p.is_dir() and not files:
+            print(f"错误: {what}目录里没有结果文件（*.txt / *.result / *.csv）：{p}", file=sys.stderr)
+            sys.exit(2)
+        out += [f.read_text(encoding="utf-8-sig", errors="replace") for f in files]
+    return "\n\n".join(out)
 
 
 def _next(*lines: str) -> None:
@@ -143,16 +151,20 @@ def stage_prepare(args) -> None:
     text = ov.render_facts(facts)
     (work / "facts.md").write_text(text, encoding="utf-8")
     sk_path = om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")
+    script = oc.build_profile_script(facts)
     sql_path = work / "profile.sql"
-    sql_path.write_text(oc.render_script_sql(oc.build_profile_script(facts)), encoding="utf-8")
+    sql_path.write_text(oc.render_script_sql(script), encoding="utf-8")
+    oc.write_script_files(script, work / "profile")            # 每条语句一个文件：给只认单条语句的库访问工具直接执行
+    (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
     print(f"facts（跨表事实）: {work / 'facts.md'}")
     print(f"model_skeleton: {sk_path}")
-    print(f"profile（关联列画像，数据验证的第一步）: {sql_path}")
+    print(f"profile（关联列画像，数据验证的第一步）: {work / 'profile'}（每条语句一个文件；profile.sql 只是给人看的清单）")
     print()
     print(text, end="")
     _next("读上面的事实；要看细：`--stage inspect --column 列名`、`--asset 表名`、`--search 关键字`",
           f"写模型：把 model_skeleton.json 另存为 {work / 'model.json'}，按 `--stage schema` 填；写完 `--stage check`",
-          "查数据（必做）：用 dbkit 跑 profile.sql，`--stage log-profile --result-file` 记下；"
+          "查数据（必做）：用 dbkit 逐个执行 profile/ 下的文件（每条语句一个文件，<数据日期> 换成实际值），"
+          "结果按编号存成 profile/results/编号.txt；`--stage log-profile --result-file _internal/object/profile/results` 记下；"
           "自己的疑问写成 SQL + 一句主张，`--stage log` 记下")
 
 
@@ -175,7 +187,7 @@ def stage_log_profile(args) -> None:
     facts = _open(args)[0]
     text = _read_text(args.result, args.result_file, "画像结果")
     if not text.strip():
-        print("错误: 画像结果为空——用 dbkit 跑 profile.sql，把结果用 --result-file 带上", file=sys.stderr)
+        print("错误: 画像结果为空——用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，--result-file 带上这个目录", file=sys.stderr)
         sys.exit(2)
     work = _work(args.object_dir)
     try:
@@ -277,7 +289,7 @@ def stage_check(args) -> None:
                      "`--stage log --kind 引用完整性 --claim \"orphan_cnt = 0\" --sql \"…\" --result-file …`")
         lines.append("把检查编号写进对应关系的 evidence，confirmation 改成 data")
     if (ev.get("profile") or {}).get("rows") is None:
-        lines.insert(0, "用 dbkit 跑 profile.sql，`--stage log-profile --result-file` 记下关联列画像")
+        lines.insert(0, "用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，`--stage log-profile --result-file` 带上这个目录")
     if lines:
         lines.append("改完 `--stage check`")
         _next(*lines)
@@ -322,7 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
     p.add_argument("--result", default="", help="log/log-profile：查询结果文本（内联）")
-    p.add_argument("--result-file", default="", help="log/log-profile：结果文本所在文件（表头一行+数据行；CSV/制表符/Markdown；空行分表）")
+    p.add_argument("--result-file", action="append", help="log/log-profile：结果文本所在文件，可给多次，也可给目录（目录下 *.txt/*.result/*.csv 按文件名顺序读；表头一行+数据行；CSV/制表符/竖线/Markdown）")
     # model
     p.add_argument("--model", default="", help="check/render：模型路径（默认 _internal/object/model.json）")
     p.add_argument("--round", type=int, default=1, help="render：第几轮（写进抬头）")

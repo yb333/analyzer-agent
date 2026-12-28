@@ -219,7 +219,7 @@ const objs = (v) => arr(v).filter((x) => x && typeof x === 'object');
 const strs = (v) => Array.isArray(v) ? v.map(String) : (v == null || v === '' ? [] : [String(v)]);
 const O = objs([M.object])[0] || {}, PARTS = objs(M.parts), RELS = objs(M.relations), ACTS = objs(M.actions),
       SOURCES = objs(M.sources), CHECKS = objs(M.checks), ISSUES = arr(M.issues);
-const MAIN = O.source;
+const MAIN = O.source, KEY = (O.key && typeof O.key === 'object' && !Array.isArray(O.key)) ? O.key : {};   // 没写 key 也照常出页面
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = (v) => (typeof v === 'number' ? v.toLocaleString('zh-CN') : esc(v));
@@ -312,7 +312,7 @@ function openRelDrawer(name) {
   const m = r.multiplicity || {}, [vt, vc] = V[r.verification] || ['未做数据验证', 't-gray'];
   const keys = objs(r.keys).map((k) => `<div class="keyline">${badge(k.reliable === false ? '失效' : '有效', k.reliable === false ? 't-red' : 't-green')}
         <code>${esc(k.from && k.from.column)}</code><span class="mute">·</span>${assetLink(k.from && k.from.asset)}<span class="mute">→</span>
-        ${k.to ? `<code>${esc(k.to.column)}</code><span class="mute">·</span>${assetLink(k.to.asset)}` : '<span class="mute">对端未接入</span>'}</div>
+        ${k.to && typeof k.to === 'object' ? `<code>${esc(k.to.column)}</code><span class="mute">·</span>${assetLink(k.to.asset)}` : '<span class="mute">对端未接入</span>'}</div>
         ${k.reliable === false ? `<div class="small" style="color:var(--red);margin:0 0 4px 58px">${esc(k.note || k.issue || '')}</div>` : ''}`).join('');
   const ev = evLines(r.evidence);
   const issues = ISSUES.filter((c) => arr(c.affects).includes(r.name));
@@ -387,7 +387,7 @@ function fkOf(asset, attach) {                     // 用于关联的列：关�
     if (side && side.asset === asset && side.column && !out.includes(side.column)) out.push(side.column);
   })));
   arr(attach).forEach((c) => { if (!out.includes(c)) out.push(c); });
-  if (asset !== MAIN && O.key && O.key.column && hasCol(asset, O.key.column) && !out.includes(O.key.column)) out.push(O.key.column);
+  if (asset !== MAIN && KEY.column && hasCol(asset, KEY.column) && !out.includes(KEY.column)) out.push(KEY.column);
   return out;
 }
 
@@ -520,7 +520,7 @@ function keyLabel(r) {                              // 关联键写成 表.列�
   return ks.map((k) => {
     const multi = (a) => a && NODES.get(a) && NODES.get(a).tables.length > 1;
     const f = (x) => (x && x.column ? (multi(x.asset) ? `${x.asset}.${x.column}` : x.column) : '');
-    return k.to && k.to.column && f(k.to) !== f(k.from) ? `${f(k.from)} = ${f(k.to)}` : f(k.from);
+    return k.to && typeof k.to === 'object' && k.to.column && f(k.to) !== f(k.from) ? `${f(k.from)} = ${f(k.to)}` : f(k.from);
   }).filter(Boolean).join('，');
 }
 const tx = (x, y, t, cls, anchor) => (t ? `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor || 'start'}">${esc(t)}</text>` : '');
@@ -622,7 +622,7 @@ function nodeTip(n) {
 function edgeTip(e) {
   const r = e.r, m = r.multiplicity || {}, [vt, vc] = V[r.verification] || ['未做数据验证', 't-gray'];
   const keys = objs(r.keys).map((k) => `<div>${badge(k.reliable === false ? '失效' : '有效', k.reliable === false ? 't-red' : 't-green')}
-      <span class="k">${esc(k.from && k.from.column)}</span> <span class="mute">${esc(k.from && k.from.asset)}</span><span class="mute"> → </span>${k.to ? `<span class="k">${esc(k.to.column)}</span> <span class="mute">${esc(k.to.asset)}</span>` : '<span class="mute">对端未接入</span>'}
+      <span class="k">${esc(k.from && k.from.column)}</span> <span class="mute">${esc(k.from && k.from.asset)}</span><span class="mute"> → </span>${k.to && typeof k.to === 'object' ? `<span class="k">${esc(k.to.column)}</span> <span class="mute">${esc(k.to.asset)}</span>` : '<span class="mute">对端未接入</span>'}
       ${k.reliable === false && (k.issue || k.note) ? `<div style="color:var(--red);margin:2px 0 2px 50px">${esc(k.note || k.issue)}</div>` : ''}</div>`).join('');
   const mult = (a, b, v) => `每个${esc(a)} 对应 ${esc(v || '—')} 个${esc(b)}`;
   const issues = ISSUES.filter((c) => arr(c.affects).includes(r.name));
@@ -719,7 +719,7 @@ function renderHead() {
     <h1>${esc(O.name)}<span class="tag t-navy">对象</span>${M.status ? badge(M.status === 'verified' ? '已验证' : '草稿', M.status === 'verified' ? 't-green' : 't-amber') : ''}</h1>
     <p class="def">${esc(O.definition)}</p>
     <div class="meta">
-      <span>标识 <b><code>${esc(O.key.column)}</code></b> ${esc(O.key.name)}</span>
+      <span>标识 <b><code>${esc(KEY.column)}</code></b> ${esc(KEY.name)}</span>
       <span>粒度 <b>${esc(O.grain)}</b></span>
       <span>时间口径 <b>${esc(O.time_basis)}</b></span>
       <span>现有 <b>${num(O.count)}</b> 个</span>
@@ -769,7 +769,7 @@ function renderDef() {
       <td class="small mute">${strs(c.evidence).map(withLinks).join('；')}</td></tr>`).join('');
   $('p-def').innerHTML = `
     <div class="card"><h2>定义</h2><div>${esc(O.definition)}</div>
-      <div class="kv"><span>标识</span><div><code>${esc(O.key.column)}</code> ${esc(O.key.name)}</div></div>
+      <div class="kv"><span>标识</span><div><code>${esc(KEY.column)}</code> ${esc(KEY.name)}</div></div>
       <div class="kv"><span>粒度</span><div>${esc(O.grain)}；${esc(O.time_basis)}</div></div>
       <div class="kv"><span>数量</span><div>现有 ${num(O.count)} 个</div></div>
       <div class="kv"><span>主数据源</span><div>${assetLink(MAIN)}</div></div>
@@ -784,7 +784,7 @@ function propRows(items, withGroup) {
     const s = it.source || {};
     return `<tr>${withGroup ? `<td class="mute small nw">${esc(g)}</td>` : ''}<td class="nw"><b>${esc(it.name)}</b></td>
       <td>${s.asset ? `${assetLink(s.asset)} <code>${esc(s.column || '')}</code>` : '<span class="mute">—</span>'}</td>
-      <td class="small">${it.measure ? badge('度量', 't-navy') + ' ' + esc(it.measure) : ''}${it.values ? '取值：' + it.values.map(esc).join('、') : ''}</td>
+      <td class="small">${it.measure ? badge('度量', 't-navy') + ' ' + esc(it.measure) : ''}${arr(it.values).length ? '取值：' + arr(it.values).map(esc).join('、') : ''}</td>
       <td class="small">${objs(it.copies).map((c) => `${assetLink(c.asset)}：${esc(c.note)}`).join('<br>') || '<span class="mute">没有</span>'}</td></tr>`;
   }).join('');
 }
@@ -821,8 +821,8 @@ function renderRel() {
   const cards = RELS.map((r) => {
     const m = r.multiplicity || {}, [vt, vc] = V[r.verification] || ['未做数据验证', 't-gray'];
     const keys = objs(r.keys).map((k) => `<div class="keyline">${badge(k.reliable === false ? '失效' : '有效', k.reliable === false ? 't-red' : 't-green')}
-        <code>${esc(k.from.column)}</code><span class="mute">·</span>${assetLink(k.from.asset)}<span class="mute">→</span>
-        ${k.to ? `<code>${esc(k.to.column)}</code><span class="mute">·</span>${assetLink(k.to.asset)}` : '<span class="mute">对端未接入</span>'}</div>
+        <code>${esc(k.from && k.from.column)}</code><span class="mute">·</span>${assetLink(k.from && k.from.asset)}<span class="mute">→</span>
+        ${k.to && typeof k.to === 'object' ? `<code>${esc(k.to.column)}</code><span class="mute">·</span>${assetLink(k.to.asset)}` : '<span class="mute">对端未接入</span>'}</div>
         ${k.reliable === false ? `<div class="small" style="color:var(--red);margin:0 0 4px 58px">${esc(k.note || '')}</div>` : ''}`).join('');
     const ev = evLines(r.evidence);
     return `<div class="card rel-card" data-rel="${esc(r.name)}">
@@ -846,7 +846,7 @@ function renderAct() {
   const cards = ACTS.map((a) => `<div class="card act" data-act="${esc(a.name)}"><h3>${esc(a.name)} ${badge(a.basis, BASIS[a.basis] || 't-gray')}</h3>
       <div class="row"><span>作用于</span>${esc(a.acts_on)}</div>
       <div class="row"><span>效果</span>${esc(a.effect)}</div>
-      <div class="row"><span>记录在</span>${objs(a.recorded_in).map((x) => `${assetLink(x.asset)} 的 ${x.columns.map((c) => '<code>' + esc(c) + '</code>').join('、')}`).join('；') || '<span class="mute">没有记录</span>'}</div>
+      <div class="row"><span>记录在</span>${objs(a.recorded_in).map((x) => `${assetLink(x.asset)} 的 ${arr(x.columns).map((c) => '<code>' + esc(c) + '</code>').join('、')}`).join('；') || '<span class="mute">没有记录</span>'}</div>
       <div class="row small mute">${esc(BASIS_WHY[a.basis] || '')}${arr(a.cited).length ? `　数据检查：${arr(a.cited).map(checkLink).join(' ')}` : ''}</div>
       ${strs(a.notes).length ? `<ul>${a.notes.map((n) => `<li>${withLinks(n)}</li>`).join('')}</ul>` : ''}</div>`).join('');
   $('p-act').innerHTML = `<div class="small mute" style="margin:2px 0 12px">对象身上发生的事：怎么产生、状态怎么变、关系怎么变，以及能在哪张表的哪几列找到记录。依据分三种：事件记录（有专门记录）· 状态快照（只保留当前值）· 数据推断（无直接记录）。</div>

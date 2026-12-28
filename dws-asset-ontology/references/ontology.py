@@ -14,7 +14,7 @@
     python run.py --asset-dir {资产目录} --stage fields [--from 表] [--lineage pass_through] [--template T01] [--expressions] [--json]
     python run.py --asset-dir {资产目录} --stage inspect --field F012 | --template T01 | --step step_1 | --search 关键字
     python run.py --stage schema                              # 说明书的结构 + 怎么记检查（不用带 --asset-dir）
-    python run.py --asset-dir {资产目录} --stage log-profile --result-file 画像结果.txt
+    python run.py --asset-dir {资产目录} --stage log-profile --result-file _internal/ontology/profile/results
     python run.py --asset-dir {资产目录} --stage log --purpose "…" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "…" --result-file r.txt
     python run.py --asset-dir {资产目录} --stage report       # 重判全部记录，出检查报告
     python run.py --asset-dir {资产目录} --stage check        # 说明书的提醒（缺口 / 提醒），不拦
@@ -100,16 +100,24 @@ def _grain_ids(args, asset_dir) -> list:
     return (manual.get("row") or {}).get("grain_fields") or [] if isinstance(manual, dict) else []
 
 
-def _read_text(inline: str, path: str, what: str) -> str:
+def _read_text(inline: str, paths, what: str) -> str:
+    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
     if inline:
         return inline
-    if path:
-        p = Path(path)
+    if isinstance(paths, (str, Path)) and not str(paths):
+        return ""                                   # 没给（argparse 的空字符串），别把 Path("") 当成当前目录
+    out = []
+    for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
+        p = Path(p)
         if not p.exists():
             print(f"错误: {what}文件不存在 {p}", file=sys.stderr)
             sys.exit(2)
-        return p.read_text(encoding="utf-8", errors="replace")
-    return ""
+        files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".txt", ".result", ".csv")) if p.is_dir() else [p]
+        if p.is_dir() and not files:
+            print(f"错误: {what}目录里没有结果文件（*.txt / *.result / *.csv）：{p}", file=sys.stderr)
+            sys.exit(2)
+        out += [f.read_text(encoding="utf-8-sig", errors="replace") for f in files]
+    return "\n\n".join(out)
 
 
 # ── 准备与看证据 ──
@@ -119,6 +127,8 @@ def _write_profile(dossier: dict, work: Path, dialect: str, scope: str) -> Path:
     ovc.ensure_readonly(script)
     sql_path = work / "profile.sql"
     sql_path.write_text(ovc.render_script_sql(script), encoding="utf-8")
+    ovc.write_script_files(script, work / "profile")            # 每条语句一个文件：给只认单条语句的库访问工具直接执行
+    (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
     return sql_path
 
 
@@ -142,14 +152,15 @@ def stage_prepare(args) -> None:
     sql_path = _write_profile(dossier, work, args.dialect, args.scope)
     print(f"summary: {summary}")
     print(f"manual_skeleton: {sk_path}")
-    print(f"profile（基础画像，数据验证的第一步）: {sql_path}")
+    print(f"profile（基础画像，数据验证的第一步）: {work / 'profile'}（每条语句一个文件；profile.sql 只是给人看的清单）")
     print()
     print(ov.render_dossier(dossier), end="")
     _next("读上面的概要；要看细：`--stage fields`（筛列）、`--stage inspect --field F012`（单列）、"
           "`--stage inspect --step step_1`（某一步）",
           f"写说明书：把 manual_skeleton.json 另存为 {work / 'manual.json'}，按 `--stage schema` 填；"
           "写完 `--stage check`",
-          "查数据（必做）：用 dbkit 跑 profile.sql，`--stage log-profile` 记下；"
+          "查数据（必做）：用 dbkit 逐个执行 profile/ 下的文件（每条语句一个文件），结果按编号存成 profile/results/编号.txt，"
+          "`--stage log-profile --result-file _internal/ontology/profile/results` 记下；"
           "自己的疑问写成 SQL + 一句主张，`--stage log` 记下")
 
 
@@ -210,8 +221,8 @@ def stage_log_profile(args) -> None:
     work = _work(args.asset_dir)
     result = _read_text(args.result, args.result_file, "结果")
     if not result.strip():
-        print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 跑 profile.sql，把全部结果如实记下来",
-              file=sys.stderr)
+        print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，"
+              "--result-file 带上这个目录", file=sys.stderr)
         sys.exit(2)
     sql = _read_text("", args.sql_file, "SQL") if args.sql_file else \
         (work / "profile.sql").read_text(encoding="utf-8") if (work / "profile.sql").exists() else ""
@@ -300,7 +311,7 @@ def stage_check(args) -> None:
     elif result["status"] != "verified":
         grain = [i for i in (manual.get("row") or {}).get("grain_fields") or []]
         has_profile = dossier["data_evidence"].get("profile") is not None
-        lines = ([] if has_profile else ["用 dbkit 跑 profile.sql，`--stage log-profile --result-file` 记下"]) + [
+        lines = ([] if has_profile else ["用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，`--stage log-profile --result-file` 带上这个目录"]) + [
             f"对粒度键做一笔检查并声明成立条件：`--stage log --fields {','.join(grain)} "
             f"--claim \"key_cnt = row_cnt\" --purpose \"…\" --sql \"…\" --result-file …`",
             "改完 `--stage check`"]
@@ -360,7 +371,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
     p.add_argument("--result", default="", help="log：查询结果文本（内联）")
-    p.add_argument("--result-file", default="", help="log：查询结果文本所在文件（表头一行+数据行；CSV/制表符/Markdown 表格；空行分表）")
+    p.add_argument("--result-file", action="append", help="log/log-profile：查询结果文本所在文件，可给多次，也可给目录（目录下 *.txt/*.result/*.csv 按文件名顺序读；表头一行+数据行；CSV/制表符/竖线/Markdown）")
     # manual
     p.add_argument("--manual", default="", help="check/render：说明书路径（默认 _internal/ontology/manual.json）")
     p.add_argument("--round", type=int, default=1, help="render：第几轮（写进抬头）")

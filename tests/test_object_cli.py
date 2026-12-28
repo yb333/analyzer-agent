@@ -142,7 +142,10 @@ class TestEntryAndPreparation:
         assert r.returncode == 0, r.stderr
         assert "facts（跨表事实）" in r.stdout and "model_skeleton" in r.stdout and "profile（关联列画像" in r.stdout
         work = _work(flow["obj"])
-        assert {"assets.json", "facts.md", "model_skeleton.json", "profile.sql"} <= {p.name for p in work.iterdir()}
+        assert {"assets.json", "facts.md", "model_skeleton.json", "profile.sql", "profile"} <= {p.name for p in work.iterdir()}
+        one = sorted((work / "profile").glob("*.sql"))
+        assert len(one) == 24 and all(f.read_text(encoding="utf-8").upper().startswith("SELECT") for f in one)   # 每条语句一个文件，第一行就是 SELECT
+        assert (work / "profile" / "results").is_dir()
         manifest = json.loads(_read(work / "assets.json"))
         assert manifest["mode"] == "auto" and [Path(a["dir"]).name for a in manifest["assets"]] == ASSETS
         assert "认出 5 个资产目录（都是这个对象的表）：" in r.stdout and "、".join(ASSETS) in r.stdout

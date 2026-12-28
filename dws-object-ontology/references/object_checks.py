@@ -48,26 +48,30 @@ def ensure_readonly(script: dict) -> None:
 
 
 def _split_row(line: str) -> list:
-    if "\t" in line:
-        return [c.strip() for c in line.split("\t")]
-    s = line.strip()
-    if s.startswith("|") and s.endswith("|") and s.count("|") >= 2:
+    """一行结果 → 各列：制表符分隔 > 竖线分隔（带不带两侧的竖线都认）> CSV。"""
+    s = line.strip().lstrip("\ufeff")
+    if "\t" in s:
+        return [c.strip() for c in s.split("\t")]
+    if "|" in s:
         return [c.strip() for c in s.strip("|").split("|")]
-    return [c.strip() for c in next(csv.reader(io.StringIO(line)))]
+    return [c.strip() for c in next(csv.reader(io.StringIO(s)))]
+
 
 
 def parse_result_text(text: str) -> list:
-    """结果文本 → [{columns, rows}]。表头一行 + 数据行；CSV / 制表符 / Markdown 表格；空行分表。"""
+    """结果文本 → [{columns, rows}]。表头一行 + 数据行；CSV / 制表符 / 竖线 / Markdown 表格；空行分表。
+
+    自动丢掉的：BOM、库客户端的脚注与状态行、表格边框行——它们不会被当成一张表或一行数据。
+    """
     tables, block = [], []
-    for raw in str(text or "").splitlines():
+    for raw in str(text or "").lstrip("\ufeff").splitlines():
         if not raw.strip():
             if block:
                 tables.append(block)
                 block = []
             continue
-        # Markdown 表格的分隔行（|---|---:|）跳过
-        if re.fullmatch(r"\s*\|?[\s:\-|]+\|?\s*", raw) and "-" in raw:
-            continue
+        if _RULE_RE.match(raw) or _NOISE_RE.match(raw) or (re.fullmatch(r"\s*\|?[\s:\-|]+\|?\s*", raw) and "-" in raw):
+            continue                               # Markdown 表格的分隔行（|---|---:|）与各种脚注、边框：跳过，不分表
         block.append(raw)
     if block:
         tables.append(block)
@@ -75,19 +79,28 @@ def parse_result_text(text: str) -> list:
     for lines in tables:
         rows = [_split_row(l) for l in lines]
         header, body = rows[0], rows[1:]
-        cols = [c.strip() for c in header]
-        out.append({"columns": cols, "rows": body})
+        out.append({"columns": [c.strip().lstrip("\ufeff") for c in header], "rows": body})
     return out
+
+# 不属于结果的行：库客户端的脚注与状态行（dbkit 的 `_1 rows in 456 ms_`、psql 的 `(3 rows)`、`Time: …`）。剥掉 Markdown 的斜体记号后再认
+_NOISE_RE = re.compile(r"^\s*[_*]*\s*(\(?\d+\s+rows?\b.*|\d+\s+rows?\s+affected.*|\(?time:\s.*|duration:\s.*)\s*[_*]*\s*$",
+                       re.IGNORECASE)
+_RULE_RE = re.compile(r"^\s*[+|]*[-+|=]{3,}[+|]*\s*$")                  # 表格边框：+----+----+、|---|---:|、---+---
+
 
 
 def parse_result_file(path) -> list:
-    return parse_result_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+    return parse_result_text(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
+
 
 
 _ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.Compare,
             ast.BinOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.FloorDiv,
             ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
-            ast.Constant, ast.Name, ast.Load, ast.Tuple, ast.List)
+            ast.Constant, ast.Name, ast.Load, ast.Tuple, ast.List, ast.Call)
+
+_AGG_FNS = ("max", "min", "sum", "count", "distinct", "count_rows", "all", "any")   # 多行结果上能用的函数
+
 
 
 _BINOPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
@@ -99,7 +112,9 @@ _CMPOPS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast
            ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}
 
 
-_CLAIM_WORDS = "只能写列名、数字、字符串、比较、and/or/not、加减乘除、括号、in"
+_CLAIM_WORDS = ("只能写列名、数字、字符串、比较、and/or/not、加减乘除、括号、in，"
+                "以及多行结果上的 max(列) / min(列) / sum(列) / count(列) / distinct(列) / count_rows() / all(…) / any(…)")
+
 
 
 _Missing = object()
@@ -157,21 +172,64 @@ def compile_claim(claim: str):
     except SyntaxError as e:
         raise CheckError(f"主张写法认不出：{claim!r}（{e.msg}）") from None
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func.id.lower() if isinstance(node.func, ast.Name) else ""
+            if fn not in _AGG_FNS or node.keywords or len(node.args) != (0 if fn == "count_rows" else 1):
+                raise CheckError(f"主张 {claim!r} 里的函数只能写 max(列) / min(列) / sum(列) / count(列) / distinct(列) / "
+                                 "count_rows() / all(…) / any(…)")
+            continue
         if not isinstance(node, _ALLOWED):
             raise CheckError(f"主张 {claim!r} {_CLAIM_WORDS}")
     return tree.body
 
 
+
 def claim_names(claim: str) -> list:
     node = compile_claim(claim)
-    return sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name)}) if node is not None else []
+    if node is None:
+        return []
+    calls = {id(n.func) for n in ast.walk(node) if isinstance(n, ast.Call)}   # max(列) 里的 max 是函数，不是列
+    return sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name) and id(n) not in calls})
+
 
 
 class _Undecidable(Exception):
     """主张里用到的值取不到（列不在结果里、单元是空值）：这一行判不了。"""
+def _agg(node: ast.Call, rows: list):
+    """多行结果上的汇总：max / min / sum / count / distinct 对一列（或逐行的表达式）算，count_rows 数行数，all / any 逐行判。"""
+    fn = node.func.id.lower()
+    if fn == "count_rows":
+        return len(rows)
+    arg = node.args[0]
+    if fn in ("all", "any"):
+        verdicts = []
+        for env in rows:
+            try:
+                verdicts.append(_eval(arg, env, rows) is True)
+            except _Undecidable:
+                verdicts.append(None)
+        if fn == "all":
+            return False if False in verdicts else (None if None in verdicts else True)
+        return True if True in verdicts else (None if None in verdicts else False)
+    vals = []
+    for env in rows:
+        try:
+            v = env.get(arg.id.lower(), _Missing) if isinstance(arg, ast.Name) else _eval(arg, env, rows)
+        except _Undecidable:
+            continue
+        if v is not _Missing and v is not None:
+            vals.append(v)
+    if fn == "count":
+        return len(vals)
+    if fn == "distinct":
+        return len(set(vals))
+    if not vals:
+        raise _Undecidable(fn)
+    return {"max": max, "min": min, "sum": sum}[fn](vals)
 
 
-def _eval(node, env):
+
+def _eval(node, env, rows=None):
     if isinstance(node, ast.Constant):
         return node.value
     if isinstance(node, ast.Name):
@@ -180,18 +238,20 @@ def _eval(node, env):
             raise _Undecidable(node.id)
         return v
     if isinstance(node, (ast.Tuple, ast.List)):
-        return [_eval(e, env) for e in node.elts]
+        return [_eval(e, env, rows) for e in node.elts]
     if isinstance(node, ast.UnaryOp):
-        return not _eval(node.operand, env)
+        return not _eval(node.operand, env, rows)
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):
-            return all(_eval(v, env) is True for v in node.values)
-        return any(_eval(v, env) is True for v in node.values)
+            return all(_eval(v, env, rows) is True for v in node.values)
+        return any(_eval(v, env, rows) is True for v in node.values)
     if isinstance(node, ast.BinOp):
-        return _BINOPS[type(node.op)](_eval(node.left, env), _eval(node.right, env))
-    left = _eval(node.left, env)
+        return _BINOPS[type(node.op)](_eval(node.left, env, rows), _eval(node.right, env, rows))
+    if isinstance(node, ast.Call):
+        return _agg(node, rows or [env])
+    left = _eval(node.left, env, rows)
     for op, right_node in zip(node.ops, node.comparators):
-        right = _eval(right_node, env)
+        right = _eval(right_node, env, rows)
         ok = _CMPOPS[type(op)](left, right)
         if ok is not True:
             return ok
@@ -199,8 +259,9 @@ def _eval(node, env):
     return True
 
 
+
 def evaluate_claim(claim: str, table: dict):
-    """主张对着一张表逐行算：全部为真 → True；有一行为假 → False；判不了 → None。
+    """主张对着一张表算：不写函数就是逐行都成立才算 True（有一行为假 → False）；写了 max() / all() 这类函数就按整张表算。判不了 → None。
 
     判不了：没有主张、结果没有数据行、主张里的列不在结果里、数与字符串相比较之类算不动的。
     """
@@ -209,14 +270,18 @@ def evaluate_claim(claim: str, table: dict):
     cols = [str(c).strip().lower() for c in (table or {}).get("columns") or []]
     if node is None or not rows:
         return None
+    envs = [{c: _cell(v) for c, v in zip(cols, r)} for r in rows]
     try:
-        for r in rows:
-            env = {c: _cell(v) for c, v in zip(cols, r)}
-            if _eval(node, env) is not True:
+        for env in envs:
+            res = _eval(node, env, envs)
+            if res is None:                      # all(…) 这类汇总里有一行判不了、又没有假行
+                return None
+            if res is not True:
                 return False
         return True
     except (_Undecidable, TypeError, ZeroDivisionError, KeyError):
         return None
+
 
 
 def _now() -> str:
@@ -256,14 +321,17 @@ def append_log(path, entry: dict) -> int:
 CLAIM_DOC = """# 怎么记一笔数据检查
 
 查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
-（表头一行 + 数据行；CSV、制表符、Markdown 表格都认），然后记一笔：
+（表头一行 + 数据行；CSV、制表符、竖线、Markdown 表格都认；dbkit 输出末尾的 `_N rows in … ms_` 脚注、BOM、
+表格边框会自动丢掉），然后记一笔：
 
     python {skill_dir}/run.py --object-dir {对象目录} --stage log --purpose "这次检查想确认什么" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "SELECT …" --result-file r.txt
 
 - `--kind` 随手填一个词（引用完整性 / 基数 / 冗余一致性 / 唯一性 …），只用于展示
 - `--assets` 这次检查涉及哪些表（资产名，逗号分隔，可省）
-- `--claim` 一句能判真假的主张，工具按结果逐行算，全部为真才算「成立」；不写就只留证、不判
+- `--claim` 一句能判真假的主张：不写函数就是工具按结果逐行算、全部为真才算「成立」；不写就只留证、不判
 - 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in 都认
+- 结果是多行也不用改成一行：按列汇总再比写 `max(orphan_rate) < 0.01`、`sum(diff_cnt) = 0`、`count(v) = 4`、
+  `distinct(v) = 3`、`count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
 - 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」
 - 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `O003`，成立或不成立都算）
 
@@ -277,6 +345,8 @@ CLAIM_DOC = """# 怎么记一笔数据检查
                   --claim "no_child_cnt = 0"
     冗余一致性    SELECT SUM(CASE WHEN p.cust_id <> o.cust_id THEN 1 ELSE 0 END) AS diff_cnt FROM … JOIN …
                   --claim "diff_cnt = 0"
+    多行再汇总    SELECT o.cust_id, COUNT(*) AS n FROM … GROUP BY o.cust_id        -- 按列汇总：没有一个客户占过半
+                  --claim "max(n) / sum(n) < 0.5"
     唯一性        SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM t)) AS key_cnt,
                         (SELECT COUNT(*) FROM t) AS row_cnt            -- 两个数分别从原表算，别在同一个子查询里数两遍
                   --claim "key_cnt = row_cnt"
@@ -318,12 +388,13 @@ def build_profile_script(facts: dict) -> dict:
 
 
 def render_script_sql(script: dict) -> str:
+    """给人看的清单：注释 + 全部语句。真正要执行的是 write_script_files 落下的每条一个文件（只认单条语句的工具用那个）。"""
     ensure_readonly(script)
     lines = ["-- 关联列画像脚本：对象级数据验证的第一步",
              f"-- 生成时间：{script['generated_at']}",
-             "-- 只有每张表每个关联列的行数、去重数、空值数，不含任何判断；每条语句带上该表的必带条件",
-             "-- 条件里的占位符（如 <数据日期>）换成实际值再执行；用 dbkit 逐条执行，",
-             "-- 把全部结果存进一个文件（每条语句一张表，表与表之间空一行），再 --stage log-profile --result-file 记下",
+             "-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），",
+             "-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果按编号存成 profile/results/编号.txt，",
+             "-- 再 --stage log-profile --result-file profile/results 记下",
              ""]
     for s in script["statements"]:
         lines.append(f"-- [{s['id']}] {s['purpose']}")
@@ -332,6 +403,18 @@ def render_script_sql(script: dict) -> str:
     if script.get("skipped"):
         lines.append(f"-- 没有目标表、无法画像的表（说明书是旧版，没有加工事实）：{'、'.join(script['skipped'])}")
     return "\n".join(lines).rstrip() + "\n"
+def write_script_files(script: dict, folder) -> list:
+    """每条语句一个文件：只有语句本身（第一行就是 SELECT，不带注释、不带分号）——给只认单条语句的库访问工具直接执行。"""
+    ensure_readonly(script)
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for i, s in enumerate(script["statements"], 1):
+        p = folder / f"{i:02d}_{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(s['id']))[:60]}.sql"
+        p.write_text(s["sql"].strip() + "\n", encoding="utf-8")
+        out.append(p)
+    return out
+
 
 
 # ── 记录条目 ──
@@ -340,6 +423,10 @@ def make_profile(tables: list, script: dict = None, logged_at: str = "") -> dict
     """画像结果（多条语句、每条一张表）→ 一条画像记录：每条语句一行，带上表与列。"""
     script = script or {}
     stmts = script.get("statements") or []
+    tables = [t for t in tables if t.get("rows")]
+    if stmts and len(tables) != len(stmts):
+        raise CheckError(f"结果里有 {len(tables)} 张表，脚本是 {len(stmts)} 条语句，对不上号——逐个执行 profile/ 下的文件，"
+                         "每条结果存一个文件到 profile/results/（按编号命名），再 --result-file profile/results")
     rows = []
     for i, t in enumerate(tables):
         if not t.get("rows"):

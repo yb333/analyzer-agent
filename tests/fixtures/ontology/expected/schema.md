@@ -48,14 +48,17 @@
 # 怎么记一笔数据检查
 
 查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
-（表头一行 + 数据行；CSV、制表符、Markdown 表格都认），然后记一笔：
+（表头一行 + 数据行；CSV、制表符、竖线、Markdown 表格都认；dbkit 输出末尾的 `_N rows in … ms_` 脚注、BOM、
+表格边框会自动丢掉），然后记一笔：
 
     python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.txt
 
 - `--kind` 随手填一个词（唯一性 / 非空 / 取值 / 重算 / 分布…），只用于展示
 - `--fields` 这次检查涉及哪些列（编号或列名，可省）
-- `--claim` 一句能判真假的主张，工具按结果逐行算，全部为真才算「成立」；不写就只留证、不判
+- `--claim` 一句能判真假的主张：不写函数就是工具按结果逐行算、全部为真才算「成立」；不写就只留证、不判
 - 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in 都认
+- 结果是多行也不用改成一行：按列汇总再比写 `max(orphan_rate) < 0.01`、`sum(diff_cnt) = 0`、`count(v) = 4`、
+  `distinct(v) = 3`、`count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
 - 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」
 - 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `C003`，成立或不成立都算）
 
@@ -65,8 +68,10 @@
                   --claim "key_cnt = row_cnt"
     非空          SELECT SUM(CASE WHEN col IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM t
                   --claim "null_cnt = 0"
-    实际取值      SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col
+    实际取值      SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col      -- 多行结果：每个取值都要在名单里
                   --claim "v in ('个人', '企业')"
+    多行再汇总    SELECT stage_code, COUNT(*) AS n FROM t GROUP BY stage_code   -- 按列汇总：最多的一组不超过 60%
+                  --claim "max(n) / sum(n) < 0.6"
     按定义重算    SELECT SUM(CASE WHEN ABS(a - (b + c)) > 0.01 THEN 1 ELSE 0 END) AS diff_cnt FROM t
                   --claim "diff_cnt = 0"
     引用完整性    SELECT COUNT(*) AS orphan_cnt FROM t LEFT JOIN dim d ON t.k = d.k WHERE d.k IS NULL

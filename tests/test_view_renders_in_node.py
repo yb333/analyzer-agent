@@ -73,10 +73,21 @@ def _junk(model: dict) -> dict:
     m["relations"][2]["keys"] = "不是数组"
     m["actions"][0].pop("recorded_in", None)
     m["parts"][0]["properties"] = "x"
+    m["properties"][0]["items"][1]["values"] = "a、b"
     m["properties"] = {"items": "x"}
     m["object"]["state"] = [{"name": "只有名字"}]
     m["object"]["classifications"] = "x"
     m["issues"] = [{"kind": "没内容"}]
+    # 内网实测又暴露的：该是数组的写成字符串、该是对象的缺着、键写反——页面都不能白屏
+    m["object"].pop("key", None)
+    m["object"]["identity_in"] = [{"asset": "DWB_OPP_INFO_D", "columns": "opp_id"}]
+    m["object"]["classifications"] = [{"name": "c", "by": "opp_id", "values": "x"}]
+    m["relations"][3]["keys"] = [{"to": {"asset": "DIM_CUSTOMER", "column": "cust_id"}}, "不是对象"]
+    m["relations"][4]["multiplicity"] = "0..N:1"
+    m["relations"][4]["target"] = "未接入"
+    m["parts"][1]["key"] = "opp_id"
+    m["actions"][1]["recorded_in"] = [{"asset": "DWB_OPP_INFO_D", "columns": "apply_no"}]
+    m["sources"].append({"asset": "DWB_OPP_PLAN_D", "role": "x", "node": "不存在的节点"})
     return m
 
 

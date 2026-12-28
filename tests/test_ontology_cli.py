@@ -185,7 +185,10 @@ class TestOntologyStages:
         assert "dbkit" in _read(work / "profile.sql") and "GROUP BY" not in _read(work / "profile.sql")
         nxt = r.stdout.split("下一步：")[1]
         assert "--stage check" in nxt and "log-profile" in nxt and "dbkit" in nxt and str(work / "manual.json") in nxt
-        assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile.sql", "summary.md"]
+        assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile", "profile.sql", "summary.md"]
+        one = sorted((work / "profile").glob("*.sql"))
+        assert one and all(f.read_text(encoding="utf-8").upper().startswith("SELECT") for f in one)   # 每条语句一个文件，第一行就是 SELECT
+        assert (work / "profile" / "results").is_dir()
 
     def test_prepare_with_scope(self, analyzed, tmp_path):
         r = _ont(_asset_dir(analyzed[0]), "--scope", "data_date = '2026-12-18'", "--dialect", "oracle")
@@ -314,7 +317,7 @@ class TestFullFlow:
         r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path, claim="import os")
         assert r.returncode == 2 and "写法认不出" in r.stderr
         r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path, claim="open('x')")
-        assert r.returncode == 2 and "只能写列名" in r.stderr
+        assert r.returncode == 2 and "只能写" in r.stderr
         r = _ont(asset_dir, "--stage", "log", "--purpose", "x", "--sql", good)
         assert r.returncode == 2 and "缺结果" in r.stderr
         r = _ont(asset_dir, "--stage", "log-profile", "--result", "row_cnt\n400")
