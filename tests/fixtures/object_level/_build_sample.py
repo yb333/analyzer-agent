@@ -75,15 +75,20 @@ def build_assets(con):
     return out
 
 
-def write_asset_files(assets):
+def write_manuals(assets, root):
+    """把五张表的资产说明书写成资产目录的形状（root/<资产>/asset_manual.md|json|html），对象级技能就从这里读。"""
     for name, (d, m, r) in assets.items():
-        base = OUT / "assets" / name
+        base = Path(root) / name
         base.mkdir(parents=True, exist_ok=True)
-        (base / "asset_manual.md").write_text(om.render_manual(m, d), encoding="utf-8")
         full = om.materialize(m, d)
+        (base / "asset_manual.md").write_text(om.render_manual(m, d), encoding="utf-8")
         (base / "asset_manual.json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
         (base / "asset_manual.html").write_text(om.render_html(full), encoding="utf-8")
         (base / "summary.md").write_text(ov.render_dossier(d), encoding="utf-8")
+
+
+def write_asset_files(assets):
+    write_manuals(assets, OUT / "assets")
 
 
 # ── 对象这一层：跨表的数据检查（真跑）──
