@@ -347,6 +347,17 @@ class TestRenderAndFormat:
                                           "purpose": "每个客户每个日期一行吗（粒度）", "claim": "key_cnt = row_cnt",
                                           "holds": True}
         assert full["draft_analysis_time"] == "2026-01-01 00:00:00"
+        assert full["grain"] == {"fields": ["cust_id", "data_date"], "holds": True, "check_id": "C001"}
+
+    def test_facts_are_this_assets_own_processing(self, checked):
+        """加工事实只说这张表自己：目标表、来源表、加工里的关联——全部取自草稿，模型不写。"""
+        facts = om.materialize(reference_manual(checked, with_data=True), checked)["facts"]
+        assert facts["target_table"].endswith("dwb_cust_asset_d") and facts["partition_columns"] == ["data_date"]
+        assert "ods.ods_cust_info_di" in facts["source_tables"] and facts["target_table"] not in facts["source_tables"]
+        assert facts["relations"] and all(r["text"] and r["scope"] for r in facts["relations"])
+        assert facts["relations"][0]["left"]["table"].startswith("ods.") and set(facts["relations"][0]) == {
+            "step_id", "scope", "join_type", "left", "right", "condition", "other_conditions", "text"}
+        assert om.asset_facts(checked) == facts
 
     def test_format_notes(self, dossier, manual):
         assert om.format_notes(om.check_manual(manual, dossier)) == "没有提醒"
@@ -354,6 +365,18 @@ class TestRenderAndFormat:
         text = om.format_notes(result, limit=2)
         assert text.startswith("缺口 5 条（改了才能到已验证）：\n- row.one_sentence：row.one_sentence 没写")
         assert "…（列得太多，各只显示前 2 条）" in text
+
+
+class TestHtmlView:
+    def test_html_carries_the_same_content_and_needs_no_external_file(self, checked):
+        """asset_manual.html 自带数据（与 json 同一份内容），不依赖外部文件。"""
+        full = om.materialize(reference_manual(checked, with_data=True), checked)
+        html = om.render_html(full)
+        tpl = (ONTOLOGY_REF / "templates" / "asset_manual_view.html").read_text(encoding="utf-8")
+        assert tpl.count("__PAYLOAD__") == 1 and "__PAYLOAD__" not in html
+        payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))
+        assert payload == full
+        assert "<script src=" not in html and "<link " not in html
 
 
 class TestGoldenFiles:

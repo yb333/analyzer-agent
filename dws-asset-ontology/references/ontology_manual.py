@@ -6,7 +6,9 @@
     manual_schema_doc()          结构说明 + 怎么记检查（`--stage schema` 打给模型看）
     manual_skeleton(dossier)      一张空骨架，省得手敲括号
     check_manual(m, dossier)      提醒（不拦）：只守两条底线，其余只提醒
+    asset_facts(dossier)          这张表自己的加工事实（目标表、来源表、加工里的关联；工具取，模型不写）
     render_manual(m, dossier)     渲染成 Markdown 说明书（与 asset_report.html 同级）
+    render_html(full)             渲染成 asset_manual.html（给人看的视图，与 md、json 同一份内容）
 
 两条底线（用户定的）：
     列要全        每一列都要归进一个族（技术列单独成族）——没归的算缺口
@@ -23,6 +25,8 @@
     metrics       度量口径：度量（定义、算法模板、过滤、时间窗、能否加总）、枚举、分类规则
     conflicts     矛盾：只放事实之间对不上的地方，每条带依据
     background    背景资料：建设背景、设计思路等，记下用在了哪条信息上
+工具另补一块 facts（这张表自己的加工事实）。说明书只说这张表自己的情况——资产之间的关系要到对象级
+（dws-object-ontology）才知道，这里不记。
 
 Author: 院博
 """
@@ -36,7 +40,7 @@ from pathlib import Path
 
 from ontology_checks import (CLAIM_DOC, actual_values, check_map, cited_ids, field_flags,
                              grain_status)
-from ontology_view import LINEAGE_LABELS
+from ontology_view import LINEAGE_LABELS, relation_text
 
 MANUAL_SCHEMA_VERSION = "2.0"
 
@@ -490,6 +494,7 @@ def materialize(manual: dict, dossier: dict) -> dict:
     group_of = {i: g for g in groups for i in _list(g.get("fields")) if isinstance(i, str)}
     de = dossier.get("data_evidence") or {}
     de_fields = de.get("fields") or {}
+    by = {f["id"] for f in dossier["fields"]}
     columns = []
     for f in dossier["fields"]:
         g = group_of.get(f["id"]) or {}
@@ -512,13 +517,42 @@ def materialize(manual: dict, dossier: dict) -> dict:
     result = check_manual(manual, dossier)
     out = dict(manual)
     out["catalog"] = {"groups": groups, "columns": columns}
+    out["grain"] = {"fields": [_name(dossier, i) for i in _list(_obj(manual.get("row")).get("grain_fields")) if i in by],
+                    "holds": result["grain"]["holds"], "check_id": result["grain"]["check_id"]}
     out["draft_analysis_time"] = dossier.get("provenance", {}).get("analysis_time", "")
     out["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     out["status"] = result["status"]
     out["notes"] = {"gaps": result["gaps"], "reminders": result["reminders"]}
     out["rows"] = de.get("rows")
     out["data_checks"] = checks
+    out["facts"] = asset_facts(dossier)
     return out
+
+
+def asset_facts(dossier: dict) -> dict:
+    """这张表自己的加工事实，全部取自知识草稿，模型不写：目标表、写入方式、来源表、加工里的关联。
+
+    只是这张表自己的情况，不是资产之间的关系——下游（对象级）拿它写 SQL、当「加工中已关联」的证据。
+    """
+    a = dossier["asset"]
+    relations, seen = [], set()
+    for r in dossier.get("relations") or []:
+        text = relation_text(r)
+        key = (r.get("scope", ""), text)
+        if key in seen:
+            continue
+        seen.add(key)
+        relations.append({"step_id": r.get("step_id", ""), "scope": r.get("scope", ""), "join_type": r.get("join_type", ""),
+                          "left": dict(r.get("left") or {}), "right": dict(r.get("right") or {}),
+                          "condition": r.get("condition", ""), "other_conditions": list(r.get("other_conditions") or []),
+                          "text": text})
+    tables = sorted({p["table"] for f in dossier["fields"] for p in f["physical_sources"] if p.get("table")})
+    return {"target_table": a["target_full"], "table_comment": a.get("table_comment", ""),
+            "write": a.get("write", {}).get("label") or a.get("write", {}).get("strategy", ""),
+            "write_detail": a.get("write", {}).get("detail", ""),
+            "partition_columns": list(a.get("partition", {}).get("columns") or []),
+            "pk": list(dossier.get("constraints", {}).get("pk") or []),
+            "source_tables": tables, "relations": relations}
 
 
 def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
@@ -582,6 +616,18 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
         L.append(f"- 计数与加总：{_cell(ar.get('counting_notes'))}")
     if _strs(ar.get("evidence")):
         L.append(f"- 依据：{_ev(ar.get('evidence'))}")
+    L.append("")
+    facts = full["facts"]
+    L += ["## 加工事实（这张表自己的情况，工具从知识草稿取）",
+          f"- 目标表：`{facts['target_table']}`｜写入：{_cell(facts['write'] or '—')}"
+          + (f"（{_cell(facts['write_detail'])}）" if facts["write_detail"] else "")
+          + f"｜分区列：{', '.join(facts['partition_columns']) or '无'}｜DDL 主键：{', '.join(facts['pk']) or '未声明'}",
+          f"- 来源表：{'、'.join(f'`{t}`' for t in facts['source_tables']) or '无（常量/变量）'}"]
+    if facts["relations"]:
+        L.append("- 加工里的关联：")
+        L += [f"  - {_cell(r['text'])}" for r in facts["relations"]]
+    else:
+        L.append("- 加工里没有关联（单表加工）")
     L.append("")
     L += ["## 列目录", "### 按族",
           "| 族 | 业务名 | 同义说法 | 含义 | 角色 | 列数 | 变化轴 | 单位 | 空值含义 | 确认程度 |",
@@ -674,3 +720,17 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
                      + (f"：用在了 {'、'.join(map(str, b.get('used_for') or []))}" if b.get("used_for") else ""))
     L.append("")
     return "\n".join(L)
+
+
+# ═══════════════════════════════════════════════════════════════
+# HTML 视图（给人看的；与 Markdown、json 同一份内容）
+# ═══════════════════════════════════════════════════════════════
+
+TEMPLATE = Path(__file__).resolve().parent / "templates" / "asset_manual_view.html"
+
+
+def render_html(full: dict, template: str = "") -> str:
+    """asset_manual.html：全量结构化内容塞进自带数据的页面。模板里只有一个 __PAYLOAD__ 槽。"""
+    tpl = template or TEMPLATE.read_text(encoding="utf-8")
+    payload = json.dumps(full, ensure_ascii=False).replace("</", "<\\/")
+    return tpl.replace("__PAYLOAD__", payload)

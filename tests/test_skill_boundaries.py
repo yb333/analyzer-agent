@@ -61,7 +61,8 @@ class TestOntologySkillIsSelfContained:
     def test_no_engine_or_third_party_files_shipped(self):
         refs = ONTOLOGY / "references"
         names = {p.name for p in refs.iterdir() if p.name != "__pycache__"}
-        assert names == {m + ".py" for m in OWN_MODULES}, names          # 流程写在 SKILL.md 里，不另设文档
+        assert names == {m + ".py" for m in OWN_MODULES} | {"templates"}, names   # 流程写在 SKILL.md 里，不另设文档
+        assert [p.name for p in sorted((refs / "templates").iterdir())] == ["asset_manual_view.html"]  # 只带给人看的视图模板
         assert not (ONTOLOGY / "vendor").exists()
         assert not (ONTOLOGY / "requirements.txt").exists(), "本体技能不该有第三方依赖清单"
 
@@ -78,7 +79,7 @@ class TestOntologySkillIsSelfContained:
                      "manual_skeleton.json", "--stage check", "--stage render", "--stage log-profile",
                      "--stage log", "--claim", "log-profile", "asset_manual.md", "不解析 SQL",
                      "每一列恰好属于一个族", "列要全", "查没查数据要如实", "只提醒", "没有声明主键",
-                     "manual.json 长什么样", "汇报"):
+                     "manual.json 长什么样", "汇报", "asset_manual.html"):
             assert must in text, f"SKILL.md 缺 {must}"
         for gone in _RETIRED_TOKENS + ("pack.json", "--stage validate", "--stage checks", "族候选", "G01"):
             assert gone not in text, f"SKILL.md 还留着 {gone}"

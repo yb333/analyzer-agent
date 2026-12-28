@@ -1,6 +1,6 @@
 # 资产说明书：DWB_OPP_INFO_D
 
-> 状态：**已验证**｜第 1 轮｜生成时间 2026-12-26 18:38｜没有提醒
+> 状态：**已验证**｜第 1 轮｜生成时间 2026-12-28 09:46｜没有提醒
 
 目标表：`dws.dwb_opp_info_d`（机会点信息日表）
 基于知识草稿（分析时间 2026-01-01 00:00:00）；行数 未取到
@@ -22,6 +22,12 @@
 - 数据新鲜度：每日加工
 - 计数与加总：一行是机会点 × 日；数机会点个数要限定一个数据日期；按客户汇总金额前先确认客户号取的是本表的（方案表里的客户号是副本，见对象说明书）
 - 依据：粒度键 (opp_id, data_date)
+
+## 加工事实（这张表自己的情况，工具从知识草稿取）
+- 目标表：`dws.dwb_opp_info_d`｜写入：分区全量（分区级覆写（TRUNCATE PARTITION），分区条件：P_CUR）｜分区列：data_date｜DDL 主键：data_date, opp_id
+- 来源表：`ods.ods_cust_info`、`ods.ods_opp_info`
+- 加工里的关联：
+  - [main] INNER JOIN：ods.ods_opp_info.cust_id = ods.ods_cust_info.cust_id
 
 ## 列目录
 ### 按族

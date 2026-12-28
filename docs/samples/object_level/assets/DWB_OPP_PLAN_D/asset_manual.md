@@ -1,6 +1,6 @@
 # 资产说明书：DWB_OPP_PLAN_D
 
-> 状态：**已验证**｜第 1 轮｜生成时间 2026-12-26 18:38｜没有提醒
+> 状态：**已验证**｜第 1 轮｜生成时间 2026-12-28 09:46｜没有提醒
 
 目标表：`dws.dwb_opp_plan_d`（机会点方案日表）
 基于知识草稿（分析时间 2026-01-01 00:00:00）；行数 未取到
@@ -22,6 +22,12 @@
 - 数据新鲜度：每日加工
 - 计数与加总：一行是一个方案；一个机会点可以有多个方案，按机会点汇总金额时不能直接带本表（会按方案数重复）
 - 依据：粒度键 (plan_id, data_date)
+
+## 加工事实（这张表自己的情况，工具从知识草稿取）
+- 目标表：`dws.dwb_opp_plan_d`｜写入：分区全量（分区级覆写（TRUNCATE PARTITION），分区条件：P_CUR）｜分区列：data_date｜DDL 主键：data_date, plan_id
+- 来源表：`ods.ods_opp_info`、`ods.ods_opp_plan`
+- 加工里的关联：
+  - [main] INNER JOIN：ods.ods_opp_plan.opp_id = ods.ods_opp_info.opp_id
 
 ## 列目录
 ### 按族

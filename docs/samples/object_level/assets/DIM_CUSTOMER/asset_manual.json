@@ -275,8 +275,15 @@
       }
     ]
   },
+  "grain": {
+    "fields": [
+      "cust_id"
+    ],
+    "holds": true,
+    "check_id": "C001"
+  },
   "draft_analysis_time": "2026-01-01 00:00:00",
-  "generated_at": "2026-12-26 18:38:46",
+  "generated_at": "2026-12-28 09:46:16",
   "status": "verified",
   "notes": {
     "gaps": [],
@@ -294,5 +301,19 @@
       "claim": "key_cnt = row_cnt",
       "holds": true
     }
-  ]
+  ],
+  "facts": {
+    "target_table": "dws.dim_customer",
+    "table_comment": "客户维表",
+    "write": "增量",
+    "write_detail": "MERGE INTO（增量合并/upsert）",
+    "partition_columns": [],
+    "pk": [
+      "cust_id"
+    ],
+    "source_tables": [
+      "ods.ods_cust_info"
+    ],
+    "relations": []
+  }
 }

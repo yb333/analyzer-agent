@@ -22,6 +22,13 @@
 - 计数与加总：一行是客户 × 日；按客户计数要先按 cust_id 去重
 - 依据：粒度键 (cust_id, data_date)
 
+## 加工事实（这张表自己的情况，工具从知识草稿取）
+- 目标表：`dws.dwb_cust_asset_d`｜写入：分区全量（分区级覆写（TRUNCATE PARTITION），分区条件：P_CUR）｜分区列：data_date｜DDL 主键：cust_id, data_date
+- 来源表：`ods.dim_region`、`ods.ods_acct_balance_di`、`ods.ods_cust_info_di`
+- 加工里的关联：
+  - [main] INNER JOIN：ods.ods_acct_balance_di.cust_id = ods.ods_cust_info_di.cust_id
+  - [main] INNER JOIN：dws.tmp_cust_asset_detail.region_id = ods.dim_region.region_id
+
 ## 列目录
 ### 按族
 | 族 | 业务名 | 同义说法 | 含义 | 角色 | 列数 | 变化轴 | 单位 | 空值含义 | 确认程度 |

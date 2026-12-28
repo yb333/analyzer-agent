@@ -380,8 +380,17 @@
       }
     ]
   },
+  "grain": {
+    "fields": [
+      "opp_id",
+      "fcst_month",
+      "data_date"
+    ],
+    "holds": true,
+    "check_id": "C001"
+  },
   "draft_analysis_time": "2026-01-01 00:00:00",
-  "generated_at": "2026-12-26 18:38:46",
+  "generated_at": "2026-12-28 09:46:16",
   "status": "verified",
   "notes": {
     "gaps": [],
@@ -401,5 +410,23 @@
       "claim": "key_cnt = row_cnt",
       "holds": true
     }
-  ]
+  ],
+  "facts": {
+    "target_table": "dws.dwb_opp_fcst_m",
+    "table_comment": "机会点预测月表",
+    "write": "分区全量",
+    "write_detail": "分区级覆写（TRUNCATE PARTITION），分区条件：P_CUR",
+    "partition_columns": [
+      "data_date"
+    ],
+    "pk": [
+      "data_date",
+      "fcst_month",
+      "opp_id"
+    ],
+    "source_tables": [
+      "ods.ods_opp_fcst"
+    ],
+    "relations": []
+  }
 }

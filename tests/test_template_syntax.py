@@ -108,3 +108,19 @@ class TestTemplateSyntax:
         """模板含 {{TARGET_TABLE}} 占位符"""
         html = TEMPLATE.read_text(encoding="utf-8")
         assert "{{TARGET_TABLE}}" in html, "模板缺少 {{TARGET_TABLE}} 占位符"
+
+
+ONTOLOGY_TEMPLATES = sorted((PROJECT_ROOT / "dws-asset-ontology" / "references" / "templates").glob("*.html"))
+
+
+class TestSelfContainedTemplates:
+    """资产说明书这类自带数据的页面：数据放在 type="application/json" 的块里（不是 JS），只校验纯 <script> 块。"""
+
+    @pytest.mark.parametrize("tpl", ONTOLOGY_TEMPLATES, ids=[p.name for p in ONTOLOGY_TEMPLATES])
+    def test_js_syntax(self, tpl):
+        assert ONTOLOGY_TEMPLATES, "本体技能的 templates/ 下没有模板"
+        html = tpl.read_text(encoding="utf-8")
+        blocks = [m.group(1) for m in re.finditer(r"<script>(.*?)</script>", html, re.DOTALL)]
+        assert len(blocks) == 1 and html.count("__PAYLOAD__") == 1
+        ok, err = _check_js_syntax(blocks[0])
+        assert ok, err

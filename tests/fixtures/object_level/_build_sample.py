@@ -80,7 +80,9 @@ def write_asset_files(assets):
         base = OUT / "assets" / name
         base.mkdir(parents=True, exist_ok=True)
         (base / "asset_manual.md").write_text(om.render_manual(m, d), encoding="utf-8")
-        (base / "asset_manual.json").write_text(json.dumps(om.materialize(m, d), ensure_ascii=False, indent=2), encoding="utf-8")
+        full = om.materialize(m, d)
+        (base / "asset_manual.json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
+        (base / "asset_manual.html").write_text(om.render_html(full), encoding="utf-8")
         (base / "summary.md").write_text(ov.render_dossier(d), encoding="utf-8")
 
 

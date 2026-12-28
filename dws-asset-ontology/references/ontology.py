@@ -315,12 +315,15 @@ def stage_render(args) -> None:
     manual = _load_manual(args, asset_dir)
     md_path = ov.manual_path_of(asset_dir)
     md_path.write_text(om.render_manual(manual, dossier, round_no=args.round), encoding="utf-8")
+    full = om.materialize(manual, dossier)
     json_path = md_path.with_suffix(".json")
-    json_path.write_text(json.dumps(om.materialize(manual, dossier), ensure_ascii=False, indent=2),
-                         encoding="utf-8")
+    json_path.write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
+    html_path = md_path.with_suffix(".html")
+    html_path.write_text(om.render_html(full), encoding="utf-8")
     result = om.check_manual(manual, dossier)
     print(f"manual: {md_path}（状态 {result['status']}；缺口 {len(result['gaps'])}｜提醒 {len(result['reminders'])}）")
     print(f"manual（结构化全量内容）: {json_path}")
+    print(f"manual（网页视图）: {html_path}")
     _next("向用户汇报：说明书路径、状态、一句话结论（这个资产是什么）、做了哪些数据检查、有哪些矛盾；"
           "用大白话，拿具体的列举例")
 

@@ -11,7 +11,7 @@
 从它的 stdout 读 `输出目录: …`，作为 --asset-dir。每个阶段做完都会打印下一步。
 
 查数据由模型经库访问能力（内网是 dbkit）执行：模型写一句主张（--claim），工具按结果算真假。
-产出：{资产目录}/asset_manual.md 与 asset_manual.json（说明书，与 asset_report.html 同级）；
+产出：{资产目录}/asset_manual.md、asset_manual.json 与 asset_manual.html（说明书，与 asset_report.html 同级）；
 过程件在 {资产目录}/_internal/ontology/。说明书随时能出，缺口和提醒写在抬头。
 
 退出码：0 成功 / 1 读不了说明书或探查无结果 / 2 参数错误（含资产目录下没有知识草稿、检查记录不合形）。

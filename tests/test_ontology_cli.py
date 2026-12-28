@@ -248,7 +248,11 @@ class TestFullFlow:
         r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 0 and "状态 draft" in r.stdout, r.stderr
         assert sorted(p.name for p in asset_dir.iterdir()) == [
-            "_internal", "asset_manual.json", "asset_manual.md", "asset_report.html", "mapping.xlsx", "tech_design.md"]
+            "_internal", "asset_manual.html", "asset_manual.json", "asset_manual.md", "asset_report.html",
+            "mapping.xlsx", "tech_design.md"]
+        html = _read(_manual(out).with_suffix(".html"))
+        assert "__PAYLOAD__" not in html and "资产说明书" in html and '"status": "draft"' in html
+        assert "网页视图" in r.stdout
         assert _norm_md(_read(_manual(out))) == _norm_md(_read(EXPECTED / "asset_manual.static.md"))
         full = json.loads(_read(_manual(out).with_suffix(".json")))
         assert full["status"] == "draft" and len(full["catalog"]["columns"]) == 132 and full["data_checks"] == []

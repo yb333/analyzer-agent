@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>资产说明书</title>
+<style>
+  :root {
+    --bg:#f4f6f9; --panel:#fff; --ink:#17222f; --ink-2:#425062; --mute:#7d8a9a; --line:#e4e9ef; --line-2:#cfd7e1;
+    --navy:#1f3a5f; --navy-soft:#edf2f9; --navy-line:#c9d6e8;
+    --teal:#0f766e; --teal-soft:#eafaf6; --teal-line:#b9e3da;
+    --blue:#2457d6; --blue-soft:#edf3ff; --blue-line:#c4d5fb;
+    --violet:#6d28d9; --violet-soft:#f3eeff; --violet-line:#d9ccf7;
+    --amber:#b45309; --amber-soft:#fff6e5; --amber-line:#f6dca8;
+    --red:#c0392b; --red-soft:#fdeeec; --red-line:#f3c4bd;
+    --green:#1a7f4b; --green-soft:#e9f6ee; --green-line:#bfe4cc;
+    --gray-soft:#f2f4f7; --gray-line:#dde2e9;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --r:10px;
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing:antialiased; }
+  a { color:var(--navy); cursor:pointer; text-decoration:none; border-bottom:1px dotted var(--navy-line); }
+  a:hover { border-bottom-color:var(--navy); }
+  code, .mono { font-family:var(--mono); font-size:12.5px; }
+  code { background:var(--gray-soft); padding:0 5px; border-radius:4px; color:var(--ink); }
+  h2, h3 { color:var(--navy); }
+  .small { font-size:12.5px; } .mute { color:var(--mute); } .nw { white-space:nowrap; }
+
+  .app { display:grid; grid-template-columns:232px minmax(0, 1fr); min-height:100vh; }
+  .side { position:sticky; top:0; align-self:start; height:100vh; background:var(--panel); border-right:1px solid var(--line);
+    padding:22px 14px 16px; display:flex; flex-direction:column; }
+  .eyebrow { font-size:11px; letter-spacing:.14em; color:var(--mute); }
+  .brand .name { font-size:16px; font-weight:700; color:var(--navy); line-height:1.35; margin-top:2px; word-break:break-all; }
+  .brand .sub { font-size:12px; color:var(--mute); margin-top:2px; }
+  .nav { display:flex; flex-direction:column; gap:2px; margin-top:22px; }
+  .nav a { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:7px;
+    color:var(--ink-2); font-size:13.5px; border-bottom:none; }
+  .nav a:hover { background:var(--gray-soft); color:var(--ink); }
+  .nav a.on { background:var(--navy-soft); color:var(--navy); font-weight:600; }
+  .nav a em { font-style:normal; font-size:11px; color:var(--mute); background:var(--gray-soft); border-radius:999px; padding:0 7px; line-height:18px; }
+  .nav a.on em { background:#fff; }
+  .side-foot { margin-top:auto; font-size:12px; color:var(--mute); border-top:1px solid var(--line); padding-top:12px; line-height:1.6; }
+  .main { padding:28px 32px 80px; max-width:1360px; }
+  @media (max-width: 960px) {
+    .app { grid-template-columns:1fr; } .side { position:static; height:auto; border-right:none; border-bottom:1px solid var(--line); }
+    .nav { flex-direction:row; flex-wrap:wrap; margin-top:10px; } .side-foot { display:none; } .main { padding:18px 14px 60px; }
+  }
+
+  .head { margin-bottom:18px; }
+  .head h1 { font-size:24px; margin:2px 0 8px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .head .lead { font-size:15px; color:var(--ink-2); max-width:940px; margin:0 0 10px; }
+  .meta { display:flex; flex-wrap:wrap; gap:4px 20px; font-size:12.5px; color:var(--mute); }
+  .meta b { color:var(--ink); font-weight:600; }
+
+  section.page { display:none; } section.page.on { display:block; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:18px 20px; margin-bottom:14px; box-shadow:0 1px 2px rgba(23,34,47,.04); }
+  .card > h2 { font-size:15px; margin:0 0 12px; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  .card > h2 .hint { font-size:12px; color:var(--mute); font-weight:400; }
+  .card h3 { font-size:13.5px; margin:16px 0 8px; }
+  .tiles { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; margin-bottom:14px; }
+  @media (max-width:1100px) { .tiles { grid-template-columns:repeat(3, minmax(0,1fr)); } }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:12px 14px 10px; }
+  .tile .k { font-size:12px; color:var(--mute); }
+  .tile .v { font-size:22px; font-weight:600; color:var(--navy); line-height:1.3; font-variant-numeric:tabular-nums; }
+  .tile .v small { font-size:12px; font-weight:400; color:var(--mute); margin-left:3px; }
+  .tile.warn .v { color:var(--amber); }
+  .notice { border-left:4px solid var(--amber); }
+  .notice.red { border-left-color:var(--red); }
+
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th { text-align:left; font-weight:600; font-size:12px; color:var(--mute); padding:7px 10px; border-bottom:1px solid var(--line-2); white-space:nowrap; }
+  td { padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  tr:last-child td { border-bottom:none; }
+  tr.flash { animation:flash 1.6s ease-out; }
+  @keyframes flash { 0% { background:#fff3c4; } 100% { background:transparent; } }
+
+  .tag { display:inline-flex; align-items:center; font-size:12px; line-height:18px; padding:0 8px; border-radius:999px; border:1px solid; white-space:nowrap; font-weight:500; }
+  .t-navy { color:var(--navy); background:var(--navy-soft); border-color:var(--navy-line); }
+  .t-teal { color:var(--teal); background:var(--teal-soft); border-color:var(--teal-line); }
+  .t-blue { color:var(--blue); background:var(--blue-soft); border-color:var(--blue-line); }
+  .t-violet { color:var(--violet); background:var(--violet-soft); border-color:var(--violet-line); }
+  .t-amber { color:var(--amber); background:var(--amber-soft); border-color:var(--amber-line); }
+  .t-red { color:var(--red); background:var(--red-soft); border-color:var(--red-line); }
+  .t-green { color:var(--green); background:var(--green-soft); border-color:var(--green-line); }
+  .t-gray { color:var(--ink-2); background:var(--gray-soft); border-color:var(--gray-line); }
+  .flag { display:inline-block; font-size:10.5px; font-weight:700; line-height:15px; padding:0 5px; border-radius:4px; margin-left:5px; vertical-align:1px; }
+  .flag.pk { color:#fff; background:var(--navy); } .flag.uq { color:var(--navy); background:var(--navy-soft); }
+  .flag.pt { color:var(--teal); background:var(--teal-soft); } .flag.db { color:var(--ink-2); background:var(--gray-soft); }
+
+  .kv { display:grid; grid-template-columns:96px 1fr; gap:8px 10px; margin:6px 0; font-size:13.5px; }
+  .kv > span { color:var(--mute); }
+  .notes { margin:0; padding-left:18px; } .notes li { margin:4px 0; color:var(--ink-2); }
+  .fam-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px; }
+  .fam-card { border:1px solid var(--line); border-radius:8px; padding:12px 14px 10px; cursor:pointer; background:#fff; transition:border-color .12s; }
+  .fam-card:hover { border-color:var(--navy); }
+  .fc-h { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .fc-n { font-weight:600; color:var(--navy); margin:4px 0 2px; }
+  .fc-m { min-height:38px; }
+  .fc-c { color:var(--mute); margin-top:4px; }
+  .group-h { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:4px; }
+  .group-h b { font-size:15px; color:var(--navy); }
+  .expr summary { cursor:pointer; color:var(--mute); font-size:12px; list-style:none; }
+  .expr pre { margin:6px 0 0; padding:8px 10px; background:var(--gray-soft); border-radius:6px; font:11.5px/1.55 var(--mono); white-space:pre-wrap; word-break:break-all; color:var(--ink-2); max-width:520px; }
+  details summary::-webkit-details-marker { display:none; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { display:inline-block; font-size:12.5px; padding:1px 9px; border-radius:6px; border:1px solid var(--gray-line); background:var(--gray-soft); }
+  .conflict { padding:10px 0; border-bottom:1px solid var(--line); } .conflict:last-child { border-bottom:none; padding-bottom:0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="eyebrow">资产说明书</div>
+      <div class="name mono" id="brand-name"></div>
+      <div class="sub" id="brand-sub"></div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">底层 asset_manual.json，本页只是视图。<br>点族名跳到列目录里对应的族。</div>
+  </aside>
+  <main class="main">
+    <header class="head" id="head"></header>
+    <section class="page" id="p-overview"></section>
+    <section class="page" id="p-row"></section>
+    <section class="page" id="p-rules"></section>
+    <section class="page" id="p-catalog"></section>
+    <section class="page" id="p-metrics"></section>
+    <section class="page" id="p-facts"></section>
+    <section class="page" id="p-checks"></section>
+    <section class="page" id="p-issues"></section>
+  </main>
+</div>
+
+<script type="application/json" id="payload">{"schema_version": "2.0", "asset": "DWB_OPP_APPROVAL_D", "background": [], "metrics": {"measures": [{"name": "申请金额", "group": "P03", "fields": ["F004"], "definition": "审批单申请的金额", "template": "a.apply_amt", "filters": [], "time_window": "当期", "additive": "跨审批单可加；同一单跨数据日期不可加", "unit": "元", "evidence": ["表达式原文"], "confirmation": "static"}], "enums": [{"field": "F007", "name": "审批状态", "values": [{"value": "审批中", "label": "审批中"}, {"value": "通过", "label": "通过"}, {"value": "驳回", "label": "驳回"}, {"value": "未知", "label": "未知"}], "evidence": ["表达式里的 CASE 字面量"], "confirmation": "static"}], "rules": []}, "conflicts": [], "row": {"one_sentence": "这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转化出的机会点编号。", "subject": "机会点审批单", "kind": "observation", "grain_fields": ["F001", "F011"], "time_basis": "按日快照；每日重写当天分区", "update_frequency": "每日", "evidence": ["DDL 主键 (apply_no, data_date)", "DDL：PARTITION BY RANGE (data_date)", "每日重写当天分区（写入方式 TRUNCATE PARTITION）", "C001：apply_no, data_date 唯一性成立（去重键数 = 行数）"], "confirmation": "data"}, "access_rules": {"must_filters": [{"condition": "data_date = '<数据日期>'", "why": "按日分区，取数必须限定数据日期", "fields": ["F011"], "evidence": ["DDL：PARTITION BY RANGE (data_date)", "每日重写当天分区（写入方式 TRUNCATE PARTITION）"]}], "partition": {"column": "F011", "how_to_pick_latest": "取 data_date 的最大值", "data_range": "现有数据 2026-12-18", "evidence": ["DDL：PARTITION BY RANGE (data_date)", "每日重写当天分区（写入方式 TRUNCATE PARTITION）"]}, "freshness": "每日加工", "counting_notes": "一行是一张审批单；审批中、驳回的单子没有转化出机会点（opp_id 为空）", "evidence": ["粒度键 (apply_no, data_date)"]}, "catalog": {"groups": [{"id": "P01", "name": "键与数据日期", "aliases": [], "meaning": "审批单号 + 数据日期唯一确定一行", "role": "identity", "fields": ["F001", "F011"], "axis": "", "unit": "", "nullable_meaning": "", "evidence": ["DDL 主键 (apply_no, data_date)", "DDL：PARTITION BY RANGE (data_date)", "每日重写当天分区（写入方式 TRUNCATE PARTITION）", "C001：apply_no, data_date 唯一性成立（去重键数 = 行数）"], "confirmation": "data"}, {"id": "P02", "name": "申请内容", "aliases": [], "meaning": "申请的是哪个客户、哪个产品、多少钱、什么时候提的", "role": "descriptive", "fields": ["F002", "F003", "F005"], "axis": "", "unit": "", "nullable_meaning": "", "evidence": ["来源 ods.ods_opp_apply_di", "全链路直取"], "confirmation": "static"}, {"id": "P03", "name": "申请金额", "aliases": [], "meaning": "申请的金额", "role": "measure", "fields": ["F004"], "axis": "", "unit": "元", "nullable_meaning": "", "evidence": ["来源 ods.ods_opp_apply_di"], "confirmation": "static"}, {"id": "P04", "name": "审批结果", "aliases": [], "meaning": "审批状态代码与它的中文名，以及审批日期、审批人", "role": "category", "fields": ["F006", "F007", "F008", "F010"], "axis": "", "unit": "", "nullable_meaning": "审批中的单子 approve_date 为空", "evidence": ["中文名是表达式里的 CASE 翻译的；代码本身全链路直取"], "confirmation": "static"}, {"id": "P05", "name": "回写的机会点编号", "aliases": [], "meaning": "审批通过后转化出的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空", "role": "identity", "fields": ["F009"], "axis": "", "unit": "", "nullable_meaning": "为空表示尚未转化出机会点（审批中或被驳回）", "evidence": ["物理来源 ods.ods_opp_apply_di.opp_id"], "confirmation": "static"}, {"id": "P06", "name": "技术列", "aliases": [], "meaning": "加工留痕，不进业务语义", "role": "technical", "fields": ["F012"], "axis": "", "unit": "", "nullable_meaning": "", "evidence": ["常量 CURRENT_TIMESTAMP"], "confirmation": "static"}], "columns": [{"id": "F001", "name": "apply_no", "comment": "审批单号", "type": "VARCHAR(32)", "group": "P01", "group_name": "键与数据日期", "role": "identity", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "apply_no"}], "expressions": {"step_1": "a.apply_no"}, "nullable": false, "is_pk": true, "is_unique": false, "is_partition": false, "is_distribute": true, "data": {}}, {"id": "F002", "name": "cust_id", "comment": "客户ID", "type": "VARCHAR(64)", "group": "P02", "group_name": "申请内容", "role": "descriptive", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "cust_id"}], "expressions": {"step_1": "a.cust_id"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F003", "name": "prod_code", "comment": "产品代码", "type": "VARCHAR(8)", "group": "P02", "group_name": "申请内容", "role": "descriptive", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "prod_code"}], "expressions": {"step_1": "a.prod_code"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F004", "name": "apply_amt", "comment": "申请金额", "type": "DECIMAL(20,2)", "group": "P03", "group_name": "申请金额", "role": "measure", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "apply_amt"}], "expressions": {"step_1": "a.apply_amt"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F005", "name": "apply_date", "comment": "申请日期", "type": "DATE", "group": "P02", "group_name": "申请内容", "role": "descriptive", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "apply_date"}], "expressions": {"step_1": "a.apply_date"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F006", "name": "approve_status", "comment": "审批状态代码", "type": "VARCHAR(8)", "group": "P04", "group_name": "审批结果", "role": "category", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "approve_status"}], "expressions": {"step_1": "a.approve_status"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F007", "name": "approve_status_name", "comment": "审批状态", "type": "VARCHAR(16)", "group": "P04", "group_name": "审批结果", "role": "category", "lineage_kind": "derived", "defined_at": "step_1", "transform_type": "case_when", "origin": [{"table": "ods.ods_opp_apply", "field": "approve_status"}], "expressions": {"step_1": "CASE WHEN a.approve_status = '0' THEN '审批中' WHEN a.approve_status = '1' THEN '通过' WHEN a.approve_status = '2' THEN '驳回' ELSE '未知' END AS approve_status_name"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F008", "name": "approve_date", "comment": "审批日期", "type": "DATE", "group": "P04", "group_name": "审批结果", "role": "category", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "approve_date"}], "expressions": {"step_1": "a.approve_date"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F009", "name": "opp_id", "comment": "机会点编号", "type": "VARCHAR(32)", "group": "P05", "group_name": "回写的机会点编号", "role": "identity", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "opp_id"}], "expressions": {"step_1": "a.opp_id"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F010", "name": "approve_user", "comment": "审批人", "type": "VARCHAR(32)", "group": "P04", "group_name": "审批结果", "role": "category", "lineage_kind": "pass_through", "defined_at": "", "transform_type": "direct", "origin": [{"table": "ods.ods_opp_apply", "field": "approve_user"}], "expressions": {"step_1": "a.approve_user"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}, {"id": "F011", "name": "data_date", "comment": "数据日期", "type": "DATE", "group": "P01", "group_name": "键与数据日期", "role": "identity", "lineage_kind": "constant", "defined_at": "step_1", "transform_type": "value", "origin": [], "expressions": {"step_1": "TO_DATE('${P_CYCLE_ID}', 'YYYYMMDD') AS data_date"}, "nullable": false, "is_pk": true, "is_unique": false, "is_partition": true, "is_distribute": false, "data": {}}, {"id": "F012", "name": "etl_time", "comment": "加工时间", "type": "TIMESTAMP", "group": "P06", "group_name": "技术列", "role": "technical", "lineage_kind": "constant", "defined_at": "step_1", "transform_type": "value", "origin": [], "expressions": {"step_1": "CURRENT_TIMESTAMP AS etl_time"}, "nullable": true, "is_pk": false, "is_unique": false, "is_partition": false, "is_distribute": false, "data": {}}]}, "grain": {"fields": ["apply_no", "data_date"], "holds": true, "check_id": "C001"}, "draft_analysis_time": "2026-01-01 00:00:00", "generated_at": "2026-12-28 09:46:16", "status": "verified", "notes": {"gaps": [], "reminders": []}, "rows": null, "data_checks": [{"id": "C001", "kind": "唯一性", "fields": ["apply_no", "data_date"], "purpose": "粒度键唯一吗（每行对应唯一的一个业务对象）", "claim": "key_cnt = row_cnt", "holds": true}], "facts": {"target_table": "dws.dwb_opp_approval_d", "table_comment": "机会点审批表", "write": "分区全量", "write_detail": "分区级覆写（TRUNCATE PARTITION），分区条件：P_CUR", "partition_columns": ["data_date"], "pk": ["apply_no", "data_date"], "source_tables": ["ods.ods_opp_apply"], "relations": []}}</script>
+<script>
+// 载荷 = asset_manual.json 的全量内容（materialize 的结果）；本页只做展示，不做任何判断。
+const M = JSON.parse(document.getElementById('payload').textContent);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = (v) => (typeof v === 'number' ? v.toLocaleString('zh-CN') : String(v));
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const arr = (v) => (Array.isArray(v) ? v : []);
+
+const ROW = obj(M.row), AR = obj(M.access_rules), MET = obj(M.metrics), FACTS = obj(M.facts), NOTES = obj(M.notes), GRAIN = obj(M.grain);
+const GROUPS = arr(obj(M.catalog).groups), COLS = arr(obj(M.catalog).columns), CHECKS = arr(M.data_checks);
+const GAPS = arr(NOTES.gaps), REMINDERS = arr(NOTES.reminders), CONFLICTS = arr(M.conflicts), BG = arr(M.background);
+const MEASURES = arr(MET.measures), ENUMS = arr(MET.enums), RULES = arr(MET.rules);
+const byId = Object.fromEntries(COLS.map((c) => [c.id, c]));
+const nameOf = (id) => (byId[id] ? byId[id].name : String(id || ''));
+const namesOf = (ids) => arr(ids).map(nameOf).join(', ');
+const badge = (text, cls) => (text ? `<span class="tag ${cls}">${esc(text)}</span>` : '');
+
+const ROLE = {identity: '标识', measure: '度量', category: '分类', flag: '标志', time: '时间', technical: '技术', descriptive: '描述'};
+const ROLE_CLS = {identity: 't-navy', measure: 't-blue', category: 't-violet', flag: 't-amber', time: 't-teal', technical: 't-gray', descriptive: 't-gray'};
+const ROLE_ORDER = ['identity', 'measure', 'category', 'flag', 'time', 'technical', 'descriptive'];
+const KIND = {object: '对象当前态', event: '事件', observation: '观测', unknown: '未定（证据不足）'};
+const LINEAGE = {pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'};
+const LINEAGE_CLS = {pass_through: 't-teal', derived: 't-blue', constant: 't-amber', unknown: 't-gray'};
+const CONF = {static: '从草稿事实得出', data: '数据验证过'};
+const CONF_CLS = {static: 't-gray', data: 't-green'};
+const cited = (texts) => (arr(texts).join(' ').match(/\bC\d{3}\b/g) || []);
+const withLinks = (text) => esc(text).replace(/\b(C\d{3})\b/g, (m) => `<a data-check="${m}" title="跳到这笔检查">${m}</a>`);
+const evList = (texts) => (arr(texts).length ? `<ul class="notes">${arr(texts).map((t) => `<li>${withLinks(t)}</li>`).join('')}</ul>` : '<div class="mute small">没有写依据</div>');
+const confTag = (item) => {
+  const c = item.confirmation || 'static';
+  const ids = c === 'data' ? cited(item.evidence).filter((id) => CHECKS.some((x) => x.id === id && x.holds !== null)) : [];
+  return badge(CONF[c] || c, CONF_CLS[c] || 't-gray') + (ids.length ? ` <span class="mute small mono">${ids.join(' ')}</span>` : '');
+};
+const verdict = (h, claim) => (h === true ? badge('成立', 't-green') : h === false ? badge('不成立', 't-red') : badge(claim ? '判不了' : '只留证', 't-gray'));
+const kv = (k, v) => `<div class="kv"><span>${esc(k)}</span><div>${v}</div></div>`;
+
+// ── 导航 ──
+const TABS = [
+  ['overview', '概览'], ['row', '一行是什么'], ['rules', '取数规则'], ['catalog', '列目录', GROUPS.length],
+  ['metrics', '度量口径', MEASURES.length + ENUMS.length + RULES.length], ['facts', '加工事实'],
+  ['checks', '数据验证', CHECKS.length], ['issues', '矛盾与提醒', CONFLICTS.length + GAPS.length + REMINDERS.length]];
+function goTab(name, anchor) {
+  document.querySelectorAll('section.page').forEach((s) => s.classList.toggle('on', s.id === 'p-' + name));
+  document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
+  history.replaceState(null, '', '#' + name);
+  if (anchor) {
+    const el = document.querySelector(anchor);
+    if (el) { el.scrollIntoView({behavior: 'smooth', block: 'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+  } else window.scrollTo(0, 0);
+}
+function renderNav() {
+  $('nav').innerHTML = TABS.filter(([, , n]) => n == null || n > 0).map(([id, t, n]) => `<a data-tab="${id}">${t}${n != null ? `<em>${n}</em>` : ''}</a>`).join('');
+  $('nav').addEventListener('click', (e) => { const a = e.target.closest('a'); if (a) goTab(a.dataset.tab); });
+}
+
+// ── 抬头 ──
+function renderHead() {
+  $('brand-name').textContent = M.asset || '';
+  $('brand-sub').textContent = `${KIND[ROW.kind] || ROW.kind || ''}${ROW.subject ? ' · ' + ROW.subject : ''}`;
+  document.title = `${M.asset || ''} · 资产说明书`;
+  const ok = M.status === 'verified';
+  $('head').innerHTML = `
+    <div class="eyebrow">资产说明书</div>
+    <h1><span class="mono">${esc(M.asset)}</span>${badge(ok ? '已验证' : '草稿', ok ? 't-green' : 't-amber')}</h1>
+    <p class="lead">${esc(ROW.one_sentence || '')}</p>
+    <div class="meta">
+      <span>目标表 <b class="mono">${esc(FACTS.target_table || '')}</b></span>
+      <span>关于 <b>${esc(ROW.subject || '—')}</b></span>
+      <span>粒度键 <b>${esc(namesOf(ROW.grain_fields) || '—')}</b></span>
+      <span>行数 <b>${M.rows == null ? '未取到' : num(M.rows)}</b></span>
+      <span>生成 <b>${esc((M.generated_at || '').slice(0, 16))}</b></span>
+    </div>`;
+}
+
+// ── 概览 ──
+function renderOverview() {
+  const nIssues = CONFLICTS.length + GAPS.length + REMINDERS.length;
+  const cards = GROUPS.map((g) => `<div class="fam-card" data-group="${esc(g.id)}">
+      <div class="fc-h"><span class="mono mute small">${esc(g.id)}</span>${badge(ROLE[g.role] || g.role, ROLE_CLS[g.role] || 't-gray')}</div>
+      <div class="fc-n">${esc(g.name)}</div><div class="fc-m small mute">${esc(g.meaning || '')}</div>
+      <div class="fc-c small">${arr(g.fields).length} 列</div></div>`).join('');
+  const loose = COLS.filter((c) => !c.group).length;
+  const notice = GAPS.length ? `<div class="card notice red"><h2>缺口 ${GAPS.length} 条 <span class="hint">改了才能到已验证</span></h2>
+      ${GAPS.slice(0, 4).map((g) => `<div class="small"><span class="mono mute">${esc(g.where)}</span>：${esc(g.message)}</div>`).join('')}
+      <a data-goto="issues">查看全部提醒 →</a></div>`
+    : (M.rows == null && !CHECKS.length ? `<div class="card notice"><h2>数据验证还没做</h2><div class="small">行数与各列的画像还没记录；说明书停在「草稿」。</div></div>` : '');
+  $('p-overview').innerHTML = `
+    <div class="tiles">
+      <div class="tile"><div class="k">族</div><div class="v">${GROUPS.length}<small>个</small></div></div>
+      <div class="tile${loose ? ' warn' : ''}"><div class="k">列</div><div class="v">${COLS.length}<small>列</small></div>${loose ? `<div class="s" style="color:var(--amber)">${loose} 列未归族</div>` : ''}</div>
+      <div class="tile"><div class="k">度量</div><div class="v">${MEASURES.length}<small>项</small></div><div class="s">枚举 ${ENUMS.length} · 规则 ${RULES.length}</div></div>
+      <div class="tile"><div class="k">数据检查</div><div class="v">${CHECKS.length}<small>笔</small></div><div class="s">成立 ${CHECKS.filter((c) => c.holds === true).length} · 不成立 ${CHECKS.filter((c) => c.holds === false).length}</div></div>
+      <div class="tile"><div class="k">来源表</div><div class="v">${arr(FACTS.source_tables).length}<small>张</small></div><div class="s">加工里的关联 ${arr(FACTS.relations).length} 处</div></div>
+      <div class="tile${nIssues ? ' warn' : ''}"><div class="k">矛盾与提醒</div><div class="v">${nIssues}<small>条</small></div></div>
+    </div>
+    ${notice}
+    <div class="card"><h2>列目录概览 <span class="hint">按族；点卡片进入列目录</span></h2>
+      <div class="fam-grid">${cards}</div>${loose ? `<div class="small" style="color:var(--amber);margin-top:10px">另有 ${loose} 列没有归进任何族。</div>` : ''}</div>`;
+}
+
+// ── 一行是什么 ──
+function renderRow() {
+  const gv = GRAIN.holds === true ? `${badge('唯一性成立', 't-green')} <span class="mute small mono">${esc(GRAIN.check_id || '')}</span>`
+    : GRAIN.holds === false ? `${badge('唯一性不成立', 't-red')} <span class="mute small mono">${esc(GRAIN.check_id || '')}</span>` : badge('还没用数据验证', 't-gray');
+  const keyCols = arr(ROW.grain_fields).map(nameOf).filter(Boolean).map((n) => `<span class="chip mono">${esc(n)}</span>`).join('');
+  $('p-row').innerHTML = `
+    <div class="card"><h2>一行是什么</h2>
+      <div style="font-size:15px">${esc(ROW.one_sentence || '')}</div>
+      ${kv('类型', `<b>${esc(KIND[ROW.kind] || ROW.kind || '未写')}</b>`)}
+      ${kv('关于', esc(ROW.subject || '未写'))}
+      ${kv('粒度键', `<div class="chips" style="margin-bottom:6px">${keyCols || '<span class="mute">未写</span>'}</div><div>${gv}</div>`)}
+      ${kv('时间口径', esc(ROW.time_basis || '未写'))}
+      ${kv('更新频率', esc(ROW.update_frequency || '未写'))}
+      ${kv('行数', M.rows == null ? '未取到' : num(M.rows))}
+      ${kv('确认程度', confTag(ROW))}
+      <h3>依据</h3>${evList(ROW.evidence)}</div>
+    <div class="card"><h2>怎么认出一行 <span class="hint">DDL 声明的键与约束，取自知识草稿</span></h2>
+      ${kv('DDL 主键', arr(FACTS.pk).length ? `<span class="mono">${esc(FACTS.pk.join(', '))}</span>` : '<span class="mute">DDL 没有声明</span>')}
+      ${kv('分区列', arr(FACTS.partition_columns).length ? `<span class="mono">${esc(FACTS.partition_columns.join(', '))}</span>` : '<span class="mute">无</span>')}
+      <div class="small mute" style="margin-top:8px">DDL 常不显式声明主键、唯一键；粒度和身份靠质量规则、分组键、写入形态，由数据验证兜底。</div></div>`;
+}
+
+// ── 取数规则 ──
+function renderRules() {
+  const filters = arr(AR.must_filters);
+  const part = obj(AR.partition);
+  const ft = filters.length ? `<table><thead><tr><th>必带条件</th><th>为什么必带</th><th>涉及的列</th></tr></thead><tbody>
+      ${filters.map((f) => `<tr><td><code>${esc(f.condition)}</code></td><td>${esc(f.why || '')}${evList(f.evidence).replace('<ul class="notes">', '<ul class="notes small mute">')}</td><td class="mono small">${esc(namesOf(f.fields))}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="mute">没有必带条件</div>';
+  $('p-rules').innerHTML = `
+    <div class="card"><h2>必带条件</h2>${ft}</div>
+    <div class="card"><h2>分区、新鲜度与计数</h2>
+      ${part.column ? kv('分区', `按 <code>${esc(nameOf(part.column))}</code> 取数`) : ''}
+      ${part.how_to_pick_latest ? kv('取最新', esc(part.how_to_pick_latest)) : ''}
+      ${part.data_range ? kv('数据范围', esc(part.data_range)) : ''}
+      ${AR.freshness ? kv('新鲜度', esc(AR.freshness)) : ''}
+      ${AR.counting_notes ? kv('计数与加总', esc(AR.counting_notes)) : ''}
+      ${arr(part.evidence).length || arr(AR.evidence).length ? `<h3>依据</h3>${evList([...arr(part.evidence), ...arr(AR.evidence)])}` : ''}</div>`;
+}
+
+// ── 列目录 ──
+function colRow(c) {
+  const origin = arr(c.origin).map((p) => `${p.table}.${p.field}`).join('、') || '常量/变量';
+  const d = obj(c.data), bits = [];
+  if (d.notnull != null) bits.push(`非空 ${num(d.notnull)}`);
+  if (d.distinct != null) bits.push(`去重 ${num(d.distinct)}`);
+  if (d.null_rate != null) bits.push(`空值 ${(d.null_rate * 100).toFixed(1)}%`);
+  if (d.min != null || d.max != null) bits.push(`${d.min == null ? '' : d.min} ~ ${d.max == null ? '' : d.max}`);
+  const exprs = Object.entries(obj(c.expressions)).filter(([, v]) => v);
+  const flags = (c.is_pk ? '<span class="flag pk">PK</span>' : '') + (c.is_unique ? '<span class="flag uq">唯一</span>' : '')
+    + (c.is_partition ? '<span class="flag pt">分区</span>' : '') + (c.is_distribute ? '<span class="flag db">分布</span>' : '');
+  const nullable = c.nullable === true ? '可空' : c.nullable === false ? '非空' : '未知';
+  return `<tr><td class="nw"><span class="mono">${esc(c.name)}</span>${flags}<div class="mute small mono">${esc(c.id)}</div></td>
+    <td>${esc(c.comment)}</td><td class="mute small nw">${esc(c.type || '—')}</td>
+    <td class="nw">${badge(LINEAGE[c.lineage_kind] || c.lineage_kind || '—', LINEAGE_CLS[c.lineage_kind] || 't-gray')}${c.transform_type && c.transform_type !== 'direct' ? ` <span class="mute small">${esc(c.transform_type)}</span>` : ''}</td>
+    <td class="mute small mono">${esc(origin)}</td><td class="mute small nw">${nullable}</td>
+    <td class="small mute nw">${bits.join('<br>') || '—'}</td>
+    <td>${exprs.length ? `<details class="expr"><summary>表达式</summary>${exprs.map(([s, v]) => `<pre><b>${esc(s)}</b>\n${esc(v)}</pre>`).join('')}</details>` : '<span class="mute small">—</span>'}</td></tr>`;
+}
+function groupCard(g) {
+  const cols = arr(g.fields).map((i) => byId[i]).filter(Boolean);
+  return `<div class="card group" id="g-${esc(g.id)}" data-group-card="${esc(g.id)}">
+    <div class="group-h"><span class="mono mute small">${esc(g.id)}</span><b>${esc(g.name)}</b>${badge(ROLE[g.role] || g.role, ROLE_CLS[g.role] || 't-gray')}
+      <span class="mute small">${cols.length} 列${g.axis ? '｜' + esc(g.axis) : ''}${g.unit ? '｜' + esc(g.unit) : ''}${arr(g.aliases).length ? '｜又叫：' + arr(g.aliases).map(esc).join('、') : ''}</span>
+      <span style="margin-left:auto">${confTag(g)}</span></div>
+    <div class="small">${esc(g.meaning || '')}${g.nullable_meaning ? `　<span class="mute">空值含义：</span>${esc(g.nullable_meaning)}` : ''}</div>
+    <div class="small mute" style="margin:2px 0 8px">依据：${arr(g.evidence).map(withLinks).join('；') || '没有写依据'}</div>
+    <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>画像</th><th>表达式</th></tr></thead>
+    <tbody>${cols.map(colRow).join('')}</tbody></table></div>`;
+}
+function renderCatalog() {
+  const sorted = [...GROUPS].sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
+  const loose = COLS.filter((c) => !c.group);
+  const looseCard = loose.length ? `<div class="card group" style="border-color:var(--amber-line)"><div class="group-h"><b style="color:var(--amber)">未归族的列</b><span class="mute small">${loose.length} 列——这是缺口</span></div>
+    <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>画像</th><th>表达式</th></tr></thead><tbody>${loose.map(colRow).join('')}</tbody></table></div>` : '';
+  const pt = COLS.filter((c) => c.lineage_kind === 'pass_through').length, dv = COLS.filter((c) => c.lineage_kind === 'derived').length;
+  $('p-catalog').innerHTML = `
+    <div class="small mute" style="margin:2px 0 12px">共 ${COLS.length} 列：全链路直取 ${pt}（含义是借来的，看上游）、有加工 ${dv}（含义在本资产定义）。点「表达式」看每一步的 SQL 片段。</div>
+    ${sorted.map(groupCard).join('')}${looseCard}${(!GROUPS.length && !loose.length) ? '<div class="card mute">还没有列。</div>' : ''}`;
+}
+
+// ── 度量口径 ──
+function renderMetrics() {
+  const additive = (ad) => (typeof ad === 'string' ? ad : ad && typeof ad === 'object' ? Object.entries(ad).map(([k, v]) => `${k}：${v}`).join('；') : '');
+  const mt = MEASURES.length ? `<table><thead><tr><th>度量</th><th>定义</th><th>算法模板</th><th>过滤</th><th>时间窗</th><th>能否加总</th><th>单位</th><th>确认程度</th></tr></thead><tbody>
+      ${MEASURES.map((m) => `<tr><td class="nw"><b>${esc(m.name)}</b><div class="mute small mono">${esc(namesOf(m.fields))}</div></td><td>${esc(m.definition)}</td>
+        <td><code>${esc(m.template || '—')}</code></td><td class="small">${arr(m.filters).map(esc).join('；') || '—'}</td><td class="small">${esc(m.time_window || '—')}</td>
+        <td class="small">${esc(additive(m.additive) || '—')}</td><td class="small nw">${esc(m.unit || '—')}</td><td>${confTag(m)}</td></tr>`).join('')}</tbody></table>` : '<div class="mute">没有度量</div>';
+  const et = ENUMS.length ? `<table><thead><tr><th>枚举</th><th>列</th><th>取值</th><th>依据</th><th>确认程度</th></tr></thead><tbody>
+      ${ENUMS.map((e) => `<tr><td class="nw"><b>${esc(e.name)}</b></td><td class="mono">${esc(nameOf(e.field))}</td>
+        <td><div class="chips">${arr(e.values).map((v) => `<span class="chip">${esc(v && typeof v === 'object' ? (v.label && v.label !== v.value ? `${v.value}=${v.label}` : v.value) : v)}</span>`).join('')}</div></td>
+        <td class="small mute">${arr(e.evidence).map(withLinks).join('；') || '—'}</td><td>${confTag(e)}</td></tr>`).join('')}</tbody></table>` : '<div class="mute">没有枚举</div>';
+  const rt = RULES.length ? RULES.map((r) => `<div class="conflict"><div><b>${esc(r.name)}</b> <span class="mono mute small">${esc(namesOf(r.fields))}</span>　${confTag(r)}</div>
+      <div class="small">${esc(r.text || '')}</div>${r.template ? `<pre class="expr" style="margin:6px 0 0">${esc(r.template)}</pre>` : ''}
+      <div class="small mute">依据：${arr(r.evidence).map(withLinks).join('；') || '—'}</div></div>`).join('') : '<div class="mute">没有分类规则</div>';
+  $('p-metrics').innerHTML = `<div class="card"><h2>度量 <span class="hint">怎么算、能不能加总</span></h2>${mt}</div>
+    <div class="card"><h2>枚举 <span class="hint">实际取值</span></h2>${et}</div>
+    <div class="card"><h2>分类规则</h2>${rt}</div>`;
+}
+
+// ── 加工事实（这张表自己的情况）──
+function renderFacts() {
+  const rels = arr(FACTS.relations);
+  $('p-facts').innerHTML = `
+    <div class="card"><h2>加工事实 <span class="hint">这张表自己的情况，工具从知识草稿取；资产之间的关系不在这里</span></h2>
+      ${kv('目标表', `<span class="mono">${esc(FACTS.target_table || '')}</span>${FACTS.table_comment ? ` <span class="mute small">${esc(FACTS.table_comment)}</span>` : ''}`)}
+      ${kv('写入方式', esc(FACTS.write || '—') + (FACTS.write_detail ? ` <span class="mute small">${esc(FACTS.write_detail)}</span>` : ''))}
+      ${kv('分区列', arr(FACTS.partition_columns).length ? `<span class="mono">${esc(FACTS.partition_columns.join(', '))}</span>` : '无')}
+      ${kv('DDL 主键', arr(FACTS.pk).length ? `<span class="mono">${esc(FACTS.pk.join(', '))}</span>` : '<span class="mute">没有声明</span>')}
+      ${kv('来源表', `<div class="chips">${arr(FACTS.source_tables).map((t) => `<span class="chip mono">${esc(t)}</span>`).join('') || '<span class="mute">无（常量/变量）</span>'}</div>`)}</div>
+    <div class="card"><h2>加工里的关联 <span class="hint">主查询、CTE、子查询里的全部关联</span></h2>
+      ${rels.length ? `<table><thead><tr><th>范围</th><th>关联类型</th><th>左</th><th>右</th><th>条件</th></tr></thead><tbody>
+        ${rels.map((r) => `<tr><td class="nw"><code>${esc(r.scope)}</code></td><td class="nw small">${esc(r.join_type || '')}</td>
+          <td class="mono small">${esc(obj(r.left).table || '')}${obj(r.left).column ? '.' + esc(obj(r.left).column) : ''}</td>
+          <td class="mono small">${esc(obj(r.right).table || '')}${obj(r.right).column ? '.' + esc(obj(r.right).column) : ''}</td>
+          <td><code>${esc(r.condition || r.text)}</code>${arr(r.other_conditions).length ? `<div class="mute small">其他条件：${arr(r.other_conditions).map(esc).join('；')}</div>` : ''}</td></tr>`).join('')}</tbody></table>`
+        : '<div class="mute">加工里没有关联（单表加工）</div>'}</div>`;
+}
+
+// ── 数据验证 ──
+function renderChecks() {
+  const held = CHECKS.filter((c) => c.holds === true).length, failed = CHECKS.filter((c) => c.holds === false).length;
+  const dead = COLS.filter((c) => obj(c.data).notnull === 0).map((c) => c.name);
+  const const_ = COLS.filter((c) => obj(c.data).distinct != null && obj(c.data).distinct <= 1 && obj(c.data).notnull > 0).map((c) => c.name);
+  const uniq = COLS.filter((c) => M.rows != null && obj(c.data).distinct === M.rows).map((c) => c.name);
+  const list = (a) => (a.length ? `<span class="mono small">${esc(a.join(', '))}</span>` : '<span class="mute small">无</span>');
+  const grainLine = GRAIN.holds === true ? `粒度键（${esc(namesOf(ROW.grain_fields))}）唯一性：成立 ${esc(GRAIN.check_id || '')}`
+    : GRAIN.holds === false ? `粒度键（${esc(namesOf(ROW.grain_fields))}）唯一性：不成立 ${esc(GRAIN.check_id || '')}` : '粒度键唯一性：还没用数据验证';
+  $('p-checks').innerHTML = `
+    <div class="card"><h2>检查记录 <span class="hint">模型写 SQL、写主张，工具按结果算真假</span></h2>
+      <div class="small mute" style="margin-bottom:8px">${grainLine}｜行数 ${M.rows == null ? '未取到' : num(M.rows)}｜检查 ${CHECKS.length} 笔${CHECKS.length ? `：成立 ${held}｜不成立 ${failed}｜其余只留证或判不了` : ''}</div>
+      ${CHECKS.length ? `<table><thead><tr><th>编号</th><th>类型</th><th>列</th><th>目的</th><th>主张</th><th>结论</th></tr></thead><tbody>
+        ${CHECKS.map((c) => `<tr data-check="${esc(c.id)}"><td class="mono nw">${esc(c.id)}</td><td class="nw">${esc(c.kind)}</td><td class="mono small">${esc(arr(c.fields).join(', '))}</td>
+          <td>${esc(c.purpose)}</td><td><code>${esc(c.claim || '仅记录')}</code></td><td class="nw">${verdict(c.holds, c.claim)}</td></tr>`).join('')}</tbody></table>`
+        : '<div class="mute">尚未记录任何数据检查：说明书的内容全部只有静态证据。</div>'}</div>
+    ${M.rows != null ? `<div class="card"><h2>基础画像里的事实</h2>
+      ${kv('恒空的列', list(dead))}${kv('取值单一的列', list(const_))}${kv('取值唯一的列', list(uniq))}</div>` : ''}`;
+}
+
+// ── 矛盾与提醒 ──
+function renderIssues() {
+  const cf = CONFLICTS.map((c) => `<div class="conflict"><div>${badge(c.kind || '矛盾', 't-red')} <span class="mono mute small">${esc(namesOf(c.fields))}</span></div>
+      <div>${esc(c.text || '')}</div><div class="small mute">依据：${arr(c.evidence).map(withLinks).join('；') || '没有写依据'}</div></div>`).join('');
+  const noteList = (title, items, cls) => (items.length ? `<div class="card"><h2>${title}</h2>
+      ${items.map((x) => `<div class="conflict"><div><span class="mono mute small">${esc(x.where)}</span></div><div class="small">${esc(x.message)}</div></div>`).join('')}</div>` : '');
+  const bg = BG.length ? `<div class="card"><h2>背景资料</h2>${BG.map((b) => `<div class="conflict"><div><b>${esc(b.source)}</b> ${badge(b.readable === false ? '读不了，未采用' : '已读', b.readable === false ? 't-gray' : 't-green')}</div>
+      ${arr(b.used_for).length ? `<div class="small mute">用在了：${arr(b.used_for).map(esc).join('、')}</div>` : ''}</div>`).join('')}</div>` : '';
+  $('p-issues').innerHTML = `
+    <div class="card"><h2>矛盾 <span class="hint">事实之间对不上的地方；没有就说明事实是自洽的</span></h2>${cf || '<div class="mute">没有矛盾</div>'}</div>
+    ${noteList(`缺口 ${GAPS.length} 条（改了才能到已验证）`, GAPS)}${noteList(`提醒 ${REMINDERS.length} 条（不影响出稿）`, REMINDERS)}${bg}`;
+}
+
+document.addEventListener('click', (e) => {
+  const goto = e.target.closest('[data-goto]'); if (goto) return goTab(goto.dataset.goto);
+  const ck = e.target.closest('[data-check]'); if (ck) return goTab('checks', `tr[data-check="${ck.dataset.check}"]`);
+  const fc = e.target.closest('[data-group]'); if (fc) return goTab('catalog', `[data-group-card="${fc.dataset.group}"]`);
+});
+renderNav(); renderHead(); renderOverview(); renderRow(); renderRules(); renderCatalog(); renderMetrics(); renderFacts(); renderChecks(); renderIssues();
+goTab(TABS.some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : 'overview');
+</script>
+</body>
+</html>

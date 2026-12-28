@@ -69,7 +69,7 @@ python {skill_dir}/run.py --stage schema      # 结构说明 + 怎么记检查�
 
 ```bash
 python {skill_dir}/run.py --asset-dir {资产目录} --stage check      # 列出缺口和提醒
-python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 asset_manual.md（随时能出）
+python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 asset_manual.md / asset_manual.html（随时能出）
 ```
 
 **没有待确认清单**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才写进 `conflicts`，
