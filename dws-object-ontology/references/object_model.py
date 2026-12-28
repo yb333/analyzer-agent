@@ -77,12 +77,13 @@ ITEMS = {
                   "values、copies（别处的副本：asset、family、note）、evidence、confirmation）",
     "parts": "每项 name、kind（随手写：明细 / 度量 / …）、source（资产名）、grain（这个部分的粒度）、key（它自己的键）、"
              "attach_key（用来挂在对象上的列）、cardinality（如 1:N）、per_object（每个对象平均有几个）、"
-             "properties（同属性的 items）、carried_copies（表里另带的副本：asset、columns、note）、evidence、confirmation",
+             "properties（**数组**，每一项就是一个属性，写法同上面临属性 items 里的一项：name、source、measure、values、"
+             "copies…）、carried_copies（表里另带的副本：asset、columns、note）、evidence、confirmation",
     "relations": "每项 kind（类型，自己起名：组合 / 来源 / 关联 / …）、name（关系的名字，别处靠名字引用它）、"
                  "from、to（对象名 / 组成部分名 / 关联对象名）、multiplicity（from、to 两端的基数，如 1 / 0..1 / 0..N）、"
                  "keys（关联键：每项 from（asset、column）、to（asset、column；对端没有数据源时可省）、"
-                 "reliable（这组键能不能用于取数）、issue（失效的原因，一句短话）、issue_on（失效的是哪一侧的列：from / to，"
-                 "缺省算 to）、note）、"
+                 "reliable（这组键能不能用于取数）、issue（失效的原因，一句短话）、issue_on（失效的是哪一侧的列：from / to；"
+                 "不写就按「不在主数据源里的那一侧」算）、note），"
                  "target（对端没有数据源时：known=false、note）、produced_by / changed_by（哪个动作产生 / 改变这条关系，"
                  "填动作名）、warn（图上标的一句短话）、evidence、confirmation、notes",
     "actions": "每项 name（别处靠名字引用它）、acts_on（作用于谁：对象名或组成部分名）、effect（带来什么改变）、"
@@ -210,6 +211,28 @@ def _obj(v) -> dict:
     return v if isinstance(v, dict) else {}
 
 
+def _items_like(v) -> list:
+    """对象数组；写得再随便也尽量读：{"items": […]} 取 items，纯对象取它的值，其余当空。"""
+    if isinstance(v, list):
+        return [x for x in v if isinstance(x, dict)]
+    if isinstance(v, dict):
+        if isinstance(v.get("items"), list):
+            return [x for x in v["items"] if isinstance(x, dict)]
+        return [x for x in v.values() if isinstance(x, dict)]
+    return []
+
+
+def _property_groups(model: dict) -> list:
+    """顶层 properties：按组（name + items）；写得扁平（直接列属性，没有分组）也认。返回 [(组名, [属性])]。"""
+    groups, flat = [], []
+    for g in _items(model, "properties"):
+        if "items" in g or "group" in g:
+            groups.append((str(g.get("name") or g.get("group") or ""), _items_like(g.get("items"))))
+        else:
+            flat.append(g)
+    return groups + ([("未分组", flat)] if flat else [])
+
+
 def _cell(text) -> str:
     return str(text if text is not None else "").replace("|", "｜").replace("\n", " ")
 
@@ -323,6 +346,7 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
             remind(where, f"确认程度 {conf!r} 不在 {CONFIRMATIONS} 里，按原样显示")
 
     no_evidence = []
+    prop_items = [(gi, gn, n, it) for gi, (gn, its) in enumerate(_property_groups(model)) for n, it in enumerate(its)]
 
     def noted(label, item, where):
         if not _strs(item.get("evidence")):
@@ -385,22 +409,24 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
         column_ok(by.get("asset"), by.get("column"), f"object.classifications[{n}].by")
 
     # ── 属性与组成部分 ──
-    for gi, g in enumerate(groups):
-        for n, it in enumerate(_items(g, "items")):
-            where = f"properties[{gi}].items[{n}]"
-            source_ok(it.get("source"), where + ".source")
-            for ci, c in enumerate(it.get("copies") or []):
-                c = _obj(c)
-                if c.get("family"):
-                    family_ok(c.get("asset"), c.get("family"), f"{where}.copies[{ci}]")
-                else:
-                    asset_ok(c.get("asset"), f"{where}.copies[{ci}]")
+    for gi, _gn, n, it in prop_items:
+        where = f"properties[{gi}].items[{n}]"
+        source_ok(it.get("source"), where + ".source")
+        for ci, c in enumerate(it.get("copies") or []):
+            c = _obj(c)
+            if c.get("family"):
+                family_ok(c.get("asset"), c.get("family"), f"{where}.copies[{ci}]")
+            else:
+                asset_ok(c.get("asset"), f"{where}.copies[{ci}]")
     for n, p in enumerate(parts):
         w = f"parts[{n}]"
         asset_ok(p.get("source"), w + ".source")
         for c in list(p.get("key") or []) + list(p.get("attach_key") or []):
             column_ok(p.get("source"), c, w + ".key")
-        for k, it in enumerate(_items(p, "properties")):
+        if isinstance(p.get("properties"), dict):
+            remind(w + ".properties", f"组成部分「{p.get('name', '')}」的 properties 应为对象数组（每一项一个属性），"
+                                      "现在是对象——已按它的内容读，最好改成数组")
+        for k, it in enumerate(_items_like(p.get("properties"))):
             source_ok(it.get("source"), f"{w}.properties[{k}].source")
         for ci, c in enumerate(_items(p, "carried_copies")):
             for col in c.get("columns") or []:
@@ -464,6 +490,9 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
         if not _items(a, "recorded_in"):
             remind(w + ".recorded_in", f"动作「{nm}」没写记录在哪（recorded_in；确实没有记录就在 notes 里说明）")
         noted(f"动作「{nm}」", a, w)
+
+    if not groups and not prop_items:
+        remind("properties", "属性没写成「组（name + items）」或属性列表，读不到")
 
     # ── 数据映射：每张表都有角色 ──
     covered = {str(s.get("asset") or "").strip() for s in sources}
@@ -569,8 +598,8 @@ def _feeds(model: dict) -> dict:
     """每张表映射到模型的哪些部分——由模型各处的引用算出，不手写。"""
     out = {}
     obj = _obj(model.get("object"))
-    for a in [x.get("asset") for g in _items(model, "properties") for it in _items(g, "items") for x in [_obj(it.get("source"))]] + \
-             [x.get("asset") for p in _items(model, "parts") for it in _items(p, "properties") for x in [_obj(it.get("source"))]] + \
+    for a in [x.get("asset") for _gn, its in _property_groups(model) for it in its for x in [_obj(it.get("source"))]] + \
+             [x.get("asset") for p in _items(model, "parts") for it in _items_like(p.get("properties")) for x in [_obj(it.get("source"))]] + \
              [p.get("source") for p in _items(model, "parts")] + \
              [x.get("asset") for r in _items(model, "relations") for k in _items(r, "keys") for x in (_obj(k.get("from")), _obj(k.get("to")))] + \
              [x.get("asset") for a_ in _items(model, "actions") for x in _items(a_, "recorded_in")]:
@@ -578,7 +607,7 @@ def _feeds(model: dict) -> dict:
             out.setdefault(a, {"object": [], "properties": 0, "parts": [], "relations": [], "actions": []})
     for name in out:
         out[name] = {"object": ["定义", "状态", "分类"] if name == obj.get("source") else [],
-                     "properties": sum(1 for g in _items(model, "properties") for it in _items(g, "items")
+                     "properties": sum(1 for _gn, its in _property_groups(model) for it in its
                                        if _obj(it.get("source")).get("asset") == name),
                      "parts": [p.get("name") for p in _items(model, "parts") if p.get("source") == name],
                      "relations": [r.get("name") for r in _items(model, "relations")
@@ -642,7 +671,7 @@ def _ev(item: dict, limit: int = 3) -> str:
 def _prop_table(items: list) -> list:
     """属性表的几行：属性 | 取自 | 口径 | 别处的副本。"""
     rows = ["| 属性 | 取自 | 口径 | 别处的副本 |", "|---|---|---|---|"]
-    for it in [x for x in (items or []) if isinstance(x, dict)]:
+    for it in _items_like(items):
         copies = "；".join(f"{_obj(c).get('asset', '')}：{_obj(c).get('note', '')}" for c in (it.get("copies") or []) if isinstance(c, dict))
         caliber = it.get("measure") if isinstance(it.get("measure"), str) else ""
         if it.get("values"):
@@ -715,9 +744,10 @@ def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="",
         L.append("")
 
     L += ["## 属性"]
-    for g in _items(model, "properties"):
-        L += [f"### {_cell(g.get('name', ''))}"] + _prop_table(g.get("properties") or g.get("items") or []) + [""]
-    if not _items(model, "properties"):
+    pgroups = _property_groups(model)
+    for gname, its in pgroups:
+        L += [f"### {_cell(gname)}"] + _prop_table(its) + [""]
+    if not pgroups:
         L += ["- 无", ""]
 
     L += ["## 组成部分"]
@@ -727,7 +757,7 @@ def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="",
               f"- 部分自己的键：`{_cell(', '.join(map(str, p.get('key') or [])))}`｜挂在对象上用的键："
               f"`{_cell(', '.join(map(str, p.get('attach_key') or [])))}`",
               f"- 确认程度：{_c(p, cmap)}｜依据：{_ev(p) or '—'}", ""]
-        L += _prop_table(p.get("properties") or []) + [""]
+        L += _prop_table(_items_like(p.get("properties"))) + [""]
         for c in _items(p, "carried_copies"):
             L += [f"- 表里另带的副本：{c.get('asset', '')} 的 `{_cell(', '.join(map(str, c.get('columns') or [])))}`：{_cell(c.get('note'))}"]
         L.append("")
