@@ -32,7 +32,7 @@ from _golden import log_all_checks, make_asset_dir  # noqa: E402
 from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv  # noqa: E402
 
 T = "dws.dwb_cust_asset_d"
-EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
+EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": [], "ids": {}}
 
 
 @pytest.fixture(scope="module")
@@ -283,11 +283,15 @@ class TestJudge:
         hand = {"type": "check", "purpose": "手写进日志的记录", "sql": "…", "claim": "a = 1", "columns": ["a"],
                 "rows": [], "fields": []}
         broken = {"type": "profile", "rows": []}                                    # 手写坏的画像记录
-        de = ovc.judge(dossier, [good, undecidable, broken, hand])
+        entries = [good, undecidable, broken, hand]
+        de = ovc.judge(dossier, entries)
         assert de["checks"][0]["holds"] is True and de["checks"][0]["id"] == "C001"
         assert de["checks"][1]["holds"] is None and "判不了" in de["checks"][1]["note"]   # 列对不上：判不了，不是不成立
-        assert de["checks"][2]["id"] == "C003" and de["checks"][2]["holds"] is None      # 坏记录不拖垮整体
+        assert de["checks"][2]["id"] == "C004" and de["checks"][2]["holds"] is None      # 坏记录不拖垮整体（坏记录自己占一个号）
         assert [e["id"] for e in de["errors"]] == ["C003"] and "没有数据行" in de["errors"][0]["error"]
+        again = ovc.judge(dossier, list(reversed(entries)))                               # 编号按内容派生：换个顺序记，编号不变
+        by_key = {(c["purpose"], c["claim"]): c["id"] for c in again["checks"]}
+        assert [by_key[(c["purpose"], c["claim"])] for c in de["checks"]] == [c["id"] for c in de["checks"]]
         text = ovc.make_check(dossier, "行数", "…", ovc.parse_result_text("row_cnt\n400\n"), claim="row_cnt > 0")
         ovc.judge(dossier, [text])
         assert dossier["data_evidence"]["checks"][0]["holds"] is True            # 文本来的结果一样能判

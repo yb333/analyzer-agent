@@ -88,14 +88,14 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 as
    ```
 2. **再查你自己的疑问**：写 SQL，让结果返回数字，再写一句能判真假的主张（列名就是结果别名；多行结果按列汇总写 `max(n) < 100`、
    `sum(diff_cnt) = 0`，按行写 `all(cnt > 0)`）。
-   至少对粒度键做一笔唯一性检查——状态升到「已验证」就看它：
+   至少对粒度键做一笔唯一性检查——状态升到「已验证」就看它（确实没有唯一键的表：`row.unique_key` 写 false，
+   用一笔检查证明它重复，照样能到已验证）：
    ```bash
    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --kind 唯一性 --fields cust_id,data_date --claim "key_cnt = row_cnt" --purpose "每个客户每个日期一行吗" --sql "SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d)) AS key_cnt, (SELECT COUNT(*) FROM dws.dwb_cust_asset_d) AS row_cnt" --result-file r1.txt
    ```
    工具按结果把主张算成成立 / 不成立 / 判不了。其他常见写法：非空 `null_cnt = 0`、重算 `diff_cnt = 0`、取值 `v in ('个人', '企业')`、引用完整性 `orphan_cnt = 0`。
 3. **回头改说明书**：成立的检查，在对应信息的 evidence 里写它的编号、confirmation 改成 `data`；
-   不成立的，改说明书，或把矛盾写进 `conflicts`。粒度键被否证就改 `row.grain_fields`。
-   然后 `--stage check`、`--stage render`。
+   不成立的，改说明书（粒度键被否证就改 `row.grain_fields`），或把矛盾写进 `conflicts`；然后 `--stage check`、`--stage render`。
 
 最后向用户汇报：说明书路径、状态、一句话结论（这个资产是什么）、做了哪些检查、有哪些矛盾。
 用大白话，拿具体的列举例。

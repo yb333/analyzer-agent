@@ -99,22 +99,24 @@ def read_manifest(object_dir) -> list:
 
 
 def discover_asset_dirs(object_dir) -> tuple:
-    """认出对象目录下的资产目录：直接子文件夹里有 asset_manual.json（或至少有 /analyze 落下的知识草稿）的。
+    """认出对象目录下的资产目录：直接子文件夹里有 asset_manual.json 的——出了说明书才算一张表。
 
-    返回 (认出的资产目录, 没认出的子文件夹)。只看一层；对象目录自己的 _internal 不算。
+    返回 (认出的资产目录, 没认出的子文件夹, 只有草稿还没出说明书的子文件夹)。只看一层；对象目录自己的 _internal 不算。
     """
     root = Path(object_dir)
-    found, skipped = [], []
+    found, skipped, pending = [], [], []
     if not root.is_dir():
-        return found, skipped
+        return found, skipped, pending
     for d in sorted(root.iterdir(), key=lambda x: x.name):
         if not d.is_dir() or d.name == "_internal":
             continue
-        if (d / MANUAL_NAME).exists() or (d / DRAFT_RELPATH).exists():
+        if (d / MANUAL_NAME).exists():
             found.append(d)
+        elif (d / DRAFT_RELPATH).exists():
+            pending.append(d)
         else:
             skipped.append(d)
-    return found, skipped
+    return found, skipped, pending
 
 
 def looks_like_asset_dir(object_dir) -> bool:
@@ -123,7 +125,7 @@ def looks_like_asset_dir(object_dir) -> bool:
 
 
 def registered_assets(object_dir, discover: bool = False) -> tuple:
-    """这组表的资产目录：(dirs, mode, skipped)。
+    """这组表的资产目录：(dirs, mode, skipped)。出了说明书的子文件夹才算资产；只有草稿的不登记，单独提示先去出说明书。
 
     discover（prepare 且没带 --assets）时按"一个文件夹 = 一个对象"认：对象目录下的资产目录自动认出来并登记
     （以后再 prepare 会重新认一遍，新加进来的表也会带上）；之前是用 --assets 明确登记的，就按登记的来。
@@ -134,18 +136,29 @@ def registered_assets(object_dir, discover: bool = False) -> tuple:
     p = manifest_path_of(object_dir)
     if p.exists() and (_read_manifest(object_dir).get("mode") == "explicit"):
         return read_manifest(object_dir), "explicit", []
-    found, skipped = discover_asset_dirs(object_dir)
+    found, skipped, pending = discover_asset_dirs(object_dir)
     if not found:
         if p.exists():
             return read_manifest(object_dir), "auto", skipped
         if looks_like_asset_dir(object_dir):
             raise ManualError(f"{object_dir} 本身像是一个资产目录（里面有 {MANUAL_NAME}）——"
                               f"对象目录是放着几张表的资产目录的那一层文件夹；资产目录在别处时用 --assets 指定")
-        raise ManualError(f"{object_dir} 下没有认出任何资产目录：直接子文件夹里要有 {MANUAL_NAME}"
-                          f"（资产本体技能出的说明书），至少要有 /analyze 落下的 {DRAFT_RELPATH}。"
-                          f"资产目录在别处时用 --assets 逐个指定：run.py --object-dir {object_dir} --assets {{资产目录1}},…")
+        hint = "".join(f"\n    python {{dws-asset-ontology 技能目录}}/run.py --asset-dir {d}" for d in pending)
+        raise ManualError(f"{object_dir} 下没有认出任何出了说明书的资产目录：直接子文件夹里要有 {MANUAL_NAME}"
+                          f"（资产本体技能出的说明书）。" + (f"这几个只有 /analyze 的草稿、还没出说明书，先跑：{hint}" if pending
+                                                             else f"资产目录在别处时用 --assets 逐个指定："
+                                                                  f"run.py --object-dir {object_dir} --assets {{资产目录1}},…"))
     write_manifest(object_dir, found, mode="auto")
     return found, "auto", skipped
+
+
+def pending_asset_dirs(object_dir) -> list:
+    """对象目录下只有 /analyze 的草稿、还没出说明书的子文件夹——不算资产，但要提醒先去出说明书。"""
+    return discover_asset_dirs(object_dir)[2]
+
+
+def asset_skill_command(asset_dir) -> str:
+    return f"python {{dws-asset-ontology 技能目录}}/run.py --asset-dir {asset_dir}"
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -213,6 +226,7 @@ def asset_record(asset_dir, manual: dict) -> dict:
         "subject": str(row.get("subject") or ""), "one_sentence": str(row.get("one_sentence") or ""),
         "kind": str(row.get("kind") or ""), "grain": grain, "time_basis": str(row.get("time_basis") or ""),
         "update_frequency": str(row.get("update_frequency") or ""), "rows": manual.get("rows"),
+        "unique_key": _obj(manual.get("grain")).get("unique_key"),
         "table": str(facts.get("target_table") or ""), "write": str(facts.get("write") or ""),
         "partition_columns": [str(c) for c in _lst(facts.get("partition_columns"))],
         "pk": [str(c) for c in _lst(facts.get("pk"))],

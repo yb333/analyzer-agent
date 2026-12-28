@@ -33,7 +33,7 @@ import ontology_manual as om  # noqa: E402
 import ontology_view as ov  # noqa: E402
 from _golden import log_all_checks, make_asset_dir  # noqa: E402
 from _reference_manual import reference_manual  # noqa: E402
-from _sqlite_sim import make_db  # noqa: E402
+from _sqlite_sim import make_db, run_sql  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -243,6 +243,31 @@ class TestDataHonesty:
         result = om.check_manual(reference_manual(refuted, with_data=True), refuted)
         assert result["status"] == "draft" and result["grain"] == {"done": True, "holds": False, "check_id": "C001"}
 
+    def test_a_table_that_really_has_no_unique_key_can_still_be_verified(self, dossier, manual):
+        """实际物理资产确实有没有唯一键的：声明 row.unique_key=false，用一笔"确实重复"的检查证明，状态照样到已验证。"""
+        d = ov.load_dossier(make_asset_dir(), with_data=False)
+        con = make_db(dup=True)                                    # 主键在数据里重复
+        sql = ("SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d)) AS key_cnt, "
+               "(SELECT COUNT(*) FROM dws.dwb_cust_asset_d) AS row_cnt")
+        grain = [_fid(d, "cust_id"), _fid(d, "data_date")]
+        m = copy.deepcopy(manual)
+        m["row"]["unique_key"] = False
+        r = om.check_manual(m, d)                                  # 没查数据：提醒要用检查证明
+        assert r["status"] == "draft" and any("声明没有唯一键，就要用一笔检查证明" in x["message"] for x in r["reminders"])
+        ovc.judge(d, [ovc.make_check(d, "每个客户每个日期唯一吗", sql, [run_sql(con, sql)], fields=grain, claim="key_cnt = row_cnt")])
+        r = om.check_manual(m, d)                                  # 查了、但主张是"唯一"的方向（不成立）：提醒主张写反了
+        assert r["status"] == "draft" and any("主张写反了" in x["message"] for x in r["reminders"])
+        d2 = ov.load_dossier(make_asset_dir(), with_data=False)
+        ovc.judge(d2, [ovc.make_check(d2, "每个客户每个日期是否重复", sql, [run_sql(con, sql)], fields=grain, claim="key_cnt < row_cnt")])
+        r = om.check_manual(m, d2)                                 # 查了、主张是"确实重复"的方向（成立）：已验证
+        assert r["status"] == "verified" and not [x for x in r["reminders"] if x["where"] == "row.unique_key"]
+        full = om.materialize(m, d2)
+        assert full["grain"]["unique_key"] is False and full["grain"]["holds"] is True
+        assert "已验证：没有唯一键（C001）" in om.render_manual(m, d2) and "已验证：没有唯一键" in om.render_html(full)
+        m2 = copy.deepcopy(manual)                                 # 没声明就是原来的意思：工具只认主张的真假，说法由声明决定
+        md2 = om.render_manual(m2, d2)
+        assert om.check_manual(m2, d2)["status"] == "verified" and "成立（C001）" in md2 and "没有唯一键" not in md2
+
     def test_conflicts_need_evidence_but_never_block(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["conflicts"] = [{"kind": "逻辑与数据不符", "text": "x", "fields": ["F001"], "evidence": ["C005"]},
@@ -347,7 +372,7 @@ class TestRenderAndFormat:
                                           "purpose": "每个客户每个日期一行吗（粒度）", "claim": "key_cnt = row_cnt",
                                           "holds": True}
         assert full["draft_analysis_time"] == "2026-01-01 00:00:00"
-        assert full["grain"] == {"fields": ["cust_id", "data_date"], "holds": True, "check_id": "C001"}
+        assert full["grain"] == {"fields": ["cust_id", "data_date"], "holds": True, "check_id": "C001", "unique_key": None}
 
     def test_facts_are_this_assets_own_processing(self, checked):
         """加工事实只说这张表自己：目标表、来源表、加工里的关联——全部取自草稿，模型不写。"""

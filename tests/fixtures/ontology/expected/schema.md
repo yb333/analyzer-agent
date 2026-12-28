@@ -12,6 +12,7 @@
 | `row.subject` | 是 | 关于哪个业务对象 |
 | `row.kind` | 是 | 类型：object（对象当前态） / event（事件） / observation（观测） / unknown（未定（证据不足））；建议值，可自己写 |
 | `row.grain_fields` | 是 | 粒度键：哪几列唯一确定一行（字段编号） |
+| `row.unique_key` | 否 | 这张表有没有唯一键：确实没有唯一键（事件流水、允许重复的记录）就写 false——粒度键照样写，验证时用一笔检查证明它确实重复（如 key_cnt < row_cnt、dup_cnt > 0），成立照样到已验证；不写按有唯一键算 |
 | `row.time_basis` | 否 | 时间口径（快照还是流水、按什么时间） |
 | `row.update_frequency` | 否 | 更新频率 |
 | `row.evidence` | 否 | 依据：指向概要 / 列清单里的事实；数据验证过的写检查编号（如 C003） |

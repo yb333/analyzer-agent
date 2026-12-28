@@ -65,12 +65,17 @@ class TestTheObjectFolderIsTheObject:
 
     def test_asset_dirs_under_the_object_dir_are_discovered_and_registered(self, opp_dir, obj):
         (obj / "备注").mkdir()                                  # 不相干的子文件夹
-        found, skipped = ov.discover_asset_dirs(obj)
-        assert [d.name for d in found] == ASSETS and [d.name for d in skipped] == ["备注"]
-        assert [a["name"] for a in ov.load_assets(obj, discover=True)] == ASSETS
+        (obj / "DWB_ONLY_DRAFT_D" / "_internal").mkdir(parents=True)            # 只有 /analyze 的草稿、还没出说明书
+        (obj / "DWB_ONLY_DRAFT_D" / "_internal" / "knowledge_draft.json").write_text("{}", encoding="utf-8")
+        found, skipped, pending = ov.discover_asset_dirs(obj)
+        assert [d.name for d in found] == ASSETS and [d.name for d in skipped] == ["备注"] and [d.name for d in pending] == ["DWB_ONLY_DRAFT_D"]
+        assert [d.name for d in ov.pending_asset_dirs(obj)] == ["DWB_ONLY_DRAFT_D"] and "--asset-dir" in ov.asset_skill_command(pending[0])
+        assert [a["name"] for a in ov.load_assets(obj, discover=True)] == ASSETS       # 没出说明书的不算资产、不登记
         manifest = json.loads(ov.manifest_path_of(obj).read_text(encoding="utf-8"))
         assert manifest["mode"] == "auto" and [Path(d["dir"]).name for d in manifest["assets"]] == ASSETS
         assert ov.load_assets(obj)[0]["dir"] == str((obj / ASSETS[0]).resolve())     # 之后凭登记表，不再扫
+        (obj / "DWB_ONLY_DRAFT_D" / "asset_manual.json").write_text(json.dumps({"asset": "DWB_ONLY_DRAFT_D", "status": "draft"}), encoding="utf-8")
+        assert [a["name"] for a in ov.load_assets(obj, discover=True)] == sorted(ASSETS + ["DWB_ONLY_DRAFT_D"])   # 出了说明书才算
 
     def test_a_table_added_later_is_picked_up_by_the_next_prepare(self, opp_dir, obj):
         assert len(ov.load_assets(obj, discover=True)) == 5
@@ -95,7 +100,7 @@ class TestTheObjectFolderIsTheObject:
     def test_errors_say_what_to_do(self, opp_dir, tmp_path):
         empty = tmp_path / "empty"
         empty.mkdir()
-        with pytest.raises(ov.ManualError, match="没有认出任何资产目录.*--assets"):
+        with pytest.raises(ov.ManualError, match="没有认出任何出了说明书的资产目录.*--assets"):
             ov.load_assets(empty, discover=True)
         assert not ov.manifest_path_of(empty).exists()                                   # 认不出就不留登记
         with pytest.raises(ov.ManualError, match="本身像是一个资产目录"):
@@ -103,9 +108,9 @@ class TestTheObjectFolderIsTheObject:
         draft_only = tmp_path / "draft_only"
         (draft_only / "T1" / "_internal").mkdir(parents=True)
         (draft_only / "T1" / "_internal" / "knowledge_draft.json").write_text("{}", encoding="utf-8")
-        with pytest.raises(ov.ManualError, match="dws-asset-ontology 技能目录"):          # 认出来了，但没有说明书
+        with pytest.raises(ov.ManualError, match=r"(?s)还没出说明书，先跑.*dws-asset-ontology 技能目录.*--asset-dir.*T1"):   # 只有草稿：不算资产，告诉它先去出说明书
             ov.load_assets(draft_only, discover=True)
-        assert [Path(d).name for d in ov.read_manifest(draft_only)] == ["T1"]
+        assert not ov.manifest_path_of(draft_only).exists()                               # 没出说明书的不登记
 
     def test_broken_manual_is_an_arg_error(self, opp_dir, tmp_path):
         bad = tmp_path / "bad"

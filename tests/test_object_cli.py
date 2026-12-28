@@ -187,7 +187,7 @@ class TestEntryAndPreparation:
         empty = tmp_path / "empty"
         empty.mkdir()
         r = _at(empty)
-        assert r.returncode == 2 and "没有认出任何资产目录" in r.stderr and "--assets" in r.stderr
+        assert r.returncode == 2 and "没有认出任何出了说明书的资产目录" in r.stderr and "--assets" in r.stderr
         assert not (empty / "_internal").exists()
         r = _at(opp_dir / "DWB_OPP_INFO_D")                       # 误指到一张表的资产目录
         assert r.returncode == 2 and "本身像是一个资产目录" in r.stderr

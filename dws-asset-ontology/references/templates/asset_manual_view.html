@@ -237,7 +237,7 @@ function renderOverview() {
 
 // ── 一行是什么 ──
 function renderRow() {
-  const gv = GRAIN.holds === true ? `${badge('唯一性成立', 't-green')} <span class="mute small mono">${esc(GRAIN.check_id || '')}</span>`
+  const gv = GRAIN.holds === true ? `${badge(GRAIN.unique_key === false ? '已验证：没有唯一键' : '唯一性成立', 't-green')} <span class="mute small mono">${esc(GRAIN.check_id || '')}</span>`
     : GRAIN.holds === false ? `${badge('唯一性不成立', 't-red')} <span class="mute small mono">${esc(GRAIN.check_id || '')}</span>` : badge('还没用数据验证', 't-gray');
   const keyCols = arr(ROW.grain_fields).map(nameOf).filter(Boolean).map((n) => `<span class="chip mono">${esc(n)}</span>`).join('');
   $('p-row').innerHTML = `
@@ -361,7 +361,9 @@ function renderChecks() {
   const const_ = COLS.filter((c) => obj(c.data).distinct != null && obj(c.data).distinct <= 1 && obj(c.data).notnull > 0).map((c) => c.name);
   const uniq = COLS.filter((c) => M.rows != null && obj(c.data).distinct === M.rows).map((c) => c.name);
   const list = (a) => (a.length ? `<span class="mono small">${esc(a.join(', '))}</span>` : '<span class="mute small">无</span>');
-  const grainLine = GRAIN.holds === true ? `粒度键（${esc(namesOf(ROW.grain_fields))}）唯一性：成立 ${esc(GRAIN.check_id || '')}`
+  const grainLine = GRAIN.holds === true ? (GRAIN.unique_key === false
+    ? `粒度键（${esc(namesOf(ROW.grain_fields))}）：已验证没有唯一键 ${esc(GRAIN.check_id || '')}`
+    : `粒度键（${esc(namesOf(ROW.grain_fields))}）唯一性：成立 ${esc(GRAIN.check_id || '')}`)
     : GRAIN.holds === false ? `粒度键（${esc(namesOf(ROW.grain_fields))}）唯一性：不成立 ${esc(GRAIN.check_id || '')}` : '粒度键唯一性：还没用数据验证';
   $('p-checks').innerHTML = `
     <div class="card"><h2>检查记录 <span class="hint">模型写 SQL、写主张，工具按结果算真假</span></h2>

@@ -146,8 +146,16 @@ def stage_prepare(args) -> None:
     print(f"对象目录: {args.object_dir}")
     print(("认出" if mode == "auto" else "登记") + f" {len(assets)} 个资产目录（都是这个对象的表）："
           + "、".join(a["name"] for a in assets))
+    drafts = [a["name"] for a in assets if a.get("status") != "verified"]
+    print(f"资产说明书：已验证 {len(assets) - len(drafts)} 张" + (f"，还没验证 {len(drafts)} 张（{'、'.join(drafts)}）——"
+          "对象模型要到「已验证」，至少主数据源的说明书得先验证" if drafts else ""))
     if skipped:
         print(f"没当作资产目录的子文件夹：{'、'.join(d.name for d in skipped)}（里面没有 {ov.MANUAL_NAME}，没当作这个对象的表）")
+    pending = ov.pending_asset_dirs(args.object_dir) if mode == "auto" else []
+    if pending:
+        print(f"还没出说明书的子文件夹（只有 /analyze 的草稿，没登记为这个对象的表）：{'、'.join(d.name for d in pending)}——先跑资产本体技能：")
+        for d in pending:
+            print(f"    {ov.asset_skill_command(d)}")
     text = ov.render_facts(facts)
     (work / "facts.md").write_text(text, encoding="utf-8")
     sk_path = om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")

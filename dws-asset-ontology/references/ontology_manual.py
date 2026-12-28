@@ -67,6 +67,8 @@ SPEC = [
     ("row.kind", "str", True,
      "类型：" + " / ".join(f"{k}（{v}）" for k, v in ROW_KIND_LABELS.items()) + "；建议值，可自己写"),
     ("row.grain_fields", "str[]", True, "粒度键：哪几列唯一确定一行（字段编号）"),
+    ("row.unique_key", "bool", False, "这张表有没有唯一键：确实没有唯一键（事件流水、允许重复的记录）就写 false——粒度键照样写，"
+                                      "验证时用一笔检查证明它确实重复（如 key_cnt < row_cnt、dup_cnt > 0），成立照样到已验证；不写按有唯一键算"),
     ("row.time_basis", "str", False, "时间口径（快照还是流水、按什么时间）"),
     ("row.update_frequency", "str", False, "更新频率"),
     ("row.evidence", "str[]", False, "依据：指向概要 / 列清单里的事实；数据验证过的写检查编号（如 C003）"),
@@ -105,7 +107,7 @@ ITEMS = {
 }
 # 没写就算缺口的必填项（其余必填项没写只提醒）
 CORE = ("row.one_sentence", "row.subject", "row.kind", "row.grain_fields", "catalog.groups")
-_TYPE_LABEL = {"str": "字符串", "str[]": "字符串数组", "obj": "对象", "obj[]": "对象数组"}
+_TYPE_LABEL = {"str": "字符串", "str[]": "字符串数组", "obj": "对象", "obj[]": "对象数组", "bool": "布尔（true / false）"}
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -144,7 +146,7 @@ def manual_skeleton(dossier: dict) -> dict:
     sk = {"schema_version": MANUAL_SCHEMA_VERSION, "asset": dossier["asset"]["name"]}
     for path, kind, _req, _doc in SPEC[2:]:
         parent, key = _locate(sk, path, create=True)
-        parent[key] = [] if kind in ("str[]", "obj[]") else {} if kind == "obj" else ""
+        parent[key] = [] if kind in ("str[]", "obj[]") else {} if kind == "obj" else None if kind == "bool" else ""
     return sk
 
 
@@ -266,7 +268,7 @@ def check_manual(manual, dossier: dict) -> dict:
                 (gap if path in CORE else remind)(path, f"{path} 没写")
             continue          # catalog.groups 为空由下面的「列要全」报缺口，不重复报
         ok = {"str": isinstance(v, str), "str[]": isinstance(v, list),
-              "obj": isinstance(v, dict), "obj[]": isinstance(v, list)}[kind]
+              "obj": isinstance(v, dict), "obj[]": isinstance(v, list), "bool": isinstance(v, bool)}[kind]
         if not ok:
             remind(path, f"{path} 应为{_TYPE_LABEL[kind]}，现在是 {type(v).__name__}，按空的读")
     if manual.get("schema_version") != MANUAL_SCHEMA_VERSION:
@@ -422,6 +424,13 @@ def check_manual(manual, dossier: dict) -> dict:
               + ("…" if len(no_evidence) > 12 else ""))
 
     gs = grain_status(dossier, grain)
+    if _obj(manual.get("row")).get("unique_key") is False:       # 声明没有唯一键：也要用数据证明，证明的是"确实重复"
+        if not gs["done"]:
+            remind("row.unique_key", "声明没有唯一键，就要用一笔检查证明：对着粒度键这几列查重复（如 key_cnt < row_cnt、dup_cnt > 0），"
+                                     "成立才算验证过")
+        elif gs["holds"] is False:
+            remind("row.unique_key", f"声明没有唯一键，但检查 {gs['check_id']} 不成立——要么这几列其实唯一，"
+                                     "要么主张写反了（要写成「确实重复」的方向）")
     status = "verified" if (not gaps and gs["holds"] is True) else "draft"
     return {"gaps": gaps, "reminders": reminders, "status": status, "grain": gs}
 
@@ -520,8 +529,10 @@ def materialize(manual: dict, dossier: dict) -> dict:
     result = check_manual(manual, dossier)
     out = dict(manual)
     out["catalog"] = {"groups": groups, "columns": columns}
+    uk = _obj(manual.get("row")).get("unique_key")
     out["grain"] = {"fields": [_name(dossier, i) for i in _list(_obj(manual.get("row")).get("grain_fields")) if i in by],
-                    "holds": result["grain"]["holds"], "check_id": result["grain"]["check_id"]}
+                    "holds": result["grain"]["holds"], "check_id": result["grain"]["check_id"],
+                    "unique_key": uk if isinstance(uk, bool) else None}
     out["draft_analysis_time"] = dossier.get("provenance", {}).get("analysis_time", "")
     out["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     out["status"] = result["status"]
@@ -590,8 +601,9 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
             L += [f"- {_cell(r['where'])}：{_cell(_short(r['message']))}" for r in reminders]
         L.append("")
     L += ["## 一句话", str(row.get("one_sentence") or ""), ""]
-    grain_verdict = {True: f"成立（{gs['check_id']}）", False: f"不成立（{gs['check_id']}）",
-                     None: "未验证"}[gs["holds"]]
+    no_key = _obj(full.get("grain")).get("unique_key") is False
+    grain_verdict = {True: f"已验证：没有唯一键（{gs['check_id']}）" if no_key else f"成立（{gs['check_id']}）",
+                     False: f"不成立（{gs['check_id']}）", None: "未验证"}[gs["holds"]]
     L += ["## 一行是什么",
           f"- 类型：**{ROW_KIND_LABELS.get(row.get('kind'), row.get('kind') or '未写')}**"
           f"｜关于：{row.get('subject') or '未写'}",

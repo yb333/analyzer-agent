@@ -150,6 +150,21 @@ class TestWhereATableSits:
         assert {s["asset"]: s["node"] for s in om.enrich_sources(model, facts)}["DWB_OPP_PLAN_NODE_D"] == "机会点"
 
 
+class TestUpstreamGate:
+    def test_a_draft_manual_upstream_is_a_reminder_and_shows_at_prepare(self, built):
+        """对象级对上游有门槛：说明书写得再好，站着的表没验证就要提醒（只提醒不拦；主数据源没验证时状态本来就到不了已验证）。"""
+        facts = copy.deepcopy(built["facts"])
+        next(a for a in facts["assets"] if a["name"] == "DIM_CUSTOMER")["status"] = "draft"
+        res = om.check_model(built["model"], facts, built["evidence"])
+        assert res["status"] == "verified" and res["gaps"] == []                 # 关联对象的说明书没验证：只提醒，不影响状态
+        assert any("DIM_CUSTOMER 的资产说明书还没验证（draft）" in r["message"] for r in res["reminders"])
+        next(a for a in facts["assets"] if a["name"] == "DWB_OPP_INFO_D")["status"] = "draft"
+        res = om.check_model(built["model"], facts, built["evidence"])
+        assert res["status"] == "draft"                                           # 主数据源的说明书没验证：状态到不了已验证
+        assert any("DWB_OPP_INFO_D 的资产说明书还没验证" in r["message"] for r in res["reminders"])
+        assert not [r for r in om.check_model(built["model"], built["facts"], built["evidence"])["reminders"] if "资产说明书还没验证" in r["message"]]
+
+
 class TestDataHonesty:
     def test_static_model_is_a_draft_with_four_unverified_relations(self, built):
         r = om.check_model(built["static"], built["facts"], None)

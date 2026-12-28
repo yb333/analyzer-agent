@@ -495,6 +495,12 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
     if not groups and not prop_items:
         remind("properties", "属性没写成「组（name + items）」或属性列表，读不到")
 
+    # ── 上游的门槛：每张表的资产说明书验证了没有（只提醒；主数据源没验证时状态本来就到不了已验证）──
+    for name, a in assets.items():
+        if a.get("status") != "verified":
+            remind("sources", f"表 {name} 的资产说明书还没验证（{a.get('status') or '草稿'}）——先回到资产本体技能把它验证到已验证，"
+                              "对象模型里的判断才能站在它上面")
+
     # ── 数据映射：每张表都有角色 ──
     covered = {str(s.get("asset") or "").strip() for s in sources}
     lost = [a for a in assets if a not in covered]
@@ -590,7 +596,7 @@ def enrich_sources(model: dict, facts: dict, object_dir="") -> list:
         s = _obj(roles.get(a["name"]))
         w = where_.get(a["name"], {"node": "", "node_role": "", "attach_key": []})
         anchor = [key] if key and key in {c["name"].lower() for c in a["columns"]} else []
-        unique = bool(anchor) and all(c in [g.lower() for g in a["grain"]] for c in anchor) and \
+        unique = bool(anchor) and a.get("unique_key") is not False and all(c in [g.lower() for g in a["grain"]] for c in anchor) and \
             {g.lower() for g in a["grain"]} - set(anchor) <= {c.lower() for c in a["partition_columns"]}
         html = Path(a["dir"]) / "asset_manual.html"
         link = ""

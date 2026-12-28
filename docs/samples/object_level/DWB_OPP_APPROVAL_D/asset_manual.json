@@ -538,7 +538,8 @@
       "data_date"
     ],
     "holds": true,
-    "check_id": "C001"
+    "check_id": "C001",
+    "unique_key": null
   },
   "draft_analysis_time": "2026-01-01 00:00:00",
   "generated_at": "2026-12-28 10:00:00",

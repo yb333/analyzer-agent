@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import io
 import json
 import operator
@@ -508,19 +509,41 @@ def _fact(v, numeric: bool):
     return v
 
 
-def judge(dossier: dict, entries: list) -> dict:
+def fingerprint(entry: dict, prefix: str = "") -> str:
+    """一笔检查的内容指纹：类型、目的、SQL、主张（空白归一）。同一笔检查不管记几次、排在第几位，指纹都一样。"""
+    text = prefix + "|".join(" ".join(str(entry.get(k) or "").split()) for k in ("check_kind", "purpose", "sql", "claim"))
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _id_factory(ids: dict, letter: str):
+    """编号按内容派生：见过的指纹沿用原编号；新指纹取当前最大号 +1——删掉的检查编号不复用，模型引用的编号不会错位。"""
+    counter = [max([int(v[1:]) for v in ids.values() if re.fullmatch(letter + r"\d{3,}", str(v))] or [0])]
+
+    def get(entry: dict, prefix: str = "") -> str:
+        fp = fingerprint(entry, prefix)
+        if fp not in ids:
+            counter[0] += 1
+            ids[fp] = f"{letter}{counter[0]:03d}"
+        return ids[fp]
+    return get
+def judge(dossier: dict, entries: list, known: dict = None) -> dict:
     """按记录整体重算 → dossier["data_evidence"]（可重复执行；只认最近一次画像）。
 
     data_evidence = {
       checks:  [{id: C001, check_kind, fields, purpose, sql, claim, columns, rows, holds, note}],
       profile: {rows, columns_profiled, logged_at} | None,
       fields:  {Fxxx: {notnull, distinct, min, max, null_rate}}（来自画像）,
-      errors:  [{id, error}]
+      errors:  [{id, error}],
+      ids:     {内容指纹: 编号}（编号按内容派生，见 _id_factory；删掉的检查编号不复用）
     }
+    同一笔检查在记录里出现多次，只留最近的一次、编号不变。
     """
-    de = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
+    known = dict(known if known is not None else (dossier.get("data_evidence") or {}).get("ids") or {})
+    de = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": [], "ids": known}
+    cid = _id_factory(known, "C")
+    by_fp = {}
     kinds = {f["id"]: f.get("type_kind") for f in dossier.get("fields") or []}
-    for n, e in enumerate(entries, 1):
+    for e in entries:
         error = ""
         try:
             if e.get("type") == "profile":
@@ -540,7 +563,7 @@ def judge(dossier: dict, entries: list) -> dict:
                 de["profile"] = {"rows": rows, "columns_profiled": picked, "logged_at": e.get("logged_at", "")}
                 de["rows"] = rows
                 continue
-            entry = {"id": f"C{len(de['checks']) + 1:03d}", **{k: e.get(k) for k in
+            entry = {"id": cid(e), **{k: e.get(k) for k in
                     ("check_kind", "fields", "purpose", "scope", "sql", "claim", "columns", "rows",
                      "note", "logged_at")}}
             entry["fields"] = list(entry["fields"] or [])
@@ -549,13 +572,14 @@ def judge(dossier: dict, entries: list) -> dict:
             if entry["claim"] and entry["holds"] is None and not entry["note"]:
                 entry["note"] = "结果为空，判不了" if not entry["rows"] else \
                 "主张算不动（列名对不上、单元是空值、或数与字符串比较），判不了"
-            de["checks"].append(entry)
+            by_fp[fingerprint(entry)] = entry
         except CheckError as ex:      # 单条坏记录不拖垮整体
             error = str(ex)
         except Exception as ex:
             error = f"{type(ex).__name__}: {ex}"
         if error:
-            de["errors"].append({"id": f"C{len(de['checks']) + 1:03d}", "error": error})
+            de["errors"].append({"id": cid(e if isinstance(e, dict) else {}, "error"), "error": error})
+    de["checks"] = list(by_fp.values())
     rows = de.get("rows")
     if rows:
         for fe in de["fields"].values():

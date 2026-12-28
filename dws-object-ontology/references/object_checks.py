@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import io
 import json
 import operator
@@ -468,13 +469,33 @@ def _int(v):
     return int(n) if n is not None and n.is_integer() else (n if n is not None else None)
 
 
-def judge(entries: list) -> dict:
-    """重算全部记录 → 证据。检查按记录顺序编号 O001…；坏记录隔离进 errors，不影响其余。"""
-    checks, profile, errors = [], None, []
+def fingerprint(entry: dict, prefix: str = "") -> str:
+    """一笔检查的内容指纹：类型、目的、SQL、主张（空白归一）。同一笔检查不管记几次、排在第几位，指纹都一样。"""
+    text = prefix + "|".join(" ".join(str(entry.get(k) or "").split()) for k in ("check_kind", "purpose", "sql", "claim"))
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _id_factory(ids: dict, letter: str):
+    """编号按内容派生：见过的指纹沿用原编号；新指纹取当前最大号 +1——删掉的检查编号不复用，模型引用的编号不会错位。"""
+    counter = [max([int(v[1:]) for v in ids.values() if re.fullmatch(letter + r"\d{3,}", str(v))] or [0])]
+
+    def get(entry: dict, prefix: str = "") -> str:
+        fp = fingerprint(entry, prefix)
+        if fp not in ids:
+            counter[0] += 1
+            ids[fp] = f"{letter}{counter[0]:03d}"
+        return ids[fp]
+    return get
+def judge(entries: list, known: dict = None) -> dict:
+    """重算全部记录 → 证据。检查编号按内容派生（见 _id_factory；编号表 ids 跟着证据文件保存）；坏记录隔离进 errors，不影响其余。
+
+    同一笔检查在记录里出现多次（比如重跑又记了一笔），只留最近的一次、编号不变。
+    """
+    ids, checks, profile, errors, by_fp = dict(known or {}), [], None, [], {}
+    cid = _id_factory(ids, "O")
     for e in entries:
-        cid = f"O{len(checks) + 1:03d}"
         if not isinstance(e, dict):
-            errors.append({"id": cid, "error": "记录不是 JSON 对象"})
+            errors.append({"id": cid({"purpose": str(e)[:80]}, "error") if isinstance(e, str) else "", "error": "记录不是 JSON 对象"})
             continue
         if e.get("type") == "profile":
             try:
@@ -486,23 +507,25 @@ def judge(entries: list) -> dict:
                 if not profile["rows"]:
                     raise CheckError("画像结果为空：没有解析到任何数据行")
             except CheckError as ex:
-                errors.append({"id": cid, "error": str(ex)})
+                errors.append({"id": cid(e, "profile"), "error": str(ex)})
             continue
         if e.get("type") != "check":
-            errors.append({"id": cid, "error": "认不出类型的记录"})
+            errors.append({"id": cid(e, "unknown"), "error": "认不出类型的记录"})
             continue
         try:
             holds = evaluate_claim(e.get("claim", ""), {"columns": e.get("columns") or [], "rows": e.get("rows") or []}) \
                 if e.get("claim") else None
         except CheckError as ex:
-            errors.append({"id": cid, "error": str(ex)})
+            errors.append({"id": cid(e), "error": str(ex)})
             continue
-        checks.append({"id": cid, "kind": e.get("check_kind", ""), "assets": list(e.get("assets") or []),
-                       "purpose": e.get("purpose", ""), "scope": e.get("scope", ""), "sql": e.get("sql", ""),
-                       "claim": e.get("claim", ""), "columns": list(e.get("columns") or []),
-                       "rows": list(e.get("rows") or []), "holds": holds, "note": e.get("note", ""),
-                       "logged_at": e.get("logged_at", "")})
-    return {"checks": checks, "profile": profile, "errors": errors}
+        check_id = cid(e)
+        by_fp[fingerprint(e)] = {"id": check_id, "kind": e.get("check_kind", ""), "assets": list(e.get("assets") or []),
+                                 "purpose": e.get("purpose", ""), "scope": e.get("scope", ""), "sql": e.get("sql", ""),
+                                 "claim": e.get("claim", ""), "columns": list(e.get("columns") or []),
+                                 "rows": list(e.get("rows") or []), "holds": holds, "note": e.get("note", ""),
+                                 "logged_at": e.get("logged_at", "")}
+    checks = list(by_fp.values())
+    return {"checks": checks, "profile": profile, "errors": errors, "ids": ids}
 
 
 def check_map(evidence: dict) -> dict:

@@ -117,7 +117,14 @@ class TestLogAndJudge:
         ev = oc.judge([good, none, bad, {"type": "weird"}, "junk"])
         assert [(c["id"], c["holds"]) for c in ev["checks"]] == [("O001", True), ("O002", None)]
         assert ev["checks"][0]["assets"] == ["DWB_OPP_PLAN_D", "DWB_OPP_INFO_D"] and ev["checks"][0]["kind"] == "引用完整性"
-        assert [e["id"] for e in ev["errors"]] == ["O003", "O003", "O003"] and "只能写列名" in ev["errors"][0]["error"]
+        assert [e["id"] for e in ev["errors"]] == ["O003", "O004", "O005"] and "只能写列名" in ev["errors"][0]["error"]   # 坏记录各占一个号
+        # 编号按内容派生：重跑、换顺序、中间删一笔，同一笔检查的编号都不变；删掉的编号不复用
+        ev2 = oc.judge([none, bad, good], ev["ids"])
+        assert [(c["purpose"], c["id"]) for c in ev2["checks"]] == [("平均每个机会点几个方案", "O002"), ("每个方案都能关联到机会点", "O001")]
+        ev3 = oc.judge([good, {"type": "check", "purpose": "新的一笔", "sql": "SELECT 2", "claim": "", "columns": ["a"], "rows": [["1"]]}], ev2["ids"])
+        assert [c["id"] for c in ev3["checks"]] == ["O001", "O006"]                        # O002–O005 不复用
+        ev4 = oc.judge([good, good], ev3["ids"])
+        assert [c["id"] for c in ev4["checks"]] == ["O001"]                               # 同一笔记了两次只留一次
         with pytest.raises(oc.CheckError, match="只能写列名"):       # 写法认不出的主张在记账时就拒
             oc.make_check("x", "SELECT 1", [{"columns": ["a"], "rows": [["1"]]}], claim="a.__class__")
 
