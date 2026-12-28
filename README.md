@@ -68,7 +68,7 @@ git pull
 | 需求 SPEC 导出 | `/export-spec` | 术加制品 → 需求SPEC.xlsx：数据源/表关联/需求字段自动填，业务背景人工位留给人补 |
 | 资产事实包导出 | `/export-facts` | 存量资产 → asset_facts.json 纯物理事实包（给 design-dev-agent 优化场景当输入） |
 | 资产说明书（语义视角） | **另一个技能** `dws-asset-ontology`：`run.py --asset-dir {资产目录}` | 回答"这个资产是什么"：读 /analyze 落下的知识草稿（没有就先调 /analyze），模型做分析、自己查数据，出 `asset_manual.md` / `.html` |
-| 对象语义模型（对象视角） | **第三个技能** `dws-object-ontology`：`run.py --object-dir {对象目录} --assets {资产目录1},…` | 回答"一组表描述的对象是什么、表和表怎么连"：读各表的资产说明书（没有就先跑资产本体技能），模型做分析、自己查数据，出 `object_model.md` |
+| 对象语义模型（对象视角） | **第三个技能** `dws-object-ontology`：`run.py --object-dir {对象目录}` | 回答"一组表描述的对象是什么、表和表怎么连"：对象目录是放着这几张表的资产目录的文件夹，只指定它；读各表的资产说明书（没有就先跑资产本体技能），模型做分析、自己查数据，出 `object_model.md` |
 
 ---
 
@@ -230,10 +230,17 @@ python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render      
 是它的组成部分，审批单是它的来源，客户是它的关联对象——"想看某个客户提供的机会点方案"要走的路径，
 提问时从这些关系里现算（本层只存关系，不存路径）。
 
-这是**第三个技能**：仓库里的 `dws-object-ontology/` 目录。三层各读各的，上层只读下层的交付物：
+这是**第三个技能**：仓库里的 `dws-object-ontology/` 目录。三层各读各的，上层只读下层的交付物。**对象级在资产级的
+上一层**：一个文件夹 = 一个对象——放着这几张表的资产目录的那个文件夹就是**对象目录**，只需指定它，技能认出下面的
+资产目录，对象语义模型出在这里、和资产目录同级：
 
 ```
-{资产目录}/asset_manual.json ──(dws-object-ontology：run.py --object-dir …)──> {对象目录}/object_model.md + .json + .html
+机会点/                        ← 对象目录：只需指定它
+├── DWB_OPP_INFO_D/            ← 资产目录（/analyze 的输出目录，asset_manual.md|json|html 都在里面）
+├── DWB_OPP_PLAN_D/
+├── …
+├── object_model.md|json|html  ← 对象语义模型，与资产目录同级
+└── _internal/object/          ← 过程件
 ```
 
 **层级有先后**：资产级一次只看一张表，不知道表和表的关系（说明书里不记）；资产之间的关系在对象级才找。
@@ -249,13 +256,14 @@ python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render      
   模型随时能出，缺口和提醒写在抬头。
 
 ```
-python dws-object-ontology/run.py --object-dir output/机会点 --assets output/DWB_OPP_INFO_D,output/DWB_OPP_PLAN_D,…   # 登记 + 准备
+python dws-object-ontology/run.py --object-dir output/机会点                 # 认出下面的资产目录并登记 + 准备；以后每条命令只带 --object-dir
 python dws-object-ontology/run.py --object-dir output/机会点 --stage log --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.txt
-python dws-object-ontology/run.py --object-dir output/机会点 --stage render          # 出 object_model.md / .json / .html
+python dws-object-ontology/run.py --object-dir output/机会点 --stage render   # 出 object_model.md / .json / .html
 ```
 
-样例（合成资产）：`docs/samples/object_level/`——`object_model.html` 是给人看的视图（关系图 + 六页），
-`assets/` 下是五张表各自的资产说明书。三步流程、分工写在 `dws-object-ontology/SKILL.md`；
+资产目录散在别处、不在同一个文件夹下时，用 `--assets {资产目录1},{资产目录2},…` 逐个指定。
+样例（合成资产）：`docs/samples/object_level/` 本身就是一个对象目录——`object_model.html` 是给人看的视图
+（关系图 + 六页），五张表的资产目录是它的直接子文件夹。三步流程、分工写在 `dws-object-ontology/SKILL.md`；
 模型的结构用 `--stage schema` 看。
 
 ---

@@ -54,32 +54,98 @@ def manifest_path_of(object_dir) -> Path:
 
 
 # ═══════════════════════════════════════════════════════════════
-# 登记：这组表是哪几个资产目录
+# 对象目录与登记：对象级在资产级的上一层
+#     {对象目录}/                      对象语义模型放这里（object_model.md|json|html，过程件在 _internal/object/）
+#     ├── {资产目录A}/                 资产目录是它的直接子文件夹（/analyze 的输出目录，里面有 asset_manual.json）
+#     ├── {资产目录B}/                 资产的全部产出都在资产目录里面
+#     └── …
+# 只指定对象目录：下面的资产目录自动认出来。资产目录散在别处时才用 --assets 逐个指定。
 # ═══════════════════════════════════════════════════════════════
 
-def write_manifest(object_dir, dirs) -> Path:
-    """登记这组表。只记目录的绝对路径；表名以各表说明书里的 asset 为准。"""
+DRAFT_RELPATH = Path("_internal") / "knowledge_draft.json"
+
+
+def write_manifest(object_dir, dirs, mode: str = "explicit") -> Path:
+    """登记这组表。mode：auto（从对象目录下认出来的）/ explicit（--assets 指定的）；目录记绝对路径，表名以说明书为准。"""
     p = manifest_path_of(object_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"schema_version": MANIFEST_VERSION,
+    p.write_text(json.dumps({"schema_version": MANIFEST_VERSION, "mode": mode,
                              "assets": [{"dir": str(Path(d).resolve())} for d in dirs]},
                             ensure_ascii=False, indent=2), encoding="utf-8")
     return p
 
 
-def read_manifest(object_dir) -> list:
+def _read_manifest(object_dir) -> dict:
     p = manifest_path_of(object_dir)
     if not p.exists():
-        raise ManualError(f"{object_dir} 还没有登记这组表——第一次带上 --assets："
-                          f"run.py --object-dir {object_dir} --assets {{资产目录1}},{{资产目录2}},…")
+        raise ManualError(f"{object_dir} 还没有登记这组表——先跑一次不带 --assets 的 prepare："
+                          f"run.py --object-dir {object_dir}（自动认出下面的资产目录）；"
+                          f"资产目录不在这个文件夹下时，带 --assets {{资产目录1}},…")
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
         raise ManualError(f"{p} 不是合法 JSON：{e}") from None
+    if not isinstance(data, dict):
+        raise ManualError(f"{p} 的最外层必须是 JSON 对象")
+    return data
+
+
+def read_manifest(object_dir) -> list:
+    data = _read_manifest(object_dir)
     dirs = [Path(a["dir"]) for a in (data.get("assets") or []) if isinstance(a, dict) and a.get("dir")]
     if not dirs:
-        raise ManualError(f"{p} 里没有登记任何资产目录")
+        raise ManualError(f"{manifest_path_of(object_dir)} 里没有登记任何资产目录")
     return dirs
+
+
+def discover_asset_dirs(object_dir) -> tuple:
+    """认出对象目录下的资产目录：直接子文件夹里有 asset_manual.json（或至少有 /analyze 落下的知识草稿）的。
+
+    返回 (认出的资产目录, 没认出的子文件夹)。只看一层；对象目录自己的 _internal 不算。
+    """
+    root = Path(object_dir)
+    found, skipped = [], []
+    if not root.is_dir():
+        return found, skipped
+    for d in sorted(root.iterdir(), key=lambda x: x.name):
+        if not d.is_dir() or d.name == "_internal":
+            continue
+        if (d / MANUAL_NAME).exists() or (d / DRAFT_RELPATH).exists():
+            found.append(d)
+        else:
+            skipped.append(d)
+    return found, skipped
+
+
+def looks_like_asset_dir(object_dir) -> bool:
+    d = Path(object_dir)
+    return (d / MANUAL_NAME).exists() or (d / DRAFT_RELPATH).exists()
+
+
+def registered_assets(object_dir, discover: bool = False) -> tuple:
+    """这组表的资产目录：(dirs, mode, skipped)。
+
+    discover（prepare 且没带 --assets）时按"一个文件夹 = 一个对象"认：对象目录下的资产目录自动认出来并登记
+    （以后再 prepare 会重新认一遍，新加进来的表也会带上）；之前是用 --assets 明确登记的，就按登记的来。
+    其余情况一律凭登记表。
+    """
+    if not discover:
+        return read_manifest(object_dir), (_read_manifest(object_dir).get("mode") or "explicit"), []
+    p = manifest_path_of(object_dir)
+    if p.exists() and (_read_manifest(object_dir).get("mode") == "explicit"):
+        return read_manifest(object_dir), "explicit", []
+    found, skipped = discover_asset_dirs(object_dir)
+    if not found:
+        if p.exists():
+            return read_manifest(object_dir), "auto", skipped
+        if looks_like_asset_dir(object_dir):
+            raise ManualError(f"{object_dir} 本身像是一个资产目录（里面有 {MANUAL_NAME}）——"
+                              f"对象目录是放着几张表的资产目录的那一层文件夹；资产目录在别处时用 --assets 指定")
+        raise ManualError(f"{object_dir} 下没有认出任何资产目录：直接子文件夹里要有 {MANUAL_NAME}"
+                          f"（资产本体技能出的说明书），至少要有 /analyze 落下的 {DRAFT_RELPATH}。"
+                          f"资产目录在别处时用 --assets 逐个指定：run.py --object-dir {object_dir} --assets {{资产目录1}},…")
+    write_manifest(object_dir, found, mode="auto")
+    return found, "auto", skipped
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -169,21 +235,30 @@ def asset_record(asset_dir, manual: dict) -> dict:
     }
 
 
-def load_assets(object_dir, dirs=None) -> list:
-    """按登记表读各表的说明书。dirs 给了就先登记；哪张表没有说明书是参数错误（ManualError）。"""
+def load_registered(object_dir, dirs=None, discover: bool = False) -> tuple:
+    """这组表的说明书 + 登记方式。返回 (资产记录列表, mode, 没认出的子文件夹)。
+
+    dirs 给了就先登记（--assets）；没给就按登记表；discover 时按"一个文件夹 = 一个对象"重新认（见 registered_assets）。
+    哪张表没有说明书抛 ManualError。
+    """
     if dirs:
-        dirs = list(dirs)
-        write_manifest(object_dir, dirs)
+        dirs, mode, skipped = list(dirs), "explicit", []
+        write_manifest(object_dir, dirs, mode="explicit")
     else:
-        dirs = read_manifest(object_dir)
-    out, seen = [], set()
+        dirs, mode, skipped = registered_assets(object_dir, discover=discover)
+    seen, out = set(), []
     for d in dirs:
         key = str(Path(d).resolve())
         if key in seen:
             continue
         seen.add(key)
         out.append(asset_record(d, load_manual(d)))
-    return out
+    return out, mode, skipped
+
+
+def load_assets(object_dir, dirs=None, discover: bool = False) -> list:
+    """只要资产记录列表的简写（夹具与测试用）。"""
+    return load_registered(object_dir, dirs=dirs, discover=discover)[0]
 
 
 # ═══════════════════════════════════════════════════════════════

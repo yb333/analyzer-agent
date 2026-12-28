@@ -8,8 +8,8 @@
     记模型做的数据检查：模型写一句主张，工具按结果算真假
 
 用法:
-    python run.py --object-dir {对象目录} --assets {资产目录1},{资产目录2},…   # 第一次：登记这组表 + 准备
-    python run.py --object-dir {对象目录}                                  # 准备：跨表事实 + 空骨架 + 关联列画像脚本
+    python run.py --object-dir {对象目录}                                  # 准备：认出下面的资产目录并登记 + 跨表事实 + 空骨架 + 画像脚本
+    python run.py --object-dir {对象目录} --assets {资产目录1},{资产目录2},…   # 资产目录不在对象目录下时，逐个指定（登记 + 准备）
     python run.py --object-dir {对象目录} --stage inspect --asset 表名 | --column 列名 | --search 关键字
     python run.py --stage schema                                           # 模型的结构 + 怎么记检查（不用带 --object-dir）
     python run.py --object-dir {对象目录} --stage log-profile --result-file 画像结果.txt
@@ -18,8 +18,9 @@
     python run.py --object-dir {对象目录} --stage check        # 模型的提醒（缺口 / 提醒），不拦
     python run.py --object-dir {对象目录} --stage render       # 出 object_model.md / .json / .html
 
-{对象目录} 是放对象语义模型的文件夹。{资产目录} 是资产本体技能（dws-asset-ontology）出过 asset_manual.json 的目录
-（也就是 /analyze 的输出目录）；第一次用 --assets 登记这组表，之后只凭对象目录。对象级只读各表的资产说明书。
+对象级在资产级的上一层：{对象目录} 是放着几张表的资产目录的那一层文件夹，对象语义模型就放在这里（和资产目录同级）；
+{资产目录} 是它的直接子文件夹（/analyze 的输出目录，资产本体技能 dws-asset-ontology 出的 asset_manual.json 也在里面）。
+只指定对象目录，下面的资产目录自动认出来；资产目录散在别处时才用 --assets。对象级只读各表的资产说明书。
 本技能往对象目录里写：
     object_model.md / .json / .html       对象语义模型
     _internal/object/                     assets.json、facts.md、model_skeleton.json、model.json、profile.sql、
@@ -48,14 +49,16 @@ STAGES = ("prepare", "inspect", "schema", "log-profile", "log", "report", "check
 STAGES_WITHOUT_DIR = ("schema",)
 
 
-def _open(args) -> dict:
-    """--object-dir → 登记的各表说明书 + 跨表事实。没登记、某张表没说明书都是参数错误（exit 2）。
+def _open(args, discover: bool = False) -> tuple:
+    """--object-dir → (跨表事实, 登记方式, 没认出的子文件夹)。没登记、某张表没说明书都是参数错误（exit 2）。
 
-    只有 prepare 带 --assets 时才（重新）登记这组表；其余阶段一律凭登记表。
+    只有 prepare 会登记：带 --assets 就按指定的登记，不带就按"一个文件夹 = 一个对象"认对象目录下的资产目录；
+    其余阶段一律凭登记表。
     """
     try:
-        assets = ov.load_assets(args.object_dir, dirs=(args.assets or None) if args.stage == "prepare" else None)
-        return ov.build_facts(assets)
+        assets, mode, skipped = ov.load_registered(
+            args.object_dir, dirs=(args.assets or None) if args.stage == "prepare" else None, discover=discover)
+        return ov.build_facts(assets), mode, skipped
     except ov.ManualError as e:
         print(f"错误: {e}", file=sys.stderr)
         sys.exit(2)
@@ -129,8 +132,14 @@ def _judge(args, facts: dict) -> dict:
 # ── 准备与看事实 ──
 
 def stage_prepare(args) -> None:
-    facts = _open(args)                      # 先验各表的说明书（不合格就不留任何东西）
+    facts, mode, skipped = _open(args, discover=not args.assets)   # 先验各表的说明书（不合格就不留任何东西；登记在这里落盘）
     work = _work(args.object_dir)
+    assets = facts["assets"]
+    print(f"对象目录: {args.object_dir}")
+    print(("认出" if mode == "auto" else "登记") + f" {len(assets)} 个资产目录（都是这个对象的表）："
+          + "、".join(a["name"] for a in assets))
+    if skipped:
+        print(f"没当作资产目录的子文件夹：{'、'.join(d.name for d in skipped)}（里面没有 {ov.MANUAL_NAME}，没当作这个对象的表）")
     text = ov.render_facts(facts)
     (work / "facts.md").write_text(text, encoding="utf-8")
     sk_path = om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")
@@ -148,7 +157,7 @@ def stage_prepare(args) -> None:
 
 
 def stage_inspect(args) -> None:
-    facts = _open(args)
+    facts = _open(args)[0]
     text = ov.inspect_facts(facts, asset=args.asset, column=args.column, search=args.search, limit=args.limit)
     print(text, end="" if text.endswith("\n") else "\n")
     if text.startswith("未找到"):
@@ -163,7 +172,7 @@ _AFTER_DATA = ("读检查报告：成立的检查，在模型对应信息的 evi
 
 
 def stage_log_profile(args) -> None:
-    facts = _open(args)
+    facts = _open(args)[0]
     text = _read_text(args.result, args.result_file, "画像结果")
     if not text.strip():
         print("错误: 画像结果为空——用 dbkit 跑 profile.sql，把结果用 --result-file 带上", file=sys.stderr)
@@ -185,7 +194,7 @@ def stage_log_profile(args) -> None:
 
 
 def stage_log(args) -> None:
-    facts = _open(args)
+    facts = _open(args)[0]
     sql = _read_text(args.sql, args.sql_file, "SQL")
     if not sql.strip():
         print("错误: 要带 SQL 原文（--sql 或 --sql-file）", file=sys.stderr)
@@ -216,7 +225,7 @@ def stage_log(args) -> None:
 
 
 def stage_report(args) -> None:
-    facts = _open(args)
+    facts = _open(args)[0]
     work = _work(args.object_dir)
     ev = _judge(args, facts)
     held = sum(1 for c in ev["checks"] if c["holds"] is True)
@@ -246,7 +255,7 @@ def _why(result: dict) -> str:
 
 
 def stage_check(args) -> None:
-    facts = _open(args)
+    facts = _open(args)[0]
     model = _load_model(args)
     ev = oc.load_evidence(_work(args.object_dir))
     result = om.check_model(model, facts, ev)
@@ -277,7 +286,7 @@ def stage_check(args) -> None:
 
 
 def stage_render(args) -> None:
-    facts = _open(args)
+    facts = _open(args)[0]
     model = _load_model(args)
     ev = oc.load_evidence(_work(args.object_dir))
     md_path = ov.model_path_of(args.object_dir)
@@ -296,8 +305,9 @@ def stage_render(args) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="对象语义模型：读各表的资产说明书 → 模型分析（自己查数据）→ 对象语义模型")
-    p.add_argument("--object-dir", default="", help="对象目录：放对象语义模型的文件夹（第一次带 --assets 登记这组表）")
-    p.add_argument("--assets", default="", help="prepare 第一次：这组表的资产目录（逗号分隔；每个目录里要有 asset_manual.json）")
+    p.add_argument("--object-dir", default="", help="对象目录：放着这几张表的资产目录的文件夹（一个文件夹 = 一个对象）；模型也放在这里，与资产目录同级")
+    p.add_argument("--assets", action="append", default=[], metavar="目录1,目录2,…",
+                   help="prepare：资产目录不在对象目录下时逐个指定（逗号分隔，或重复 --assets；每个目录里要有 asset_manual.json）")
     p.add_argument("--stage", default="prepare", choices=STAGES, help="阶段（省略=prepare：跨表事实 + 空骨架 + 关联列画像脚本）")
     p.add_argument("--asset", default="", help="inspect：只看某张表（名字子串）")
     p.add_argument("--column", default="", help="inspect：某列在各表里是什么")
@@ -324,7 +334,8 @@ def main():
     args = parser.parse_args()
     if args.stage not in STAGES_WITHOUT_DIR and not str(args.object_dir or "").strip():
         parser.error("--object-dir 必填")
-    args.assets = [x.strip() for x in args.assets.replace("；", ",").split(",") if x.strip()]      # 只在 prepare 第一次登记时用
+    # --assets 只在 prepare 登记时用；写法随意：逗号分隔、重复 --assets 都认
+    args.assets = [x.strip() for item in (args.assets or []) for x in str(item).replace("；", ",").split(",") if x.strip()]
     args.tables = [x.strip() for x in args.tables.replace("；", ",").split(",") if x.strip()]
     if args.stage == "schema":
         print(om.model_schema_doc(), end="")

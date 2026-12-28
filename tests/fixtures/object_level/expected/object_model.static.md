@@ -2,7 +2,7 @@
 
 > 状态：**草稿**（关系未验证 4 条）｜第 1 轮｜生成时间 <T>｜提醒 4 条：缺口 0｜提醒 4
 
-输入的表：DIM_CUSTOMER、DWB_OPP_INFO_D、DWB_OPP_PLAN_D、DWB_OPP_FCST_M、DWB_OPP_APPROVAL_D｜主数据源：DWB_OPP_INFO_D
+输入的表：DIM_CUSTOMER、DWB_OPP_APPROVAL_D、DWB_OPP_FCST_M、DWB_OPP_INFO_D、DWB_OPP_PLAN_D｜主数据源：DWB_OPP_INFO_D
 
 ## 提醒
 
@@ -185,10 +185,10 @@
 | 表 | 角色 | 对象标识列 | 唯一 | 一行是什么 | 粒度键 | 时间口径 | 说明书 |
 |---|---|---|---|---|---|---|---|
 | DIM_CUSTOMER | 关联对象的数据源 | `` | 否 | 每个客户一行｜cust_id｜当前态 | verified |
+| DWB_OPP_APPROVAL_D | 关联对象的数据源 | `opp_id` | 否 | 每张审批单一行｜apply_no, data_date｜按日快照 | verified |
+| DWB_OPP_FCST_M | 组成部分的数据源 | `opp_id` | 否 | 每个机会点每月一行｜opp_id, fcst_month, data_date｜按日快照 | verified |
 | DWB_OPP_INFO_D | 主数据源 | `opp_id` | 是 | 每个机会点一行｜opp_id, data_date｜按日快照 | verified |
 | DWB_OPP_PLAN_D | 组成部分的数据源 | `opp_id` | 否 | 每个方案一行｜plan_id, data_date｜按日快照 | verified |
-| DWB_OPP_FCST_M | 组成部分的数据源 | `opp_id` | 否 | 每个机会点每月一行｜opp_id, fcst_month, data_date｜按日快照 | verified |
-| DWB_OPP_APPROVAL_D | 关联对象的数据源 | `opp_id` | 否 | 每张审批单一行｜apply_no, data_date｜按日快照 | verified |
 
 ## 一致性问题
 - 无

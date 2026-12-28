@@ -8,6 +8,14 @@
 | DIM_CUSTOMER | cust_id | 60 | 60 | 0 |
 | DIM_CUSTOMER | cust_name | 60 | 60 | 0 |
 | DIM_CUSTOMER | manager_id | 60 | 8 | 0 |
+| DWB_OPP_APPROVAL_D | apply_no | 100 | 100 | 0 |
+| DWB_OPP_APPROVAL_D | cust_id | 100 | 50 | 0 |
+| DWB_OPP_APPROVAL_D | prod_code | 100 | 5 | 0 |
+| DWB_OPP_APPROVAL_D | opp_id | 100 | 55 | 45 |
+| DWB_OPP_APPROVAL_D | data_date | 100 | 1 | 0 |
+| DWB_OPP_FCST_M | opp_id | 663 | 113 | 0 |
+| DWB_OPP_FCST_M | fcst_month | 663 | 6 | 0 |
+| DWB_OPP_FCST_M | data_date | 663 | 1 | 0 |
 | DWB_OPP_INFO_D | opp_id | 120 | 120 | 0 |
 | DWB_OPP_INFO_D | opp_name | 120 | 120 | 0 |
 | DWB_OPP_INFO_D | cust_id | 120 | 53 | 0 |
@@ -21,14 +29,6 @@
 | DWB_OPP_PLAN_D | opp_name | 180 | 92 | 0 |
 | DWB_OPP_PLAN_D | cust_id | 180 | 48 | 0 |
 | DWB_OPP_PLAN_D | data_date | 180 | 1 | 0 |
-| DWB_OPP_FCST_M | opp_id | 663 | 113 | 0 |
-| DWB_OPP_FCST_M | fcst_month | 663 | 6 | 0 |
-| DWB_OPP_FCST_M | data_date | 663 | 1 | 0 |
-| DWB_OPP_APPROVAL_D | apply_no | 100 | 100 | 0 |
-| DWB_OPP_APPROVAL_D | cust_id | 100 | 50 | 0 |
-| DWB_OPP_APPROVAL_D | prod_code | 100 | 5 | 0 |
-| DWB_OPP_APPROVAL_D | opp_id | 100 | 55 | 45 |
-| DWB_OPP_APPROVAL_D | data_date | 100 | 1 | 0 |
 
 ## 检查记录
 | 编号 | 类型 | 涉及的表 | 目的 | 主张 | 结论 |

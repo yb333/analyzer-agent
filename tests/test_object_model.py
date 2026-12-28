@@ -50,8 +50,8 @@ class TestSpecIsTheSingleSource:
 
     def test_skeleton_lists_every_input_table_but_guesses_nothing_else(self, built):
         sk = om.model_skeleton(built["facts"])
-        assert [s["asset"] for s in sk["sources"]] == ["DIM_CUSTOMER", "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D",
-                                                        "DWB_OPP_FCST_M", "DWB_OPP_APPROVAL_D"]            # 输入的顺序
+        assert [s["asset"] for s in sk["sources"]] == ["DIM_CUSTOMER", "DWB_OPP_APPROVAL_D", "DWB_OPP_FCST_M",
+                                                        "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D"]   # 从对象目录下认出来的顺序
         assert all(s["role"] == "" for s in sk["sources"]) and sk["object"]["name"] == ""
         assert doc_mentions(om.model_schema_doc(), "不存取数路径", "每张表都有角色", "查没查数据要如实", "kind` 自己起名，不设枚举")
 
@@ -171,7 +171,7 @@ class TestMaterializeAndRender:
         assert (by["DWB_OPP_PLAN_D"]["anchor"], by["DWB_OPP_PLAN_D"]["anchor_unique"], by["DWB_OPP_PLAN_D"]["grain_columns"]) == (
             ["opp_id"], False, "plan_id, data_date")
         assert by["DIM_CUSTOMER"]["anchor"] == [] and by["DIM_CUSTOMER"]["grain"] == "每个客户一行"
-        assert by["DWB_OPP_APPROVAL_D"]["manual_html"] == "assets/DWB_OPP_APPROVAL_D/asset_manual.html"
+        assert by["DWB_OPP_APPROVAL_D"]["manual_html"] == "DWB_OPP_APPROVAL_D/asset_manual.html"   # 资产目录就在对象目录下
         assert by["DWB_OPP_INFO_D"]["time_basis"] == "按日快照" and by["DWB_OPP_INFO_D"]["feeds"]["object"] == ["定义", "状态", "分类"]
         assert by["DWB_OPP_PLAN_D"]["feeds"] == {"object": [], "properties": 0, "parts": ["方案"],
                                                 "relations": ["包含方案", "属于客户"], "actions": ["方案创建 / 提交 / 确认"]}

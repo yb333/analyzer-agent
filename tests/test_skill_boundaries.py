@@ -180,11 +180,19 @@ class TestEachLayerKnowsOnlyItsOwnScope:
         assert "对象级" in doc and "不在这里记" in doc and "facts" in doc
 
     def test_the_object_skill_reads_only_asset_manuals(self):
-        """对象级只读各表的 asset_manual.json：代码里不出现知识草稿、不出现引擎模块。"""
+        """对象级只读各表的 asset_manual.json：不读知识草稿的内容、不出现引擎模块。
+
+        知识草稿的文件名只出现一处——认资产目录时看它在不在（有草稿、还没出说明书的目录也是这个对象的表）。
+        """
         for f in _pys(OBJECT):
             text = f.read_text(encoding="utf-8")
-            assert "knowledge_draft" not in text and "pipeline_core" not in text, f.name
+            assert "pipeline_core" not in text, f.name
+            assert text.count("knowledge_draft") == (1 if f.name == "object_view.py" else 0), f.name
         text = (OBJECT / "references" / "object_view.py").read_text(encoding="utf-8")
+        assert 'DRAFT_RELPATH = Path("_internal") / "knowledge_draft.json"' in text
+        uses = [ln for ln in text.splitlines() if "DRAFT_RELPATH" in ln and "DRAFT_RELPATH =" not in ln]
+        # 只问它在不在、或在提示语里念出它的路径，从不打开它读内容
+        assert uses and all("DRAFT_RELPATH).exists()" in ln or 'f"' in ln for ln in uses), uses
         assert "asset_manual.json" in text and "dws-asset-ontology" in text
 
 

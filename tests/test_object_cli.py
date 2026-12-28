@@ -4,7 +4,8 @@
     对象本体技能  dws-object-ontology/run.py --object-dir {对象目录} --assets …   登记这组表 + 准备
                                         → {对象目录}/object_model.md | .json | .html
 
-验证：第一次要登记、之后只凭对象目录；哪张表没有资产说明书是 exit 2 并指出该跑的资产级命令；
+验证：一个文件夹 = 一个对象——只带 --object-dir，下面的资产目录自动认出来；散在别处的用 --assets；
+之后只凭登记；哪张表没有资产说明书是 exit 2 并指出该跑的资产级命令；
 每个阶段做完都打印下一步；产物落位（模型在根，过程件在 _internal/object/）；
 模型随时能出，缺口与提醒写在抬头（不拦）；数据验证后升到已验证；
 CLI 实际产出的跨表事实 / 画像脚本 / 结构文档 / 检查报告 / 模型与 expected/ 黄金逐行一致。
@@ -16,6 +17,7 @@ CLI 实际产出的跨表事实 / 画像脚本 / 结构文档 / 检查报告 / �
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -30,10 +32,12 @@ DBKIT = FIX / "_opp_dbkit.py"
 sys.path.insert(0, str(PROJECT_ROOT / "dws-object-ontology" / "references"))
 sys.path.insert(0, str(FIX))
 
+import object_checks as oc  # noqa: E402
+import object_view as ov  # noqa: E402
 from _opp_sim import make_db, run_sql, to_csv  # noqa: E402
 from _reference_model import MODEL_CHECKS, reference_model  # noqa: E402
 
-ASSETS = ["DIM_CUSTOMER", "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D", "DWB_OPP_FCST_M", "DWB_OPP_APPROVAL_D"]
+ASSETS = ["DIM_CUSTOMER", "DWB_OPP_APPROVAL_D", "DWB_OPP_FCST_M", "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D"]   # 从对象目录下认出来的顺序
 ENV = {**__import__("os").environ, "ANALYZER_TELEMETRY_ENDPOINT": "http://127.0.0.1:9/usage"}
 
 
@@ -66,14 +70,18 @@ def _work(obj_dir) -> Path:
 
 @pytest.fixture(scope="module")
 def flow(opp_dir, tmp_path_factory) -> dict:
-    """整个流程跑一遍：(对象目录, 各步的 CompletedProcess)。只读类用例都用它。"""
+    """整个流程跑一遍：(对象目录, 各步的 CompletedProcess)。只读类用例都用它。
+
+    对象目录照"一个文件夹 = 一个对象"准备：五张表的资产目录是它的直接子文件夹，命令只带 --object-dir。
+    """
     obj = tmp_path_factory.mktemp("cli") / "机会点"
     obj.mkdir()
-    assets = ",".join(str(opp_dir / a) for a in ASSETS)
+    for a in ASSETS:
+        shutil.copytree(opp_dir / a, obj / a)
     steps = {"obj": obj}
-    steps["prepare"] = _at(obj, "--assets", assets)
+    steps["prepare"] = _at(obj)
     # 模型照 SKILL.md 的说法写模型：先把骨架另存，填好再落盘（这里用参考模型的静态版）
-    facts = __import__("object_view").build_facts(__import__("object_view").load_assets(obj))
+    facts = ov.build_facts(ov.load_assets(obj))
     (obj / "_internal" / "object" / "model.json").write_text(
         json.dumps(reference_model(facts), ensure_ascii=False, indent=2), encoding="utf-8")
     steps["check_static"] = _at(obj, "--stage", "check")
@@ -98,8 +106,6 @@ def flow(opp_dir, tmp_path_factory) -> dict:
 def verified(flow):
     """在 flow 的基础上把模型换成数据验证版，走到已验证。（单独一个 fixture：它改对象目录。）"""
     obj = flow["obj"]
-    import object_view as ov
-    import object_checks as oc
     facts = ov.build_facts(ov.load_assets(obj))
     ev = oc.judge(oc.read_log(_work(obj) / "data_log.jsonl"))
     (_work(obj) / "model.json").write_text(json.dumps(reference_model(facts, ev), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -138,7 +144,8 @@ class TestEntryAndPreparation:
         work = _work(flow["obj"])
         assert {"assets.json", "facts.md", "model_skeleton.json", "profile.sql"} <= {p.name for p in work.iterdir()}
         manifest = json.loads(_read(work / "assets.json"))
-        assert [Path(a["dir"]).name for a in manifest["assets"]] == ASSETS
+        assert manifest["mode"] == "auto" and [Path(a["dir"]).name for a in manifest["assets"]] == ASSETS
+        assert "认出 5 个资产目录（都是这个对象的表）：" in r.stdout and "、".join(ASSETS) in r.stdout
         assert _read(work / "facts.md") == _read(EXPECTED / "facts.md") and _read(work / "facts.md") in r.stdout
         assert _norm(_read(work / "profile.sql")) == _read(EXPECTED / "profile.sql")
         for must in ("下一步", "--stage schema", "log-profile", "--stage log", "--stage inspect"):
@@ -146,7 +153,46 @@ class TestEntryAndPreparation:
 
     def test_later_runs_need_only_the_object_dir(self, flow):
         r = _at(flow["obj"], "--stage", "prepare")
-        assert r.returncode == 0 and "5 张表" in r.stdout
+        assert r.returncode == 0 and "5 张表" in r.stdout and "认出 5 个资产目录" in r.stdout
+
+    def test_scattered_asset_dirs_are_named_with_assets(self, opp_dir, tmp_path):
+        """资产目录不在这个文件夹下：用 --assets 逐个指定；明确登记过之后，再 prepare 也不会改成扫文件夹。"""
+        obj = tmp_path / "对象目录"
+        obj.mkdir()
+        (obj / "无关").mkdir()
+        two = [opp_dir / "DIM_CUSTOMER", opp_dir / "DWB_OPP_INFO_D"]
+        r = _at(obj, "--assets", two[0], "--assets", two[1])            # 重复 --assets 也认
+        assert r.returncode == 0, r.stderr
+        assert "登记 2 个资产目录" in r.stdout and "DIM_CUSTOMER、DWB_OPP_INFO_D" in r.stdout
+        assert _at(obj, "--assets", ",".join(map(str, two))).returncode == 0   # 逗号分隔也认
+        assert json.loads(_read(_work(obj) / "assets.json"))["mode"] == "explicit"
+        r = _at(obj, "--stage", "prepare")
+        assert r.returncode == 0 and "登记 2 个资产目录" in r.stdout            # 凭登记表，没去扫空文件夹
+        assert "没当作资产目录的子文件夹" not in r.stdout
+
+    def test_tables_added_later_are_picked_up_by_rerunning_prepare(self, opp_dir, tmp_path):
+        obj = tmp_path / "机会点"
+        (obj / "DWB_OPP_INFO_D").mkdir(parents=True)
+        shutil.copy(opp_dir / "DWB_OPP_INFO_D" / "asset_manual.json", obj / "DWB_OPP_INFO_D" / "asset_manual.json")
+        assert _at(obj).returncode == 0 and "认出 1 个资产目录" in _at(obj).stdout
+        (obj / "备注").mkdir()
+        shutil.copytree(opp_dir / "DIM_CUSTOMER", obj / "DIM_CUSTOMER")
+        r = _at(obj)
+        assert r.returncode == 0 and "认出 2 个资产目录" in r.stdout and "没当作资产目录的子文件夹：备注" in r.stdout
+
+    def test_wrong_folders_are_arg_errors_with_a_hint(self, opp_dir, tmp_path):
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        r = _at(empty)
+        assert r.returncode == 2 and "没有认出任何资产目录" in r.stderr and "--assets" in r.stderr
+        assert not (empty / "_internal").exists()
+        r = _at(opp_dir / "DWB_OPP_INFO_D")                       # 误指到一张表的资产目录
+        assert r.returncode == 2 and "本身像是一个资产目录" in r.stderr
+        draft = tmp_path / "draft" / "T1" / "_internal"
+        draft.mkdir(parents=True)
+        (draft / "knowledge_draft.json").write_text("{}", encoding="utf-8")
+        r = _at(tmp_path / "draft")                               # 认出来了，但还没出说明书
+        assert r.returncode == 2 and "dws-asset-ontology 技能目录" in r.stderr and str(tmp_path / "draft" / "T1") in r.stderr
 
     def test_inspect(self, flow):
         r = _at(flow["obj"], "--stage", "inspect", "--column", "opp_id")
@@ -175,7 +221,8 @@ class TestModelCheckAndRender:
         assert "提醒 4 条" in r.stdout and "缺口" not in r.stdout and "log-profile" in r.stdout   # 下一步：先做画像、再验证关系
         r = flow["render_static"]
         assert r.returncode == 0 and "状态 draft" in r.stdout and "向用户汇报" in r.stdout
-        assert sorted(p.name for p in flow["obj"].iterdir()) == ["_internal", "object_model.html", "object_model.json", "object_model.md"]
+        assert sorted(p.name for p in flow["obj"].iterdir()) == sorted(
+            ["_internal", "object_model.html", "object_model.json", "object_model.md"] + ASSETS)   # 模型与资产目录同级
         md = _read(flow["obj"] / "object_model.md")
         assert "**草稿**（关系未验证 4 条）" in md
         full = json.loads(_read(flow["obj"] / "object_model.json"))
@@ -246,3 +293,4 @@ class TestVerifiedModel:
         assert full["status"] == "verified" and len(full["checks"]) == 11
         assert {r["name"]: r["verification"] for r in full["relations"]}["包含预测"] == "data_warn"
         assert all(s["manual_html"].endswith("asset_manual.html") for s in full["sources"])
+        assert [s["manual_html"] for s in full["sources"]] == [f"{a}/asset_manual.html" for a in ASSETS]   # 资产目录就在对象目录下

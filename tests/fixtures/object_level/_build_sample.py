@@ -9,8 +9,8 @@
   3. 我写模型（_reference_model，先出静态版）
   4. 数据验证：关联列画像 + 模型自己的检查（MODEL_CHECKS）在 sqlite 假库上真跑，主张由工具算真假；
      我按数据改模型（数据验证版）→ check → render（md / json / html）
-  5. 落到 docs/samples/object_level/：object_model.md|json|html、assets/<资产>/asset_manual.md|json|html；
-     黄金文件落到 tests/fixtures/object_level/expected/
+  5. 落到 docs/samples/object_level/（它本身就是一个对象目录）：object_model.md|json|html 在根，
+     各表的资产目录 <资产>/asset_manual.md|json|html 是它的直接子文件夹；黄金文件落到 tests/fixtures/object_level/expected/
 
 样例是以后做对象级技能的参照，也是测试的底子：样例必须等于"现在这套代码 + 夹具现场跑出来的结果"。
 """
@@ -121,7 +121,7 @@ def frozen_time():
 
 
 def build_object(root, con, assets=None) -> dict:
-    """在一个临时目录里把对象级流程走完。root 下：object_model.* 在根，assets/<资产>/ 是各表的资产目录。"""
+    """在一个临时目录里把对象级流程走完。root 就是对象目录：object_model.* 在根，各表的资产目录是它的直接子文件夹。"""
     assets = assets or build_assets(con)
     with frozen_time():
         return _build_object(root, con, assets)
@@ -129,8 +129,8 @@ def build_object(root, con, assets=None) -> dict:
 
 def _build_object(root, con, assets) -> dict:
     root = Path(root)
-    write_manuals(assets, root / "assets")
-    facts = ov.build_facts(ov.load_assets(root, dirs=[root / "assets" / name for name in assets]))
+    write_manuals(assets, root)                                   # 资产级在下一层：资产目录是对象目录的直接子文件夹
+    facts = ov.build_facts(ov.load_assets(root, discover=True))   # 一个文件夹 = 一个对象：只给对象目录，自动认出来
     work = ov.work_dir_of(root)
     work.mkdir(parents=True, exist_ok=True)
     # prepare
@@ -194,8 +194,10 @@ def main():
         OUT.mkdir(parents=True, exist_ok=True)
         for name in ("object_model.md", "object_model.json", "object_model.html"):
             shutil.copy2(tmp / name, OUT / name)
+        if (OUT / "assets").exists():                 # 旧布局（资产目录隔了一层 assets/）
+            shutil.rmtree(OUT / "assets")
         with frozen_time():
-            write_manuals(built["assets"], OUT / "assets")
+            write_manuals(built["assets"], OUT)
         if "--no-golden" not in sys.argv:
             write_goldens(built)
     finally:

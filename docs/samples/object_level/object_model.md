@@ -2,7 +2,7 @@
 
 > 状态：**已验证**｜第 1 轮｜生成时间 2026-12-28 10:00｜没有提醒
 
-输入的表：DIM_CUSTOMER、DWB_OPP_INFO_D、DWB_OPP_PLAN_D、DWB_OPP_FCST_M、DWB_OPP_APPROVAL_D｜主数据源：DWB_OPP_INFO_D
+输入的表：DIM_CUSTOMER、DWB_OPP_APPROVAL_D、DWB_OPP_FCST_M、DWB_OPP_INFO_D、DWB_OPP_PLAN_D｜主数据源：DWB_OPP_INFO_D
 
 ## 定义
 一个可能成交的销售机会：归属于一个客户、针对一个产品、具有金额与所处阶段；由审批单转化或直接创建，并关联方案与预测。
@@ -190,10 +190,10 @@
 | 表 | 角色 | 对象标识列 | 唯一 | 一行是什么 | 粒度键 | 时间口径 | 说明书 |
 |---|---|---|---|---|---|---|---|
 | DIM_CUSTOMER | 关联对象的数据源 | `` | 否 | 每个客户一行｜cust_id｜当前态 | verified |
+| DWB_OPP_APPROVAL_D | 关联对象的数据源 | `opp_id` | 否 | 每张审批单一行｜apply_no, data_date｜按日快照 | verified |
+| DWB_OPP_FCST_M | 组成部分的数据源 | `opp_id` | 否 | 每个机会点每月一行｜opp_id, fcst_month, data_date｜按日快照 | verified |
 | DWB_OPP_INFO_D | 主数据源 | `opp_id` | 是 | 每个机会点一行｜opp_id, data_date｜按日快照 | verified |
 | DWB_OPP_PLAN_D | 组成部分的数据源 | `opp_id` | 否 | 每个方案一行｜plan_id, data_date｜按日快照 | verified |
-| DWB_OPP_FCST_M | 组成部分的数据源 | `opp_id` | 否 | 每个机会点每月一行｜opp_id, fcst_month, data_date｜按日快照 | verified |
-| DWB_OPP_APPROVAL_D | 关联对象的数据源 | `opp_id` | 否 | 每张审批单一行｜apply_no, data_date｜按日快照 | verified |
 
 ## 一致性问题
 - **引用悬空**：预测表有 3 行无法关联到机会点（疑为已删除机会点的遗留预测）（影响：包含预测）｜依据：O003：orphan_cnt=3

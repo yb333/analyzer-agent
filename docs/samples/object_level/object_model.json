@@ -795,7 +795,7 @@
       "partition_columns": [],
       "time_basis": "当前态",
       "manual_status": "verified",
-      "manual_html": "assets/DIM_CUSTOMER/asset_manual.html",
+      "manual_html": "DIM_CUSTOMER/asset_manual.html",
       "feeds": {
         "object": [],
         "properties": 0,
@@ -804,6 +804,64 @@
           "属于客户"
         ],
         "actions": []
+      }
+    },
+    {
+      "asset": "DWB_OPP_APPROVAL_D",
+      "role": "关联对象的数据源",
+      "note": "关联对象「审批单」；对象由它转化而来",
+      "grain": "每张审批单一行",
+      "anchor": [
+        "opp_id"
+      ],
+      "anchor_unique": false,
+      "grain_columns": "apply_no, data_date",
+      "partition_columns": [
+        "data_date"
+      ],
+      "time_basis": "按日快照",
+      "manual_status": "verified",
+      "manual_html": "DWB_OPP_APPROVAL_D/asset_manual.html",
+      "feeds": {
+        "object": [],
+        "properties": 0,
+        "parts": [],
+        "relations": [
+          "来源于审批单"
+        ],
+        "actions": [
+          "审批通过并转化"
+        ]
+      }
+    },
+    {
+      "asset": "DWB_OPP_FCST_M",
+      "role": "组成部分的数据源",
+      "note": "组成部分「预测」",
+      "grain": "每个机会点每月一行",
+      "anchor": [
+        "opp_id"
+      ],
+      "anchor_unique": false,
+      "grain_columns": "opp_id, fcst_month, data_date",
+      "partition_columns": [
+        "data_date"
+      ],
+      "time_basis": "按日快照",
+      "manual_status": "verified",
+      "manual_html": "DWB_OPP_FCST_M/asset_manual.html",
+      "feeds": {
+        "object": [],
+        "properties": 0,
+        "parts": [
+          "预测"
+        ],
+        "relations": [
+          "包含预测"
+        ],
+        "actions": [
+          "预测更新"
+        ]
       }
     },
     {
@@ -821,7 +879,7 @@
       ],
       "time_basis": "按日快照",
       "manual_status": "verified",
-      "manual_html": "assets/DWB_OPP_INFO_D/asset_manual.html",
+      "manual_html": "DWB_OPP_INFO_D/asset_manual.html",
       "feeds": {
         "object": [
           "定义",
@@ -862,7 +920,7 @@
       ],
       "time_basis": "按日快照",
       "manual_status": "verified",
-      "manual_html": "assets/DWB_OPP_PLAN_D/asset_manual.html",
+      "manual_html": "DWB_OPP_PLAN_D/asset_manual.html",
       "feeds": {
         "object": [],
         "properties": 0,
@@ -875,64 +933,6 @@
         ],
         "actions": [
           "方案创建 / 提交 / 确认"
-        ]
-      }
-    },
-    {
-      "asset": "DWB_OPP_FCST_M",
-      "role": "组成部分的数据源",
-      "note": "组成部分「预测」",
-      "grain": "每个机会点每月一行",
-      "anchor": [
-        "opp_id"
-      ],
-      "anchor_unique": false,
-      "grain_columns": "opp_id, fcst_month, data_date",
-      "partition_columns": [
-        "data_date"
-      ],
-      "time_basis": "按日快照",
-      "manual_status": "verified",
-      "manual_html": "assets/DWB_OPP_FCST_M/asset_manual.html",
-      "feeds": {
-        "object": [],
-        "properties": 0,
-        "parts": [
-          "预测"
-        ],
-        "relations": [
-          "包含预测"
-        ],
-        "actions": [
-          "预测更新"
-        ]
-      }
-    },
-    {
-      "asset": "DWB_OPP_APPROVAL_D",
-      "role": "关联对象的数据源",
-      "note": "关联对象「审批单」；对象由它转化而来",
-      "grain": "每张审批单一行",
-      "anchor": [
-        "opp_id"
-      ],
-      "anchor_unique": false,
-      "grain_columns": "apply_no, data_date",
-      "partition_columns": [
-        "data_date"
-      ],
-      "time_basis": "按日快照",
-      "manual_status": "verified",
-      "manual_html": "assets/DWB_OPP_APPROVAL_D/asset_manual.html",
-      "feeds": {
-        "object": [],
-        "properties": 0,
-        "parts": [],
-        "relations": [
-          "来源于审批单"
-        ],
-        "actions": [
-          "审批通过并转化"
         ]
       }
     }
@@ -1160,6 +1160,62 @@
         "null_cnt": 0
       },
       {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "apply_no",
+        "row_cnt": 100,
+        "distinct_cnt": 100,
+        "null_cnt": 0
+      },
+      {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "cust_id",
+        "row_cnt": 100,
+        "distinct_cnt": 50,
+        "null_cnt": 0
+      },
+      {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "prod_code",
+        "row_cnt": 100,
+        "distinct_cnt": 5,
+        "null_cnt": 0
+      },
+      {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "opp_id",
+        "row_cnt": 100,
+        "distinct_cnt": 55,
+        "null_cnt": 45
+      },
+      {
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "data_date",
+        "row_cnt": 100,
+        "distinct_cnt": 1,
+        "null_cnt": 0
+      },
+      {
+        "asset": "DWB_OPP_FCST_M",
+        "column": "opp_id",
+        "row_cnt": 663,
+        "distinct_cnt": 113,
+        "null_cnt": 0
+      },
+      {
+        "asset": "DWB_OPP_FCST_M",
+        "column": "fcst_month",
+        "row_cnt": 663,
+        "distinct_cnt": 6,
+        "null_cnt": 0
+      },
+      {
+        "asset": "DWB_OPP_FCST_M",
+        "column": "data_date",
+        "row_cnt": 663,
+        "distinct_cnt": 1,
+        "null_cnt": 0
+      },
+      {
         "asset": "DWB_OPP_INFO_D",
         "column": "opp_id",
         "row_cnt": 120,
@@ -1247,62 +1303,6 @@
         "asset": "DWB_OPP_PLAN_D",
         "column": "data_date",
         "row_cnt": 180,
-        "distinct_cnt": 1,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_FCST_M",
-        "column": "opp_id",
-        "row_cnt": 663,
-        "distinct_cnt": 113,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_FCST_M",
-        "column": "fcst_month",
-        "row_cnt": 663,
-        "distinct_cnt": 6,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_FCST_M",
-        "column": "data_date",
-        "row_cnt": 663,
-        "distinct_cnt": 1,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_APPROVAL_D",
-        "column": "apply_no",
-        "row_cnt": 100,
-        "distinct_cnt": 100,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_APPROVAL_D",
-        "column": "cust_id",
-        "row_cnt": 100,
-        "distinct_cnt": 50,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_APPROVAL_D",
-        "column": "prod_code",
-        "row_cnt": 100,
-        "distinct_cnt": 5,
-        "null_cnt": 0
-      },
-      {
-        "asset": "DWB_OPP_APPROVAL_D",
-        "column": "opp_id",
-        "row_cnt": 100,
-        "distinct_cnt": 55,
-        "null_cnt": 45
-      },
-      {
-        "asset": "DWB_OPP_APPROVAL_D",
-        "column": "data_date",
-        "row_cnt": 100,
         "distinct_cnt": 1,
         "null_cnt": 0
       }

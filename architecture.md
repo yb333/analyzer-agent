@@ -476,7 +476,8 @@ dws-asset-ontology/       ★ 第二个技能：资产本体（回答「这个�
 
 dws-object-ontology/      ★ 第三个技能：对象本体（回答「一组表描述的对象是什么、表和表怎么连」，出对象语义模型）
 ├── SKILL.md              触发条件 + 三步走（读 → 写 → 查数据）、分工、两条底线（描述 ≤500 字符）
-├── run.py                入口：run.py --object-dir {对象目录} [--assets …] --stage …（零第三方依赖）
+├── run.py                入口：run.py --object-dir {对象目录} [--assets …] --stage …（零第三方依赖；对象目录下
+│                         的资产目录自动认出来，散在别处的才用 --assets）
 ├── references/
 │   ├── object.py          CLI（prepare/inspect/schema/log-profile/log/report/check/render），每步打印下一步
 │   ├── object_view.py     读：登记这组表、读各表 asset_manual.json、拼跨表事实（主体分组 / 同名列 / 跨表同源 /
@@ -491,8 +492,10 @@ dws-object-ontology/      ★ 第三个技能：对象本体（回答「一组�
   dws-asset-ontology（零依赖，语义视角）<--run.py --asset-dir {资产目录}--  知识草稿只读；本体的
   可变状态（manual.json、data_log.jsonl、data_evidence.json、verification_report.md）写在
   {资产目录}/_internal/ontology/；说明书 asset_manual.md|.json|.html 落在资产目录根，与 asset_report.html 同级。
-  dws-object-ontology（零依赖，对象视角）<--run.py --object-dir {对象目录}--  只读各表的 asset_manual.json
-  （第一次用 --assets 登记这组表）；可变状态（assets.json、facts.md、model.json、data_log.jsonl、
+  dws-object-ontology（零依赖，对象视角）<--run.py --object-dir {对象目录}--  只读各表的 asset_manual.json。
+  **对象级在资产级的上一层，一个文件夹 = 一个对象**：对象目录是放着几张表的资产目录的文件夹，只需指定它，
+  下面的资产目录自动认出来并登记（有说明书、或至少有 /analyze 的草稿都算；散在别处的用 --assets 逐个指定），
+  对象语义模型出在这里、与资产目录同级；可变状态（assets.json、facts.md、model.json、data_log.jsonl、
   data_evidence.json、verification_report.md）写在 {对象目录}/_internal/object/；模型 object_model.md|.json|.html
   落在对象目录根。
   三个技能各自独立安装，互相不 import。本体技能被触发一次负责到底：资产级没有草稿就先调逆向技能的 /analyze；

@@ -1,7 +1,9 @@
 """对象级的「读」（object_view，对象本体技能 dws-object-ontology）测试。
 
 对象级只读各表的资产说明书（资产本体技能的交付物），不读知识草稿、不解析 SQL；这里做的全是「拼」：
-    登记与读取   第一次登记这组表，之后只凭对象目录；哪张表没有说明书是参数错误并指出路
+    对象文件夹   一个文件夹 = 一个对象：只给对象目录，下面的资产目录自动认出来并登记；新加的表下次 prepare 带上；
+                散在别处的用 --assets 逐个指定（明确登记过就不再扫）；空文件夹 / 误指到资产目录都有提示
+    登记与读取   哪张表没有说明书是参数错误并指出路
     跨表事实     主体分组、同名列（每处是否在粒度键里、物理来源）、跨表同源列、加工里已关联的
     只拼不判     事实里没有关系名、类型、基数——那些是模型的判断
 运行:
@@ -9,6 +11,8 @@
 """
 
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -46,6 +50,61 @@ class TestManifestAndLoading:
     def test_unregistered_object_dir_says_how_to_register(self, tmp_path):
         with pytest.raises(ov.ManualError, match="--assets"):
             ov.load_assets(tmp_path / "obj")
+
+
+class TestTheObjectFolderIsTheObject:
+    """对象级在资产级的上一层：放着几张表的资产目录的那个文件夹就是对象目录，只给它，下面的资产目录自动认出来。"""
+
+    @pytest.fixture
+    def obj(self, opp_dir, tmp_path):
+        obj = tmp_path / "机会点"
+        for a in ASSETS:
+            shutil.copytree(opp_dir / a, obj / a)
+        return obj
+
+    def test_asset_dirs_under_the_object_dir_are_discovered_and_registered(self, opp_dir, obj):
+        (obj / "备注").mkdir()                                  # 不相干的子文件夹
+        found, skipped = ov.discover_asset_dirs(obj)
+        assert [d.name for d in found] == ASSETS and [d.name for d in skipped] == ["备注"]
+        assert [a["name"] for a in ov.load_assets(obj, discover=True)] == ASSETS
+        manifest = json.loads(ov.manifest_path_of(obj).read_text(encoding="utf-8"))
+        assert manifest["mode"] == "auto" and [Path(d["dir"]).name for d in manifest["assets"]] == ASSETS
+        assert ov.load_assets(obj)[0]["dir"] == str((obj / ASSETS[0]).resolve())     # 之后凭登记表，不再扫
+
+    def test_a_table_added_later_is_picked_up_by_the_next_prepare(self, opp_dir, obj):
+        assert len(ov.load_assets(obj, discover=True)) == 5
+        shutil.copytree(opp_dir / "DIM_CUSTOMER", obj / "DWB_EXTRA_D")
+        (obj / "DWB_EXTRA_D" / "asset_manual.json").write_text(json.dumps({"asset": "DWB_EXTRA_D", "status": "draft"}), encoding="utf-8")
+        assert len(ov.load_assets(obj)) == 5                          # 凭登记表：还没重新认
+        assert [a["name"] for a in ov.load_assets(obj, discover=True)] == sorted(ASSETS + ["DWB_EXTRA_D"])   # 按文件夹名排
+
+    def test_explicit_assets_win_over_discovery_and_are_kept(self, opp_dir, obj, tmp_path):
+        scattered = tmp_path / "散落"
+        scattered.mkdir()
+        shutil.copytree(opp_dir / "DIM_CUSTOMER", scattered / "DIM_CUSTOMER")
+        empty = tmp_path / "空对象目录"
+        empty.mkdir()
+        assert len(ov.load_assets(empty, dirs=[scattered / "DIM_CUSTOMER"])) == 1
+        dirs, mode, _ = ov.registered_assets(empty, discover=True)
+        assert mode == "explicit" and [Path(d).name for d in dirs] == ["DIM_CUSTOMER"]   # 明确登记过，就不再扫
+        shutil.rmtree(obj / "DIM_CUSTOMER")
+        assert len(ov.load_assets(obj, dirs=[scattered / "DIM_CUSTOMER"])) == 1        # 改用 --assets 就按指定的重新登记
+        assert ov.load_assets(obj)[0]["dir"] == str((scattered / "DIM_CUSTOMER").resolve())
+
+    def test_errors_say_what_to_do(self, opp_dir, tmp_path):
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        with pytest.raises(ov.ManualError, match="没有认出任何资产目录.*--assets"):
+            ov.load_assets(empty, discover=True)
+        assert not ov.manifest_path_of(empty).exists()                                   # 认不出就不留登记
+        with pytest.raises(ov.ManualError, match="本身像是一个资产目录"):
+            ov.load_assets(opp_dir / "DIM_CUSTOMER", discover=True)
+        draft_only = tmp_path / "draft_only"
+        (draft_only / "T1" / "_internal").mkdir(parents=True)
+        (draft_only / "T1" / "_internal" / "knowledge_draft.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(ov.ManualError, match="dws-asset-ontology 技能目录"):          # 认出来了，但没有说明书
+            ov.load_assets(draft_only, discover=True)
+        assert [Path(d).name for d in ov.read_manifest(draft_only)] == ["T1"]
 
     def test_broken_manual_is_an_arg_error(self, opp_dir, tmp_path):
         bad = tmp_path / "bad"

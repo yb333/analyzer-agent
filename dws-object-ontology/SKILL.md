@@ -29,16 +29,32 @@ description: |-
 
 ## 三步走
 
-### 第 0 步：拿到对象目录（一组资产目录）
+### 第 0 步：拿到对象目录（一个文件夹 = 一个对象）
 
-对象目录 = 新建的一个文件夹，放对象语义模型。这组表里每一张都要先有资产说明书
-（`{资产目录}/asset_manual.json`，由资产本体技能出；它自己会先调 /analyze）：
+对象级在资产级的上一层。这个对象的几张表，各自的**资产目录**（`/analyze` 的输出目录，资产的全部产出都在里面，
+包括资产本体技能出的 `asset_manual.json`）放在同一个文件夹下，这个文件夹就是**对象目录**，对象语义模型也放在这里、
+和资产目录同级：
 
-```bash
-python {dws-asset-ontology 技能目录}/run.py --asset-dir {资产目录}        # 某张表还没有说明书时，先跑它
-python {dws-object-ontology 技能目录}/run.py --object-dir {对象目录} --assets {资产目录1},{资产目录2},…    # 登记 + 准备
+```
+机会点/                           ← 对象目录：只需指定它
+├── DWB_OPP_INFO_D/               ← 资产目录（/analyze 的输出目录；asset_manual.md|json|html 都在里面）
+├── DWB_OPP_PLAN_D/
+├── …
+├── object_model.md|json|html      ← 对象语义模型，技能出在这里
+└── _internal/object/             ← 过程件
 ```
 
+```bash
+python {skill_dir}/run.py --object-dir {对象目录}     # 认出下面的资产目录并登记 + 准备；之后每条命令只带 --object-dir
+```
+
+哪张表还没有资产说明书，技能会停下来并打印要跑的命令（那个技能自己会先调 /analyze）：
+
+```bash
+python {dws-asset-ontology 技能目录}/run.py --asset-dir {对象目录}/{资产目录}
+```
+
+资产目录不在这个文件夹下（散在别处）时才用 `--assets` 逐个指定：`--object-dir {对象目录} --assets {资产目录1},{资产目录2},…`。
 之后每条命令都是 `python {skill_dir}/run.py --object-dir {对象目录} --stage …`。每个阶段做完，工具都会打印**下一步**。
 
 ### 第 1 步：读

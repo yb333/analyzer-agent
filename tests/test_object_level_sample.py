@@ -2,7 +2,9 @@
 
 样例怎么来的见 tests/fixtures/object_level/_build_sample.py（夹具模块都带 opp 前缀，不和 ontology 夹具重名）：
 五张合成资产各过一遍真实引擎、资产本体技能出资产说明书（_reference_manuals：我充当模型）→ 对象本体技能 prepare
-→ 我写模型（_reference_model，静态版）→ 关联列画像 + 模型自己的检查在 sqlite 假库上真跑 → 我按数据改模型 → check → render。
+（只给对象目录，自动认出下面的资产目录）→ 我写模型（_reference_model，静态版）→ 关联列画像 + 模型自己的检查在 sqlite 假库上真跑 → 我按数据改模型 → check → render。
+
+docs/samples/object_level 本身就是一个对象目录：object_model.* 在根，五张表的资产目录是它的直接子文件夹。
 
 这里锁住：
     资产这一层    五张表的说明书都是已验证（0 缺口 0 提醒）；对象级依赖的引擎事实都在
@@ -86,7 +88,7 @@ class TestCommittedSample:
 
     def test_committed_asset_manuals_equal_a_fresh_build(self, built):
         for name, (d, m, r) in built["assets"].items():
-            base = SAMPLE / "assets" / name
+            base = SAMPLE / name                                  # 资产目录是对象目录的直接子文件夹
             committed = json.loads((base / "asset_manual.json").read_text(encoding="utf-8"))
             assert _no_time(committed) == _no_time(oam.materialize(m, d)), name
             assert _norm_md((base / "asset_manual.md").read_text(encoding="utf-8")) == _norm_md(oam.render_manual(m, d)), name
@@ -97,11 +99,12 @@ class TestCommittedSample:
 
     def test_published_files(self):
         assert sorted(p.name for p in SAMPLE.iterdir() if p.is_file()) == ["object_model.html", "object_model.json", "object_model.md"]
-        assert sorted(p.name for p in (SAMPLE / "assets").iterdir()) == sorted([INFO, PLAN, FCST, APPL, CUST])
+        assert sorted(p.name for p in SAMPLE.iterdir() if p.is_dir()) == sorted([INFO, PLAN, FCST, APPL, CUST])
         for asset in (INFO, PLAN, FCST, APPL, CUST):
-            assert sorted(p.name for p in (SAMPLE / "assets" / asset).iterdir()) == [
+            assert sorted(p.name for p in (SAMPLE / asset).iterdir()) == [
                 "asset_manual.html", "asset_manual.json", "asset_manual.md", "summary.md"], asset
         assert not (SAMPLE / "_internal").exists(), "过程件不进仓库"
+        assert not (SAMPLE / "assets").exists(), "样例目录本身就是一个对象目录：资产目录直接在它下面，不再隔一层"
 
     def test_view_template_lives_in_the_skill(self):
         assert TEMPLATE.exists() and not (FIX / "object_model_view.html").exists()
