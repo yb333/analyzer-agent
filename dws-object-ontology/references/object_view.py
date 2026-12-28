@@ -289,7 +289,19 @@ def build_facts(assets: list) -> dict:
     same_origin.sort(key=lambda x: (-len(x["places"]), x["origin"]))
     return {"assets": assets,
             "subjects": [{"subject": s, "assets": names} for s, names in subjects.items()],
-            "shared_names": shared, "same_origin": same_origin, "etl_hits": _etl_hits(assets, by_origin)}
+            "shared_names": shared, "same_origin": same_origin, "etl_hits": _etl_hits(assets, by_origin),
+            "same_grain": same_grain(assets)}
+
+
+def same_grain(assets: list) -> list:
+    """粒度键（去掉分区列）相同的表：可能是同一份数据（视图与底表、重复接入）。只列事实，是不是重复由模型核对。"""
+    groups = {}
+    for a in assets:
+        k = tuple(sorted({g.lower() for g in a["grain"]} - {c.lower() for c in a["partition_columns"]}))
+        if k:
+            groups.setdefault(k, []).append(a)
+    return [{"columns": list(k), "assets": [{"asset": a["name"], "rows": a.get("rows")} for a in g]}
+            for k, g in groups.items() if len(g) > 1]
 
 
 def _etl_hits(assets: list, by_origin: dict) -> list:
@@ -357,6 +369,14 @@ def render_facts(facts: dict, max_lines: int = 400) -> str:
                                    for g in a["groups"]))
         if a["source_tables"]:
             L.append(f"- 来源表：{'、'.join(f'`{t}`' for t in a['source_tables'])}")
+        L.append("")
+    if facts.get("same_grain"):
+        L += ["## 粒度键相同的表（疑似重复，由你核对）", "",
+              "去掉分区列后粒度键一样：行数也相同的多半是同一份数据（视图与底表、重复接入），核对后在 sources 里留一张、"
+              "另一张在 note 里注明；行数不同的只是粒度相同。"]
+        for g in facts["same_grain"]:
+            L.append("- 粒度键 `" + ", ".join(g["columns"]) + "`：" + "、".join(
+                f"{x['asset']}（{'行数未知' if x.get('rows') is None else str(x['rows']) + ' 行'}）" for x in g["assets"]))
         L.append("")
     L += ["## 按主体分组", ""]
     for s in facts["subjects"]:

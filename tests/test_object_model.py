@@ -114,6 +114,42 @@ class TestEveryTableHasARole:
             "column": "opp_id", "in_grain": True, "source_status": "verified"}
 
 
+class TestWhereATableSits:
+    """一张表挂在哪个逻辑节点下面：模型在 sources 里写了 node 的按模型，没写按模型里的引用算；哪儿都没挂的归对象节点——
+    图上每张输入的表都看得见。一个节点下有多张表时，表要写清自己在节点里是什么、靠哪几列挂；粒度键相同的表提醒疑似重复。"""
+
+    def test_node_is_derived_from_references_unless_the_model_says_otherwise(self, built):
+        where = om.asset_nodes(built["model"])
+        assert (where["DWB_OPP_PLAN_D"]["node"], where["DWB_OPP_PLAN_D"]["node_role"]) == ("方案", "主表")
+        assert (where["DIM_CUSTOMER"]["node"], where["DWB_OPP_APPROVAL_D"]["node"]) == ("客户", "审批单")   # 关联键的对端
+        assert (where["DWB_OPP_INFO_D"]["node"], where["DWB_OPP_INFO_D"]["node_role"]) == ("机会点", "")  # 主数据源就是对象自己
+        assert all("node_given" not in v or v["node_given"] == "" for v in where.values())
+
+    def test_a_second_table_under_a_node_and_a_suspected_duplicate(self, built):
+        facts, model = copy.deepcopy(built["facts"]), copy.deepcopy(built["model"])
+        twin = copy.deepcopy(next(a for a in facts["assets"] if a["name"] == "DWB_OPP_PLAN_D"))
+        twin["name"], twin["rows"] = "DWB_OPP_PLAN_NODE_D", 180
+        next(a for a in facts["assets"] if a["name"] == "DWB_OPP_PLAN_D")["rows"] = 180
+        facts["assets"].append(twin)
+        facts["same_grain"] = ov.same_grain(facts["assets"])
+        model["sources"].append({"asset": "DWB_OPP_PLAN_NODE_D", "role": "组成部分的数据源", "node": "方案", "node_role": "明细"})
+        msgs = [r["message"] for r in om.check_model(model, facts, built["evidence"])["reminders"]]
+        assert any("没写靠哪几列挂在它的主表上" in m for m in msgs), msgs              # 写了节点内角色，就要说清怎么挂
+        assert any("疑似重复" in m and "180" in m for m in msgs), msgs                   # 粒度键相同、行数相同
+        model["sources"][-1].update(attach_key=["plan_id"])
+        assert not any("attach_key" in r["where"] for r in om.check_model(model, facts, built["evidence"])["reminders"])
+        full = om.materialize(model, facts, built["evidence"])
+        by = {s["asset"]: s for s in full["sources"]}
+        node = by["DWB_OPP_PLAN_NODE_D"]
+        assert (node["node"], node["node_role"], node["attach_key"], node["same_as"]) == ("方案", "明细", ["plan_id"], ["DWB_OPP_PLAN_D"])
+        assert by["DWB_OPP_PLAN_D"]["same_as"] == ["DWB_OPP_PLAN_NODE_D"]
+        assert "节点「方案」的明细，按 `plan_id` 挂" in om.render_model(model, facts, built["evidence"])   # markdown 的数据映射里也看得见
+        model["sources"][-1]["node"] = "方案明细"                                             # 落不了地的节点：提醒，按引用算
+        res = om.check_model(model, facts, built["evidence"])
+        assert any("不是模型里的节点" in r["message"] for r in res["reminders"])
+        assert {s["asset"]: s["node"] for s in om.enrich_sources(model, facts)}["DWB_OPP_PLAN_NODE_D"] == "机会点"
+
+
 class TestDataHonesty:
     def test_static_model_is_a_draft_with_four_unverified_relations(self, built):
         r = om.check_model(built["static"], built["facts"], None)

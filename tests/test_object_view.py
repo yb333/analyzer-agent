@@ -10,6 +10,7 @@
     pytest tests/test_object_view.py -v
 """
 
+import copy
 import json
 import shutil
 from pathlib import Path
@@ -165,9 +166,22 @@ class TestFacts:
 
     def test_facts_are_facts_not_judgements(self, facts):
         _, f = facts
-        assert set(f) == {"assets", "subjects", "shared_names", "same_origin", "etl_hits"}
+        assert set(f) == {"assets", "subjects", "shared_names", "same_origin", "etl_hits", "same_grain"}
         for key in ("cardinality", "multiplicity", "reliable", "relation_name", "object_name", "主数据源"):
             assert key not in json.dumps(f, ensure_ascii=False), key
+
+    def test_same_grain_groups_tables_with_the_same_key(self, facts):
+        """粒度键（去掉分区列）相同的表列成一组：疑似重复的线索；只列事实，是不是重复由模型核对。"""
+        _, f = facts
+        assert f["same_grain"] == []                                            # 样例五张表的粒度键各不相同
+        twin = copy.deepcopy(next(a for a in f["assets"] if a["name"] == "DWB_OPP_PLAN_D"))
+        twin["name"], twin["rows"] = "DWB_OPP_PLAN_I", 180
+        f2 = ov.build_facts(f["assets"] + [twin])
+        assert [(g["columns"], [x["asset"] for x in g["assets"]]) for g in f2["same_grain"]] == [
+            (["plan_id"], ["DWB_OPP_PLAN_D", "DWB_OPP_PLAN_I"])]
+        text = ov.render_facts(f2)
+        assert "## 粒度键相同的表（疑似重复，由你核对）" in text and "`plan_id`：DWB_OPP_PLAN_D（" in text and "DWB_OPP_PLAN_I（180 行）" in text
+        assert "## 粒度键相同" not in ov.render_facts(f)                           # 没有相同的就不出这一节
 
 
 class TestRenderAndInspect:

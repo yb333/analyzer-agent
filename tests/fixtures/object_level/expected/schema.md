@@ -26,13 +26,13 @@
 | `parts` | 是 | 组成部分：挂在对象下面的明细 / 度量（它们不是独立的对象）。每项 name、kind（随手写：明细 / 度量 / …）、source（资产名）、grain（这个部分的粒度）、key（它自己的键）、attach_key（用来挂在对象上的列）、cardinality（如 1:N）、per_object（每个对象平均有几个）、properties（**数组**，每一项就是一个属性，写法同上面临属性 items 里的一项：name、source、measure、values、copies…）、carried_copies（表里另带的副本：asset、columns、note）、evidence、confirmation |
 | `relations` | 是 | 关系：对象和组成部分、关联对象、来源之间怎么连。每项 kind（类型，自己起名：组合 / 来源 / 关联 / …）、name（关系的名字，别处靠名字引用它）、from、to（对象名 / 组成部分名 / 关联对象名）、multiplicity（from、to 两端的基数，如 1 / 0..1 / 0..N）、keys（关联键：每项 from（asset、column）、to（asset、column；对端没有数据源时可省）、reliable（这组键能不能用于取数）、issue（失效的原因，一句短话）、issue_on（失效的是哪一侧的列：from / to；不写就按「不在主数据源里的那一侧」算）、note），target（对端没有数据源时：known=false、note）、produced_by / changed_by（哪个动作产生 / 改变这条关系，填动作名）、warn（图上标的一句短话）、evidence、confirmation、notes |
 | `actions` | 是 | 动作：对象身上会发生的事，以及记录在哪。每项 name（别处靠名字引用它）、acts_on（作用于谁：对象名或组成部分名）、effect（带来什么改变）、recorded_in（记录在哪：每项 asset、columns）、basis（依据：事件记录 / 状态快照 / 数据推断，随手写）、evidence、confirmation、notes |
-| `sources` | 是 | 数据映射：输入的每张表在模型里是什么角色。每项 asset（资产名）、role（角色：主数据源 / 组成部分的数据源 / 关联对象的数据源 / 不属于本对象 …随手写）、grain（这张表一行是什么，一句话，可省）、note |
+| `sources` | 是 | 数据映射：输入的每张表在模型里是什么角色。每项 asset（资产名）、role（角色：主数据源 / 组成部分的数据源 / 关联对象的数据源 / 不属于本对象 …随手写）、grain（这张表一行是什么，一句话，可省）、node（这张表挂在哪个逻辑节点下面：组成部分名 / 关联对象名 / 对象名——一个节点下有多张表时才需要写，不写按模型里的引用算）、node_role（它在这个节点里是什么：主表 / 明细 / 扩展 …随手写）、attach_key（靠哪几列挂在节点的主表上，可省）、note（是重复接入的表就在这里注明） |
 | `issues` | 是 | 一致性问题：数据检查发现的、数据与模型对不上的地方，没有就留空数组。每项 kind、text、affects（影响到哪些关系或动作，填名字）、evidence |
 | `notes` | 否 | 说明：怎么读这份模型 |
 
 ## 关系怎么写
 
-- `kind` 自己起名，不设枚举。视图按关键词挑线型：组合 / 包含 → 实线加菱形（菱形在整体一方）；来源 / 派生 / 转化 → 虚线箭头指向上游；其余 → 实线箭头（关联）。
+- `kind` 自己起名，不设枚举。视图只按关键词决定节点摆在哪一边（来源 / 派生 / 转化类放上边），线型只表达验证与否。
 - `multiplicity` 写两端的基数：`1`（恰好一个）、`0..1`（可有可无）、`0..N`（零到多个）、`1..N`（至少一个）。两端都有数据的关系，基数要用数据查过再写。
 - `keys` 可以有多组：能用于取数的 `reliable: true`；失效的（冗余副本过期、回写不完整）标 `reliable: false` 并在 `issue` 里写一句原因。
 - 证据分三等，写在 `evidence` 里：各表说明书 `facts.relations` 里有的（加工中已关联）> 物理来源相同（血缘同源）> 只凭同名列、经数据验证。没有字段可连的两张表不要硬凑。

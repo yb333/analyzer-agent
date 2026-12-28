@@ -72,6 +72,8 @@ python {skill_dir}/run.py --object-dir {对象目录} --stage inspect --search �
   其余的表是它的组成部分，还是别的对象（关联对象）的数据源？
 - **同名列是不是同一个东西**：物理来源相同是线索；不同的看含义，用数据验证。没有字段可连的两张表不要硬凑，如实写明。
 - **「加工里已关联的」是最硬的证据**：某张表自己的加工里就把两列连过。
+- **粒度键相同的表**（事实里单列一节）多半是同一份数据（视图与底表、重复接入）：核对后留一张，另一张在 `sources` 的 note 里注明。
+- 一个逻辑节点底下可能有好几张表（比如审批有审批单、审批节点）：节点只建一个，表在 `sources` 里写清挂在哪个节点、是什么、靠哪几列挂。
 - 快照表之间的关联通常要带上数据日期。
 
 ### 第 2 步：写 model.json
@@ -81,8 +83,9 @@ python {skill_dir}/run.py --stage schema      # 结构说明 + 怎么记检查�
 ```
 
 把 `_internal/object/model_skeleton.json` 另存为 `_internal/object/model.json`，照结构说明填：`object`（定义、
-主数据源、标识、状态、分类）、`properties`、`parts`、`relations`、`actions`、`sources`（每张输入的表一个角色）、
-`issues`、`notes`。每条信息写上依据 `evidence` 和确认程度 `confirmation`（`static` 从各表说明书的事实得出 /
+主数据源、标识、状态、分类）、`properties`、`parts`、`relations`、`actions`、`sources`（每张输入的表一个角色；一个节点下有多张表时
+写 `node` 挂在哪个节点、`node_role` 在节点里是什么、`attach_key` 靠哪几列挂）、`issues`、`notes`。
+每条信息写上依据 `evidence` 和确认程度 `confirmation`（`static` 从各表说明书的事实得出 /
 `data` 数据验证过，要引用检查编号如 O003）。**关系与动作用名字互相引用，不设编号；关系类型 `kind` 自己起名。**
 
 ```bash
@@ -132,7 +135,9 @@ python {skill_dir}/run.py --object-dir {对象目录} --stage render     # 出 o
      "target": {"known": false, "note": "本次输入没有产品的数据源"}}],
   "actions": [{"name": "审批通过并转化", "acts_on": "机会点", "effect": "创建对象，并建立关系「来源于审批单」",
                "recorded_in": [{"asset": "DWB_OPP_APPROVAL_D", "columns": ["approve_date", "opp_id"]}], "basis": "事件记录"}],
-  "sources": [{"asset": "DWB_OPP_INFO_D", "role": "主数据源"}, {"asset": "DIM_CUSTOMER", "role": "关联对象的数据源"}],
+  "sources": [{"asset": "DWB_OPP_INFO_D", "role": "主数据源"}, {"asset": "DIM_CUSTOMER", "role": "关联对象的数据源"},
+              {"asset": "DWB_OPP_PLAN_NODE_D", "role": "组成部分的数据源", "node": "方案", "node_role": "明细", "attach_key": ["plan_id"],
+               "note": "方案的审批节点，靠 plan_id 挂在方案表上"}],
   "issues": []
 }
 ```

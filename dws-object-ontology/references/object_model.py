@@ -90,7 +90,9 @@ ITEMS = {
                "recorded_in（记录在哪：每项 asset、columns）、basis（依据：事件记录 / 状态快照 / 数据推断，随手写）、"
                "evidence、confirmation、notes",
     "sources": "每项 asset（资产名）、role（角色：主数据源 / 组成部分的数据源 / 关联对象的数据源 / 不属于本对象 …随手写）、"
-               "grain（这张表一行是什么，一句话，可省）、note",
+               "grain（这张表一行是什么，一句话，可省）、node（这张表挂在哪个逻辑节点下面：组成部分名 / 关联对象名 / 对象名——"
+               "一个节点下有多张表时才需要写，不写按模型里的引用算）、node_role（它在这个节点里是什么：主表 / 明细 / 扩展 …随手写）、"
+               "attach_key（靠哪几列挂在节点的主表上，可省）、note（是重复接入的表就在这里注明）",
     "issues": "每项 kind、text、affects（影响到哪些关系或动作，填名字）、evidence",
 }
 # 没写就算缺口的必填项（其余必填项没写只提醒）
@@ -116,8 +118,7 @@ def model_schema_doc() -> str:
         cell = doc + (f"。{ITEMS[path]}" if path in ITEMS else "")
         L.append(f"| `{path}` | {'是' if req else '否'} | {_cell(cell)} |")
     L += ["", "## 关系怎么写", "",
-          "- `kind` 自己起名，不设枚举。视图按关键词挑线型：组合 / 包含 → 实线加菱形（菱形在整体一方）；"
-          "来源 / 派生 / 转化 → 虚线箭头指向上游；其余 → 实线箭头（关联）。",
+          "- `kind` 自己起名，不设枚举。视图只按关键词决定节点摆在哪一边（来源 / 派生 / 转化类放上边），线型只表达验证与否。",
           "- `multiplicity` 写两端的基数：`1`（恰好一个）、`0..1`（可有可无）、`0..N`（零到多个）、`1..N`（至少一个）。"
           "两端都有数据的关系，基数要用数据查过再写。",
           "- `keys` 可以有多组：能用于取数的 `reliable: true`；失效的（冗余副本过期、回写不完整）标 `reliable: false` "
@@ -504,6 +505,24 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
         asset_ok(s.get("asset"), f"sources[{n}].asset")
         if not str(s.get("role") or "").strip():
             remind(f"sources[{n}].role", f"表 {s.get('asset', '')} 没写角色（主数据源 / 组成部分的数据源 / 关联对象的数据源 …）")
+    # 每张表挂在哪个节点：模型写了 node 的要能落地；不是节点主表的表最好写清靠哪几列挂
+    names, where_ = _node_names(model), asset_nodes(model)
+    for n, s in enumerate(sources):
+        info = where_.get(str(s.get("asset") or "").strip())
+        if not info:
+            continue
+        asset, given, node = s.get("asset", ""), info["node_given"], info["node"]
+        if given and given not in names:
+            remind(f"sources[{n}].node", f"表 {asset} 的 node「{given}」不是模型里的节点（组成部分名 / 关联对象名 / 对象名），按「{node}」算")
+        elif given and info["primary"] and given != info["primary"]:
+            remind(f"sources[{n}].node", f"表 {asset} 写着挂在「{given}」下，但它又是「{info['primary']}」的数据源——两处只能留一处，按「{given}」算")
+        if info["node_role"] and not info["attach_key"] and given and given != _obj(model.get("object")).get("name"):
+            remind(f"sources[{n}].attach_key", f"表 {asset} 是「{node}」的{info['node_role']}，没写靠哪几列挂在它的主表上（attach_key）")
+    for g in facts.get("same_grain") or []:          # 粒度键相同的表：行数也相同的多半是同一份数据
+        rows = [x.get("rows") for x in g["assets"]]
+        if len(rows) > 1 and all(r is not None for r in rows) and len(set(rows)) == 1:
+            remind("sources", f"{'、'.join(x['asset'] for x in g['assets'])} 粒度键相同（{', '.join(g['columns'])}）、行数都是 {rows[0]}"
+                              "——疑似重复，核对后留一张，另一张在 note 里注明")
 
     # ── 一致性问题 ──
     for n, i in enumerate(issues):
@@ -565,9 +584,11 @@ def enrich_sources(model: dict, facts: dict, object_dir="") -> list:
     source = str(obj.get("source") or "").strip()
     roles = {str(s.get("asset") or "").strip(): s for s in _items(model, "sources")}
     feeds = _feeds(model)
+    where_, twins = asset_nodes(model), _twins(facts)
     out = []
     for a in facts["assets"]:
         s = _obj(roles.get(a["name"]))
+        w = where_.get(a["name"], {"node": "", "node_role": "", "attach_key": []})
         anchor = [key] if key and key in {c["name"].lower() for c in a["columns"]} else []
         unique = bool(anchor) and all(c in [g.lower() for g in a["grain"]] for c in anchor) and \
             {g.lower() for g in a["grain"]} - set(anchor) <= {c.lower() for c in a["partition_columns"]}
@@ -583,7 +604,60 @@ def enrich_sources(model: dict, facts: dict, object_dir="") -> list:
                     "anchor": anchor, "anchor_unique": unique, "grain_columns": ", ".join(a["grain"]),
                     "partition_columns": list(a["partition_columns"]),
                     "time_basis": _short_time(a["time_basis"]), "manual_status": a["status"],
-                    "manual_html": link, "feeds": feeds.get(a["name"], {"object": [], "properties": 0, "parts": [], "relations": [], "actions": []})})
+                    "manual_html": link, "feeds": feeds.get(a["name"], {"object": [], "properties": 0, "parts": [], "relations": [], "actions": []}),
+                    "node": w["node"], "node_role": w["node_role"], "attach_key": list(w["attach_key"]),
+                    "same_as": twins.get(a["name"], []), "same_grain_as": twins.get(a["name"] + "#grain", [])})
+    return out
+
+
+def _node_names(model: dict) -> set:
+    """模型里的逻辑节点名：对象名 + 组成部分名 + 关系指向的对端名。"""
+    names = [_obj(model.get("object")).get("name")] + [p.get("name") for p in _items(model, "parts")] + \
+            [r.get("to") for r in _items(model, "relations")]
+    return {str(n).strip() for n in names if n and str(n).strip()}
+
+
+def asset_nodes(model: dict) -> dict:
+    """每张表挂在哪个逻辑节点下面：{资产名: {node, node_given, node_role, attach_key, primary}}。
+
+    模型在 sources 里写了 node 的按它（写得不落地的不算，check 会提醒）；没写就按模型里的引用算：组成部分的数据源挂在那个
+    组成部分上、主数据源挂在对象上、作为关联键对端的表挂在对端节点上；哪儿都没挂的表归对象节点——每张输入的表都要在图上看得见。
+    """
+    obj = _obj(model.get("object"))
+    obj_name, names, primary = str(obj.get("name") or "").strip(), _node_names(model), {}
+    for p in _items(model, "parts"):
+        if p.get("source"):
+            primary.setdefault(str(p["source"]).strip(), str(p.get("name") or "").strip())
+    if obj.get("source"):
+        primary.setdefault(str(obj["source"]).strip(), obj_name)
+    for r in _items(model, "relations"):
+        for k in _items(r, "keys"):
+            t = _obj(k.get("to"))
+            if t.get("asset") and str(r.get("to") or "").strip() in names:
+                primary.setdefault(str(t["asset"]).strip(), str(r.get("to")).strip())
+    out = {}
+    for s in _items(model, "sources"):
+        asset = str(s.get("asset") or "").strip()
+        if not asset:
+            continue
+        given = str(s.get("node") or "").strip()
+        node = given if given in names else primary.get(asset, obj_name)
+        out[asset] = {"node": node, "node_given": given, "primary": primary.get(asset, ""),
+                      "node_role": str(s.get("node_role") or "").strip() or ("主表" if primary.get(asset) == node and node != obj_name else ""),
+                      "attach_key": [str(k).strip() for k in (s.get("attach_key") or []) if str(k).strip()]}
+    return out
+
+
+def _twins(facts: dict) -> dict:
+    """疑似重复的表：粒度键相同的互为对照（same_grain）；行数也相同的（same_as）。键是资产名。"""
+    out = {}
+    for g in facts.get("same_grain") or []:
+        names = [x["asset"] for x in g["assets"]]
+        for x in g["assets"]:
+            out.setdefault(x["asset"] + "#grain", []).extend(n for n in names if n != x["asset"])
+            if x.get("rows") is not None:
+                out.setdefault(x["asset"], []).extend(n for n, y in zip(names, g["assets"])
+                                                     if n != x["asset"] and y.get("rows") == x["rows"])
     return out
 
 
@@ -651,11 +725,22 @@ def drill_payload(facts: dict) -> dict:
     out = {}
     for a in facts["assets"]:
         cols = {c["id"]: c for c in a["columns"]}
-        out[a["name"]] = {"status": a["status"], "row": a["one_sentence"], "families": [
+        out[a["name"]] = {"status": a["status"], "row": a["one_sentence"], "subject": a.get("subject", ""),
+                          "grain": list(a.get("grain") or []), "pk": list(a.get("pk") or []),
+                          "partition_columns": list(a.get("partition_columns") or []), "rows": a.get("rows"),
+                          "table": a.get("table", ""), "families": [
             {"id": g["id"], "name": g["name"], "role": g["role"], "meaning": g["meaning"],
              "columns": [c for i in g["fields"] for c in [next((x for x in a["columns"] if x["name"] == i), None)] if c]}
             for g in a["groups"]]}
     return out
+
+
+def _node_cell(s: dict) -> str:
+    """数据映射表里"挂在哪个节点"的那一截：不是节点主表的表才写。"""
+    role, keys = s.get("node_role") or "", ", ".join(s.get("attach_key") or [])
+    if not role or role == "主表" or s.get("role") == "主数据源":
+        return ""
+    return f"<br>节点「{s.get('node') or '—'}」的{_cell(role)}" + (f"，按 `{_cell(keys)}` 挂" if keys else "")
 
 
 def _src(s) -> str:
@@ -801,7 +886,7 @@ def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="",
         L += ["- 无", ""]
 
     L += ["## 数据映射", "| 表 | 角色 | 对象标识列 | 唯一 | 一行是什么 | 粒度键 | 时间口径 | 说明书 |", "|---|---|---|---|---|---|---|---|"]
-    L += [f"| {s['asset']} | {_cell(s['role'] or '—')} | `{_cell(', '.join(s['anchor']))}` | {'是' if s['anchor_unique'] else '否'} | "
+    L += [f"| {s['asset']} | {_cell(s['role'] or '—')}{_node_cell(s)} | `{_cell(', '.join(s['anchor']))}` | {'是' if s['anchor_unique'] else '否'} | "
           f"{_cell(s['grain'])}｜{_cell(s['grain_columns'])}｜{_cell(s['time_basis'])} | {s['manual_status'] or '—'} |"
           for s in full["sources"]]
     L += ["", "## 一致性问题"]

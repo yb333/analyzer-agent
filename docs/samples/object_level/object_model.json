@@ -804,7 +804,12 @@
           "属于客户"
         ],
         "actions": []
-      }
+      },
+      "node": "客户",
+      "node_role": "主表",
+      "attach_key": [],
+      "same_as": [],
+      "same_grain_as": []
     },
     {
       "asset": "DWB_OPP_APPROVAL_D",
@@ -832,7 +837,12 @@
         "actions": [
           "审批通过并转化"
         ]
-      }
+      },
+      "node": "审批单",
+      "node_role": "主表",
+      "attach_key": [],
+      "same_as": [],
+      "same_grain_as": []
     },
     {
       "asset": "DWB_OPP_FCST_M",
@@ -862,7 +872,12 @@
         "actions": [
           "预测更新"
         ]
-      }
+      },
+      "node": "预测",
+      "node_role": "主表",
+      "attach_key": [],
+      "same_as": [],
+      "same_grain_as": []
     },
     {
       "asset": "DWB_OPP_INFO_D",
@@ -903,7 +918,12 @@
           "赢单 / 输单",
           "客户转派"
         ]
-      }
+      },
+      "node": "机会点",
+      "node_role": "",
+      "attach_key": [],
+      "same_as": [],
+      "same_grain_as": []
     },
     {
       "asset": "DWB_OPP_PLAN_D",
@@ -934,7 +954,12 @@
         "actions": [
           "方案创建 / 提交 / 确认"
         ]
-      }
+      },
+      "node": "方案",
+      "node_role": "主表",
+      "attach_key": [],
+      "same_as": [],
+      "same_grain_as": []
     }
   ],
   "issues": [
