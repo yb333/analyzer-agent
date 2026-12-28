@@ -151,18 +151,13 @@ class TestWhereATableSits:
 
 
 class TestUpstreamGate:
-    def test_a_draft_manual_upstream_is_a_reminder_and_shows_at_prepare(self, built):
-        """对象级对上游有门槛：说明书写得再好，站着的表没验证就要提醒（只提醒不拦；主数据源没验证时状态本来就到不了已验证）。"""
+    def test_an_unverified_manual_upstream_is_a_gap(self, built):
+        """对象级对上游有门槛（用户定调：校验过才能作为依据，不然对象级又得自己跑一遍）：哪张表的说明书没验证，就是缺口、到不了已验证。"""
         facts = copy.deepcopy(built["facts"])
         next(a for a in facts["assets"] if a["name"] == "DIM_CUSTOMER")["status"] = "draft"
         res = om.check_model(built["model"], facts, built["evidence"])
-        assert res["status"] == "verified" and res["gaps"] == []                 # 关联对象的说明书没验证：只提醒，不影响状态
-        assert any("DIM_CUSTOMER 的资产说明书还没验证（draft）" in r["message"] for r in res["reminders"])
-        next(a for a in facts["assets"] if a["name"] == "DWB_OPP_INFO_D")["status"] = "draft"
-        res = om.check_model(built["model"], facts, built["evidence"])
-        assert res["status"] == "draft"                                           # 主数据源的说明书没验证：状态到不了已验证
-        assert any("DWB_OPP_INFO_D 的资产说明书还没验证" in r["message"] for r in res["reminders"])
-        assert not [r for r in om.check_model(built["model"], built["facts"], built["evidence"])["reminders"] if "资产说明书还没验证" in r["message"]]
+        assert res["status"] == "draft" and any("DIM_CUSTOMER 的资产说明书还没验证（draft）——校验过才能作为依据" in g["message"] for g in res["gaps"])
+        assert om.check_model(built["model"], built["facts"], built["evidence"])["gaps"] == []     # 全部已验证：没有这个缺口
 
 
 class TestDataHonesty:
@@ -180,7 +175,8 @@ class TestDataHonesty:
         f2 = copy.deepcopy(facts)
         next(a for a in f2["assets"] if a["name"] == "DWB_OPP_INFO_D")["status"] = "draft"
         r = om.check_model(built["model"], f2, ev)
-        assert r["status"] == "draft" and r["gaps"] == [] and any("没到已验证" in x["message"] for x in r["reminders"])
+        assert r["status"] == "draft" and any("没到已验证" in x["message"] for x in r["reminders"])
+        assert any("资产说明书还没验证" in g["message"] for g in r["gaps"])       # 主数据源没验证：既是缺口，也到不了已验证
         m = copy.deepcopy(built["model"])
         m["relations"][1]["evidence"] = [e for e in m["relations"][1]["evidence"] if not e.startswith("O")]
         assert om.check_model(m, facts, ev)["unchecked"] == ["包含预测"]                      # 去掉引用的检查就又没验证了

@@ -148,7 +148,7 @@ def stage_prepare(args) -> None:
           + "、".join(a["name"] for a in assets))
     drafts = [a["name"] for a in assets if a.get("status") != "verified"]
     print(f"资产说明书：已验证 {len(assets) - len(drafts)} 张" + (f"，还没验证 {len(drafts)} 张（{'、'.join(drafts)}）——"
-          "对象模型要到「已验证」，至少主数据源的说明书得先验证" if drafts else ""))
+          "——没验证的说明书不能作为依据，先回资产本体技能验证到已验证" if drafts else ""))
     if skipped:
         print(f"没当作资产目录的子文件夹：{'、'.join(d.name for d in skipped)}（里面没有 {ov.MANUAL_NAME}，没当作这个对象的表）")
     pending = ov.pending_asset_dirs(args.object_dir) if mode == "auto" else []

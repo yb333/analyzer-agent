@@ -1333,6 +1333,74 @@ def append_i_view_step(raw: dict, input_path: Path) -> dict | None:
     return None
 
 
+def _final_f_rule(rules: list):
+    """链路最后一步的 F 表规则：先找交换分区的 exchange_source_table，再找最后一个非中间表（视图步骤不算）。"""
+    for rule in reversed(rules):
+        if rule.rule_type == 9 and rule.exchange_source_table:
+            return rule, rule.target_schema, rule.exchange_source_table
+    for rule in reversed(rules):
+        if getattr(rule, "is_view_step", False):
+            continue
+        if not _is_intermediate_table(rule.target_table):
+            return rule, rule.target_schema, rule.target_table
+    return None, "", ""
+
+
+def append_i_view_step_from_ddl(raw: dict, ddl_files: list) -> dict | None:
+    """制品目录通道：DDL 清单里有 F 表对应的 I 视图（CREATE VIEW … AS SELECT … FROM f_table）时，把视图追加为链路最后一步。
+
+    与代码仓通道的 append_i_view_step 同一套做法（F→I，视图 SQL 解析进知识草稿），只是视图 SQL 来自制品目录里的 DDL。
+    内网资产是 _i 视图、制品包只对着 _f 表：_i 上的逻辑（关联维表扩属性、合并两张 _f）不追加进来，说明书就看不到。
+
+    Returns: i_view_info（含 view_rule_code，供 apply_meta_enrichments 查 view_step）或 None（没有 / 提不出 SELECT）。
+    """
+    rules = raw.get("rules") or []
+    f_rule, f_schema, f_table = _final_f_rule(rules)
+    if not (f_rule and f_table and ddl_files):
+        return None
+    f_full = f"{f_schema}.{f_table}".lower() if f_schema else f_table.lower()
+    f_short = f_full.split(".")[-1]
+    _has_view = re.compile(r"create\s+(?:or\s+replace\s+)?view", re.IGNORECASE)
+    # 视图名：引号标识符容错（"dws"."dwb_x_i" / dws."dwb_x_i" / 裸名三形态）；CREATE 关键字换行也容
+    _name = re.compile(
+        r'CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+((?:"[^"]+"|[\w]+)(?:\s*\.\s*(?:"[^"]+"|[\w]+))*)',
+        re.IGNORECASE)
+    for path in ddl_files:
+        try:
+            content = Path(path).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        cl = content.lower()
+        if not _has_view.search(cl) or (f_full not in cl and f_short not in cl):
+            continue
+        nm, view_sql = _name.search(content), _extract_view_sql(content)
+        if not nm or not view_sql:
+            continue
+        parts = [p.strip().strip('"') for p in nm.group(1).split(".")]
+        view_schema = parts[0] if len(parts) > 1 else (f_schema or "")
+        view_name = parts[-1]
+        if not view_name or view_name.lower() == f_short:
+            continue  # 空名（截断残片）或自引用（非视图）
+        max_seq = max((r.exec_sequence for r in rules), default=0)
+        rules.append(RawRule(
+            rule_code=f"{f_rule.rule_code}_VIEW",
+            rule_name=f"{f_rule.rule_name}（I视图）",
+            rule_type=1,
+            exec_sequence=max_seq + 1,
+            target_schema=view_schema,
+            target_table=view_name,
+            delete_mode="",
+            query_sql=view_sql,
+            rule_group_code=f_rule.rule_group_code,
+            rule_group_en=f_rule.rule_group_en,
+            is_view_step=True,
+        ))
+        return {"is_view": True, "view_table": view_name, "view_schema": view_schema,
+                "base_table": f_table, "base_schema": f_schema,
+                "view_rule_code": f"{f_rule.rule_code}_VIEW", "ddl_path": str(path)}
+    return None
+
+
 def apply_meta_enrichments(knowledge: dict, i_view_info: dict | None,
                            schedule_info: dict | None, dq_rules: list | None,
                            dq_declared_absent: bool = False) -> None:

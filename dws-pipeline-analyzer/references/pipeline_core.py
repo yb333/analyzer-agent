@@ -23,7 +23,7 @@ from pathlib import Path
 
 from analyzer import read_excel
 from engine import analyze_pipeline, detect_dialect
-from inputs import (ManifestError, assemble_artifact_dir, read_lts_excel,
+from inputs import (ManifestError, append_i_view_step_from_ddl, assemble_artifact_dir, read_lts_excel,
                     read_dq_excel, stage_ddl_files, discover_i_view_from_ddl,
                     apply_meta_enrichments)
 
@@ -32,7 +32,7 @@ class AssemblyError(Exception):
     """制品/装配问题。通道捕获后打印 stderr + exit(1)（语义同 facts 调用合同 exit 1）。"""
 
 
-def run_from_dir(dir_path, *, include_dq: bool = True, channel: str = "facts",
+def run_from_dir(dir_path, *, include_dq: bool = True, channel: str = "facts", with_i_view_step: bool = False,
                  entry_title: str = "") -> dict:
     """制品目录 → 分拣 → 读取 → 引擎 → 增强（一次装配，双通道共用）。
 
@@ -42,6 +42,8 @@ def run_from_dir(dir_path, *, include_dq: bool = True, channel: str = "facts",
         channel: 错误消息前缀（"facts" / "spec"）
         entry_title: 入口标题行，原样打印在分拣日志之后（facts 传
             "=== asset_facts（facts 入口）==="，spec 传自己的）
+        with_i_view_step: True=DDL 清单里有 F 表对应的 I 视图时，把视图追加为链路最后一步（资产是 _i 视图，视图逻辑要解析
+            进知识草稿——/analyze 用）；False=只认视图名记进 asset_info（facts / spec 导出用：导出的规则必须仍是制品包里的那几条）
 
     Returns: dict，键：
         asm             assemble_artifact_dir 的结果（execution_tasks/lts/dq/ddl/unrecognized）
@@ -113,6 +115,16 @@ def run_from_dir(dir_path, *, include_dq: bool = True, channel: str = "facts",
         # chain collection 场景：各组 DDL stage 目录要传给合并分析（engine 多目录）
         print(f"  [DDL] stage 目录: {ddl_dir}")
 
+    # ── I 视图（DDL 清单里的 CREATE VIEW … AS SELECT … FROM 目标表）：资产是 _i 视图、制品包只对着 _f 表时，
+    #    视图逻辑（扩维、合并）只有解析进来才能进知识草稿——追加为链路最后一步，与代码仓通道同一套做法（F→I）──
+    i_view_info = None
+    if with_i_view_step and asm["ddl"]:
+        i_view_info = append_i_view_step_from_ddl(raw, asm["ddl"])
+        rules = raw["rules"]
+        if i_view_info:
+            print(f"Step 2b: 发现 I 视图（DDL）{i_view_info['view_schema']}.{i_view_info['view_table']}")
+            print(f"  链路扩展: F表 {i_view_info['base_table']} → I视图 {i_view_info['view_table']}")
+
     # ── 引擎 ──
     sql_texts = [r.query_sql for r in rules if r.query_sql]
     dialect = detect_dialect(sql_texts)
@@ -127,20 +139,21 @@ def run_from_dir(dir_path, *, include_dq: bool = True, channel: str = "facts",
     )
     # 目录通道 DQ 两态：未检出 = dq_rules=[]（"无"由闸口人扫兜底，不前置停等）
     apply_meta_enrichments(
-        knowledge, None, schedule_info, dq_rules,
+        knowledge, i_view_info, schedule_info, dq_rules,
         dq_declared_absent=(dq_rules is None))
 
-    # I 视图识别：DDL 清单里的 CREATE VIEW ... FROM 目标表（docs/16 缺口 1）
+    # I 视图识别（兜底）：DDL 里有视图壳、但提不出 SELECT 时，仍只记名字（docs/16 缺口 1）
     # （在 crosscheck 之前注入——crosscheck 不依赖 asset_info，双通道顺序均安全）
-    i_view = discover_i_view_from_ddl(
-        asm["ddl"], engine_ctx.get("final_target_schema", ""),
-        engine_ctx.get("final_target_table", ""))
-    if i_view:
-        knowledge["meta"]["asset_info"] = {
-            "is_view": True, "view_table": i_view["view_name"],
-            "view_schema": i_view["view_schema"], "base_table": engine_ctx.get("final_target_table", ""),
-            "base_schema": engine_ctx.get("final_target_schema", ""), "view_step": ""}
-        print(f"  [DDL] 识别 I 视图: {i_view['view_schema']}.{i_view['view_name']}")
+    if not i_view_info:
+        i_view = discover_i_view_from_ddl(
+            asm["ddl"], engine_ctx.get("final_target_schema", ""),
+            engine_ctx.get("final_target_table", ""))
+        if i_view:
+            knowledge["meta"]["asset_info"] = {
+                "is_view": True, "view_table": i_view["view_name"],
+                "view_schema": i_view["view_schema"], "base_table": engine_ctx.get("final_target_table", ""),
+                "base_schema": engine_ctx.get("final_target_schema", ""), "view_step": ""}
+            print(f"  [DDL] 识别 I 视图: {i_view['view_schema']}.{i_view['view_name']}")
 
     # DDL provenance：stage 路径翻译回原路径
     if ddl_map:

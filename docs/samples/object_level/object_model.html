@@ -143,8 +143,8 @@
   td.nw, th.nw { white-space:nowrap; }
   td.wide { min-width:220px; }
 
-  /* 关系图：画法参考 ER 图。框 = 模型里的一个节点（角色色条 + 名字 + 它底下的表），连线 = 关系（乌鸦脚基数 + 1 : N 文字）。
-     节点按数量摊到对象四周，框可以拖动；窄到放不下才整图缩小、横向滚动 */
+  /* 关系图：画法参考 ER 图，排法是导图式的"对象居中、左右两翼"。节点是一张卡片（角色色条 + 名字 + 它是什么 + 有哪些内容 + 底下的表），
+     连线是关系（乌鸦脚基数 + 1 : N 文字）。只用来看，不编辑；窄到放不下才整图缩小、横向滚动 */
   .diagram-card { padding:14px 16px 12px; }
   .dlegend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; font-size:12px; color:var(--ink-2); margin:-2px 0 8px; }
   .dlegend .dl-t { color:var(--mute); margin-left:6px; }
@@ -152,15 +152,16 @@
   .dlegend .dl-item { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
   .dlegend svg { display:block; overflow:visible; }
   .diagram-scroll { overflow-x:auto; }
-  #diagram svg.diagram { display:block; margin:0 auto; width:100%; min-width:720px; height:auto; }
+  #diagram svg.diagram { display:block; margin:0 auto; width:100%; min-width:760px; height:auto; }
   svg.diagram text { font-family:inherit; }
-  .diagram .box { cursor:grab; transition:opacity .12s; filter:drop-shadow(0 1px 2px rgba(23,34,47,.10)); }
-  .diagram .box:active { cursor:grabbing; }
+  .diagram .box { cursor:pointer; transition:opacity .12s; filter:drop-shadow(0 1px 2px rgba(23,34,47,.10)); }
   .diagram .box rect.frame { fill:#fff; stroke:#dfe5ec; stroke-width:1; }
   .diagram .box:hover rect.frame { stroke:#1f3a5f; stroke-width:1.4; }
   .diagram .box.unknown rect.frame { stroke:#a3afbf; stroke-dasharray:5 4; fill:#fafbfc; }
   .diagram .ttl { font-size:15px; font-weight:700; fill:#fff; }
   .diagram .bandnote { font-size:11px; fill:rgba(255,255,255,.88); }
+  .diagram .def { font-size:12px; fill:var(--ink-2); }
+  .diagram .chiptext { font-size:11.5px; fill:var(--ink-2); }
   .diagram .tname { font-family:var(--mono); font-size:12.5px; font-weight:600; fill:var(--ink); }
   .diagram .trole { font-size:11px; fill:var(--mute); }
   .diagram .grain { font-size:12px; fill:var(--ink-2); }
@@ -169,8 +170,9 @@
   .diagram .sep { stroke:var(--line); stroke-width:1; }
   .diagram .tbl { cursor:pointer; }
   .diagram .edge { cursor:pointer; transition:opacity .12s; }
-  .diagram .edge .ln { fill:none; stroke-width:1.6; }
-  .diagram .edge .hit { fill:none; stroke:transparent; stroke-width:16; }   // 加宽可点区域，细线也好点中
+  .diagram .edge .ln { fill:none; stroke-width:1.7; }
+  .diagram .ln.orphan { fill:none; stroke:#c5cdd8; stroke-width:1.3; stroke-dasharray:2 4; }   /* 没记录到与对象的关系 */
+  .diagram .edge .hit { fill:none; stroke:transparent; stroke-width:16; }   /* 加宽可点区域，细线也好点中 */
   .diagram .edge .lbl { font-size:12.5px; font-weight:600; fill:var(--ink); paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
   .diagram .edge .ratio { font-size:12px; font-weight:600; fill:var(--ink-2); paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
   .diagram .edge .key { font-family:var(--mono); font-weight:500; font-size:12px; fill:var(--ink-2); paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
@@ -340,8 +342,9 @@ function openRelDrawer(name) {
 }
 
 // ── 关系图 ──
-// 画法参考 ER 图：框是模型里的逻辑节点（对象 / 组成部分 / 关联对象 / 来源），框里列它底下的表——每张输入的表都在图上出现一次；
-// 连线是节点之间的关系，两端乌鸦脚记号 + "1 : 0..N" 文字。节点按数量摊到对象四周（哪边都不会堆太高），框可以拖动微调。
+// 画法参考 ER 图，排法是导图式的"对象居中、左右两翼"：对象在正中，其余节点分列左右（按高度均衡，哪边都不会一边空一边堆满），
+// 从对象出发的曲线连到每个节点，没有交叉也没有折角。节点是一张卡片：角色色条 + 名字 + 它是什么 + 有哪些内容 + 底下的表，
+// 每张输入的表都在图上出现一次。这张图只用来看，不编辑。
 function style(r) {
   const k = `${(r && r.kind) || ''} ${(r && r.name) || ''}`;
   if (/组合|组成|包含|聚合|拥有|部分|整体/.test(k)) return 'composition';
@@ -359,6 +362,16 @@ const fit = (s, width, fs, mono) => {
   for (const ch of s) { if (w(out + ch + '…') > width) break; out += ch; }
   return out + '…';
 };
+const wrap = (text, width, fs, maxLines) => {      // 按字断行（中文没有空格）；放不下就截断加省略号
+  const out = []; let line = '';
+  for (const ch of String(text || '')) {
+    if (tw(line + ch, fs) <= width) { line += ch; continue; }
+    if (out.length + 1 >= maxLines) { line = fit(line + '…', width, fs); break; }
+    out.push(line); line = ch;
+  }
+  if (line) out.push(line);
+  return out;
+};
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // 基数是模型随手写的文字：认得出的画成乌鸦脚记号，认不出的原样写成小字
 function parseMult(v) {
@@ -370,11 +383,11 @@ function parseMult(v) {
   if (/^0\.\.1$|^0[到至-]1$|^0$|^零$/.test(s)) return {many: false, zero: true};
   return null;
 }
-const DG = {m: 16, w: 244, gapH: 200, gapV: 170, gap: 24, band: 34, pad: 12, block: 62, sep: 9, entry: 28, bandPad: 20, line: 18};
+const DG = {m: 16, w: 256, gap: 200, gapV: 22, band: 34, pad: 12, line: 17, chipH: 22, tbl: 60, sep: 8, entry: 26, bandPad: 22};
 const BAND = {object: '#1f3a5f', part: '#2457d6', source: '#6d28d9', target: '#6b7a8f', unknown: '#a3afbf'};
-const bandOf = (n) => (!n.tables.length ? 'unknown' : n.type === 'object' ? 'object' : n.type === 'part' ? 'part' : (style(n.relation || {}) === 'derivation' ? 'source' : 'target'));
 let NODES, EDGES, LAYOUT;
 const roleOf = (n) => (n.type === 'object' ? '对象' : n.type === 'part' ? '组成部分' : (style(n.relation || {}) === 'derivation' ? '来源' : '关联对象'));
+const bandOf = (n) => (!n.tables.length ? 'unknown' : n.type === 'object' ? 'object' : n.type === 'part' ? 'part' : (style(n.relation || {}) === 'derivation' ? 'source' : 'target'));
 const hasCol = (asset, col) => { const d = DRILL[asset] || {}; return objs(d.families).some((f) => objs(f.columns).some((c) => c.name === col)); };
 function pkOf(asset) {
   const d = DRILL[asset] || {}, parts = arr(d.partition_columns).map((c) => String(c).toLowerCase());
@@ -407,44 +420,63 @@ function buildGraph() {
   NODES.forEach((n) => {
     n.tables.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
     n.asset = n.tables.length ? n.tables[0].asset : '';
-    n.h = DG.band + DG.pad + (n.tables.length ? n.tables.length * DG.block + Math.max(0, n.tables.length - 1) * DG.sep + 6 : DG.line + 8);
+    const c = contentOf(n);
+    n.defLines = c.def; n.chips = c.chips;         // chips：已按行分好的小标签 [[{t, tip, w}]]
+    const defH = n.defLines.length ? n.defLines.length * DG.line + 6 : 0, chipH = n.chips.length ? n.chips.length * DG.chipH + 8 : 0;
+    const tblH = n.tables.length ? n.tables.length * DG.tbl + Math.max(0, n.tables.length - 1) * DG.sep + 8 : DG.line + 6;
+    n.h = DG.band + DG.pad + defH + chipH + tblH + 6;
   });
-  main.h = Math.max(main.h, 150);
+  main.h = Math.max(main.h, 190);
   EDGES = RELS.map((r) => ({r, a: NODES.get(r.from), b: NODES.get(r.to)})).filter((e) => e.a && e.b && e.a !== e.b);
 }
 
-// 节点按数量摊到对象四周：来源在上、组成部分其次、关联对象在后，同类挨着；上 → 右 → 下 → 左 依次分，每边数量相近
+// 节点卡片上的内容：它是什么（一两行）+ 有哪些内容（属性分组 / 状态 / 族，小标签）+ 底下的表（在 renderNode 里画）
+function contentOf(n) {
+  const W = DG.w - 28, chips = [];
+  const wrapChips = (items) => {                   // 小标签按卡片宽度折行；最多 8 个，多的并成一个"+n"（悬停看）
+    if (items.length > 8) items = items.slice(0, 7).concat([{t: `+${items.length - 7}`, tip: items.slice(7).map((c) => c.t).join('、')}]);
+    const rows = [[]]; let x = 0;
+    items.filter((c) => c.t).forEach((c) => { const cw = tw(c.t, 11.5) + 22; if (x && x + cw > W) { rows.push([]); x = 0; } rows[rows.length - 1].push({...c, w: cw}); x += cw + 6; });
+    return rows;
+  };
+  const one = (t) => fit(t, W, 12);
+  if (n.type === 'object') {
+    propertyGroups().forEach(([name, items]) => chips.push({t: `${name} ${items.length}`, tip: items.map((it) => it.name).join('、')}));
+    objs(O.state).forEach((s) => chips.push({t: `${s.name} ${arr(s.values).length}`, tip: String(s.flow || arr(s.values).join(' → '))}));
+    objs(O.classifications).forEach((c) => chips.push({t: String(c.name || ''), tip: arr(c.values).map((v) => (v && typeof v === 'object' ? v.value : v)).join('、')}));
+    return {def: wrap(O.definition, W, 12, 2), chips: wrapChips(chips)};
+  }
+  if (n.part) {
+    const p = n.part;
+    itemsOf(p).forEach((it) => chips.push({t: String(it.name || ''), tip: [it.measure ? '度量：' + it.measure : '',
+      arr(it.values).length ? '取值：' + arr(it.values).join('、') : ''].filter(Boolean).join('｜')}));
+    return {def: [one([p.kind, p.grain].filter(Boolean).join(' · '))], chips: wrapChips(chips)};
+  }
+  const s = sourceOf(n.asset);                     // 关联对象：模型里没有它的属性，列它那张表的族
+  objs((DRILL[n.asset] || {}).families).forEach((f) => chips.push({t: `${f.name} ${arr(f.columns).length}`, tip: arr(f.columns).map((c) => c.name).join('、')}));
+  const rel = RELS.find((r) => r.to === n.name), note = rel && rel.target && rel.target.known === false ? String(rel.target.note || '') : '';
+  return {def: [one([s.role, s.grain].filter(Boolean).join(' · ') || note || (n.asset ? '' : '本次输入没有它的数据源'))], chips: wrapChips(chips)};
+}
+
+// 排法：其余节点按 来源 → 关联对象 → 组成部分 排好，按高度切成两半（高的那半和矮的那半差得最少），左边一半、右边一半；
+// 两列各自对着对象卡片居中——不管哪类节点多少，左右都是匀称的
 function layout() {
   const main = NODES.get(O.name), sats = [...NODES.values()].filter((n) => n !== main);
-  const rank = (n) => (n.type === 'part' ? 1 : style(n.relation || {}) === 'derivation' ? 0 : 2);
+  const rank = (n) => ({source: 0, target: 1, unknown: 1, part: 2})[bandOf(n)];
   sats.sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name), 'zh'));
-  const k = sats.length, base = Math.floor(k / 4), extra = k % 4, sides = {};
-  let i = 0;
-  ['top', 'right', 'bottom', 'left'].forEach((nm, si) => { sides[nm] = sats.slice(i, i + base + (si < extra ? 1 : 0)); i += base + (si < extra ? 1 : 0); });
-  const rowW = (list) => list.length * DG.w + (list.length - 1) * DG.gap, colH = (list) => list.reduce((s, n) => s + n.h + DG.gap, -DG.gap);
-  main.w = Math.max(DG.w, DG.entry * Math.max(sides.top.length, sides.bottom.length) + 2 * DG.bandPad);   // 落点要摆得下
-  main.h = Math.max(main.h, DG.entry * Math.max(sides.left.length, sides.right.length) + 2 * DG.bandPad);
-  const W = Math.max(2 * DG.m + 3 * DG.w + 2 * DG.gapH, rowW(sides.top) + 2 * DG.m, rowW(sides.bottom) + 2 * DG.m);
-  const topH = sides.top.length ? Math.max(...sides.top.map((n) => n.h)) : 0, botH = sides.bottom.length ? Math.max(...sides.bottom.map((n) => n.h)) : 0;
-  const midH = Math.max(main.h, colH(sides.left), colH(sides.right)), y0 = DG.m + topH + (topH ? DG.gapV : 0), cx = W / 2;
-  main.x = cx - main.w / 2; main.y = y0 + (midH - main.h) / 2;
-  const stack = (list, x) => { let y = y0 + (midH - colH(list)) / 2; list.forEach((n) => { n.x = x; n.y = y; y += n.h + DG.gap; }); };
-  stack(sides.left, cx - main.w / 2 - DG.gapH - DG.w); stack(sides.right, cx + main.w / 2 + DG.gapH);
-  const row = (list, y) => { let x = cx - rowW(list) / 2; list.forEach((n) => { n.x = x; n.y = y; x += n.w + DG.gap; }); };
-  row(sides.top, DG.m); row(sides.bottom, y0 + midH + DG.gapV);
-  LAYOUT = {main, sides, W: Math.round(W), H: Math.round(y0 + midH + (botH ? DG.gapV + botH : 0) + DG.m)};
-  refreshEntries();
-}
-// 对象边框上的落点：尽量对着各个节点的中心，再错开最小间距（记号才不会叠在一起）
-function refreshEntries() {
-  const main = LAYOUT.main;
-  ['top', 'bottom'].forEach((side) => {
-    const list = LAYOUT.sides[side], want = list.map((n) => clamp(n.x + n.w / 2, main.x + DG.bandPad, main.x + main.w - DG.bandPad));
-    spread(want, main.x + DG.bandPad, main.x + main.w - DG.bandPad);
-    list.forEach((n, j) => { n.entry = want[j]; n.entrySide = side; });
-  });
-  ['left', 'right'].forEach((side) => {
-    const list = LAYOUT.sides[side], want = list.map((n) => clamp(n.y + n.h / 2, main.y + DG.bandPad, main.y + main.h - DG.bandPad));
+  const H = (n) => n.h + DG.gapV, total = sats.reduce((s, n) => s + H(n), 0), colH = (list) => list.reduce((s, n) => s + H(n), -DG.gapV);
+  let best = 0, bestDiff = Infinity, acc = 0;
+  sats.forEach((n, i) => { const d = Math.abs(2 * (acc + H(n)) - total); if (d < bestDiff) { bestDiff = d; best = i + 1; } acc += H(n); });
+  const left = sats.slice(0, best), right = sats.slice(best);
+  main.w = DG.w;
+  main.h = Math.max(main.h, DG.entry * Math.max(left.length, right.length) + 2 * DG.bandPad);   // 落点要摆得下
+  const Hm = Math.max(main.h, colH(left), colH(right)), W = 2 * DG.m + 3 * DG.w + 2 * DG.gap;
+  main.x = DG.m + DG.w + DG.gap; main.y = DG.m + (Hm - main.h) / 2;
+  const stack = (list, x) => { let y = DG.m + (Hm - colH(list)) / 2; list.forEach((n) => { n.x = x; n.y = y; y += H(n); }); };
+  stack(left, DG.m); stack(right, main.x + main.w + DG.gap);
+  LAYOUT = {main, left, right, W, H: Math.round(2 * DG.m + Hm)};
+  [['left', left], ['right', right]].forEach(([side, list]) => {   // 对象边框上的落点：尽量对着各个节点的中心，再错开最小间距
+    const want = list.map((n) => clamp(n.y + n.h / 2, main.y + DG.bandPad, main.y + main.h - DG.bandPad));
     spread(want, main.y + DG.bandPad, main.y + main.h - DG.bandPad);
     list.forEach((n, j) => { n.entry = want[j]; n.entrySide = side; });
   });
@@ -454,13 +486,6 @@ function spread(vals, lo, hi) {
   idx.forEach((j, t) => { if (t) vals[idx[t]] = Math.max(vals[idx[t]], vals[idx[t - 1]] + DG.entry); });
   for (let t = idx.length - 1; t >= 0; t--) vals[idx[t]] = Math.min(vals[idx[t]], (t < idx.length - 1 ? vals[idx[t + 1]] - DG.entry : hi));
 }
-const sideOf = (n) => {                            // 节点现在在对象的哪一边（拖动过也能算）：先看是否正上正下 / 正左正右，斜对着就看哪边离得远
-  const m = LAYOUT.main, nx = n.x + n.w / 2, ny = n.y + n.h / 2;
-  const dx = Math.max(m.x - nx, nx - (m.x + m.w), 0), dy = Math.max(m.y - ny, ny - (m.y + m.h), 0);
-  if (dx === 0) return ny < m.y ? 'top' : 'bottom';
-  if (dy === 0) return nx < m.x ? 'left' : 'right';
-  return dx / (m.w / 2 + n.w / 2) > dy / (m.h / 2 + n.h / 2) ? (nx < m.x ? 'left' : 'right') : (ny < m.y ? 'top' : 'bottom');
-};
 
 // 乌鸦脚记号：以节点边框上的点为原点、+x 指向连线；返回 svg 与记号占掉的长度（线从这儿才开始画）
 function marks(p, pm, raw, color) {
@@ -475,36 +500,29 @@ function marks(p, pm, raw, color) {
   if (!(pm.many && pm.zero)) { out += `<path d="M${x + 2.5},-6 L${x + 2.5},6" ${S}/>`; x += 5; }
   return {svg: `<g transform="translate(${p.x},${p.y}) rotate(${p.ang})">${out}</g>`, len: x};
 }
+// 三次贝塞尔：两头都留出记号的地方（按 De Casteljau 在 t0、t1 处切开，取中间一段）
+function bezier(P, t0, t1) {
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const split = (Q, t) => { const q1 = lerp(Q[0], Q[1], t), q2 = lerp(Q[1], Q[2], t), q3 = lerp(Q[2], Q[3], t), r = lerp(q1, q2, t), s = lerp(q2, q3, t);
+    return [[Q[0], q1, r, lerp(r, s, t)], [lerp(r, s, t), s, q3, Q[3]]]; };
+  const first = split(P, t1)[0];
+  return split(first, t0 / t1)[1];
+}
+const polyLen = (P) => P.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - P[i][0], p[1] - P[i][1]), 0);
 const arrow = (p, x, color) => `<polygon transform="translate(${p.x},${p.y}) rotate(${p.ang})" points="${x},0 ${x + 9},-4.5 ${x + 9},4.5" fill="${color}"/>`;
 const rad = (a) => a * Math.PI / 180;
-const mainPoint = (side, p) => (side === 'top' ? {x: p, y: LAYOUT.main.y} : side === 'bottom' ? {x: p, y: LAYOUT.main.y + LAYOUT.main.h}
-  : side === 'left' ? {x: LAYOUT.main.x, y: p} : {x: LAYOUT.main.x + LAYOUT.main.w, y: p});
 
-// 连线：连到对象上的从落点出发（对得上是直线，对不上先直后横再直）；节点之间的连一条直线
+// 连线：连到对象上的是一条两头水平的曲线（从对象边框上的落点出发，到节点边框的中点）；节点之间的连一条直线
 function edgeGeom(e) {
   const {a, b} = e, main = LAYOUT.main;
   if (a === main || b === main) {
-    const o = a === main ? b : a, side = o.entrySide || sideOf(o);   // 排版时定下的那一边优先；拖过再按位置算
-    let p = o.entry != null && o.entrySide === side ? o.entry : null, line, label;
-    if (side === 'top' || side === 'bottom') {
-      const sx = o.x + o.w / 2, oy = side === 'top' ? o.y + o.h : o.y;
-      if (p == null) p = clamp(sx, main.x + DG.bandPad, main.x + main.w - DG.bandPad);
-      const mp = mainPoint(side, p), ym = (oy + mp.y) / 2, straight = Math.abs(sx - p) < 1.5;
-      line = straight ? [[sx, oy], [p, mp.y]] : [[sx, oy], [sx, ym], [p, ym], [p, mp.y]];
-      const right = straight || sx >= p;           // 标签贴着挨着节点的那段竖线，放在背离落点的一侧
-      label = {x: right ? sx + 14 : sx - 14, y: straight ? (oy + mp.y) / 2 : (oy + ym) / 2, anchor: right ? 'start' : 'end', maxW: 170};
-    } else {
-      const sy = o.y + o.h / 2, ox = side === 'left' ? o.x + o.w : o.x;
-      if (p == null) p = clamp(sy, main.y + DG.bandPad, main.y + main.h - DG.bandPad);
-      const mp = mainPoint(side, p), xm = (ox + mp.x) / 2, straight = Math.abs(sy - p) < 1.5;
-      line = straight ? [[ox, sy], [mp.x, p]] : [[ox, sy], [xm, sy], [xm, p], [mp.x, p]];
-      label = straight ? {x: (ox + mp.x) / 2, y: p, anchor: 'middle', maxW: Math.abs(mp.x - ox) - 28, above: true}
-        : {x: (ox + xm) / 2 + (side === 'left' ? 18 : -18), y: sy, anchor: 'middle', maxW: Math.abs(xm - ox) + 36, above: true};   // 标签放在挨着节点的那一段，可以压过竖段一点
-    }
-    const op = {x: line[0][0], y: line[0][1]}, mp = mainPoint(side, p);
-    const angM = side === 'top' ? -90 : side === 'bottom' ? 90 : side === 'left' ? 180 : 0, angO = side === 'top' ? 90 : side === 'bottom' ? -90 : side === 'left' ? 0 : 180;
-    const pts = a === main ? line.slice().reverse() : line, eM = {...mp, ang: angM}, eO = {...op, ang: angO};
-    return {pts, pa: a === main ? eM : eO, pb: b === main ? eM : eO, label};
+    const o = a === main ? b : a, side = o.entrySide || (o.x + o.w / 2 < main.x ? 'left' : 'right'), leftSide = side === 'left';
+    const rx = leftSide ? main.x : main.x + main.w, ox = leftSide ? o.x + o.w : o.x, oy = o.y + o.h / 2;
+    const ey = clamp(o.entry != null && o.entrySide === side ? o.entry : oy, main.y + DG.bandPad, main.y + main.h - DG.bandPad);
+    const P = [[rx, ey], [rx + (leftSide ? -DG.gap : DG.gap) * 0.55, ey], [ox + (leftSide ? DG.gap : -DG.gap) * 0.55, oy], [ox, oy]];
+    return {bezier: P, pa: a === main ? {x: rx, y: ey, ang: leftSide ? 180 : 0} : {x: ox, y: oy, ang: leftSide ? 0 : 180},
+            pb: b === main ? {x: rx, y: ey, ang: leftSide ? 180 : 0} : {x: ox, y: oy, ang: leftSide ? 0 : 180},
+            label: {x: leftSide ? ox + 14 : ox - 14, y: oy, anchor: leftSide ? 'start' : 'end', maxW: DG.gap - 64}};   // 标签贴着节点那一端，放在节点与对象之间的空当里
   }
   const c = (n) => [n.x + n.w / 2, n.y + n.h / 2], A = c(a), B = c(b), dx = B[0] - A[0], dy = B[1] - A[1];
   const ux = dx / Math.hypot(dx, dy), uy = dy / Math.hypot(dx, dy), ang = Math.atan2(dy, dx) * 180 / Math.PI;
@@ -526,26 +544,31 @@ function keyLabel(r) {                              // 关联键写成 表.列�
 const tx = (x, y, t, cls, anchor) => (t ? `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor || 'start'}">${esc(t)}</text>` : '');
 function renderEdge(e) {
   const {r} = e, m = r.multiplicity || {}, verified = r.verification === 'data' || r.verification === 'data_warn';
-  const C = verified ? '#1f3a5f' : '#8794a6';
-  const g = edgeGeom(e), pts = g.pts.map((q) => (Array.isArray(q) ? q : [q.x, q.y]));
+  const o = e.a === LAYOUT.main ? e.b : e.a, C = BAND[bandOf(o)];
+  const g = edgeGeom(e);
   const ma = marks(g.pa, parseMult(m.from), m.from, C), mb = marks(g.pb, parseMult(m.to), m.to, C);
-  const arrowB = e.a !== LAYOUT.main;              // 从对象出发的连线方向不言自明，其余的画个箭头指向 to
-  const da = [Math.cos(rad(g.pa.ang)), Math.sin(rad(g.pa.ang))], db = [Math.cos(rad(g.pb.ang)), Math.sin(rad(g.pb.ang))];
-  const la = ma.len + 1, lb = mb.len + 1 + (arrowB ? 16 : 0), n = pts.length;
-  const p0 = [pts[0][0] + da[0] * la, pts[0][1] + da[1] * la], pn = [pts[n - 1][0] + db[0] * lb, pts[n - 1][1] + db[1] * lb];
-  const mid = pts.slice(1, -1).map((q) => `L${q[0]},${q[1]}`).join(' ');
-  const d = `M${p0[0]},${p0[1]}${mid ? ' ' + mid : ''} L${pn[0]},${pn[1]}`;
+  let d = '';
+  if (g.bezier) {
+    const len = Math.max(1, (Math.hypot(g.bezier[3][0] - g.bezier[0][0], g.bezier[3][1] - g.bezier[0][1]) + polyLen(g.bezier)) / 2);
+    const Q = bezier(g.bezier, Math.min((ma.len + 2) / len, 0.4), Math.max(1 - (mb.len + 2) / len, 0.6));
+    d = `M${Q[0][0]},${Q[0][1]} C${Q[1][0]},${Q[1][1]} ${Q[2][0]},${Q[2][1]} ${Q[3][0]},${Q[3][1]}`;
+  } else {
+    const pts = g.pts, da = [Math.cos(rad(g.pa.ang)), Math.sin(rad(g.pa.ang))], db = [Math.cos(rad(g.pb.ang)), Math.sin(rad(g.pb.ang))];
+    const la = ma.len + 1, lb = mb.len + 1 + (e.a !== LAYOUT.main ? 16 : 0);        // 从对象出发的连线方向不言自明，其余的画个箭头指向 to
+    const p0 = [pts[0][0] + da[0] * la, pts[0][1] + da[1] * la], pn = [pts[pts.length - 1][0] + db[0] * lb, pts[pts.length - 1][1] + db[1] * lb];
+    d = `M${p0[0]},${p0[1]} L${pn[0]},${pn[1]}`;
+  }
   const warn = warnCount(r), name = fit(r.name || '', Math.max(40, g.label.maxW - (warn ? 20 : 0)), 12.5);
   const key = keyLabel(r) || (objs(r.keys).length ? '没有可用的关联键' : '');
   const ratio = `${m.from || '?'} : ${m.to || '?'}`;
-  const L = g.label, above = L.above === true, yN = L.y - (above ? 11 : 4), yK = L.y + (above ? 17 : 15);
-  const endX = L.anchor === 'middle' ? L.x + tw(name, 12.5) / 2 : L.x + tw(name, 12.5);
-  const wm = warn ? `<circle cx="${endX + 12}" cy="${yN - 4}" r="7" fill="#fff6e5" stroke="#f6dca8"/><text x="${endX + 12}" y="${yN - 0.5}" text-anchor="middle" style="font-size:10.5px;font-weight:700;fill:#b45309">!</text>` : '';
+  const L = g.label, above = L.above === true, yN = L.y - (above ? 11 : 5), yK = L.y + (above ? 17 : 15);
+  const endX = L.anchor === 'middle' ? L.x + tw(name, 12.5) / 2 : L.x + tw(name, 12.5) * (L.anchor === 'start' ? 1 : -1);
+  const wm = warn ? `<circle cx="${endX + (L.anchor === 'end' ? -12 : 12)}" cy="${yN - 4}" r="7" fill="#fff6e5" stroke="#f6dca8"/><text x="${endX + (L.anchor === 'end' ? -12 : 12)}" y="${yN - 0.5}" text-anchor="middle" style="font-size:10.5px;font-weight:700;fill:#b45309">!</text>` : '';
   const key2 = key ? fit(key, L.maxW - tw(ratio, 12) - 10, 12, true) : '';
   const line2 = `<tspan class="ratio">${esc(ratio)}</tspan>${key2 ? `<tspan class="key">  ${esc(key2)}</tspan>` : ''}`;
-  const line2w = tw(ratio, 12) + (key2 ? mw(key2, 12) + 14 : 0);
+  const arrowB = e.a !== LAYOUT.main && !g.bezier ? arrow(g.pb, mb.len + 1, C) : '';
   return `<g class="edge" data-rel="${esc(r.name)}"><path class="hit" d="${d}"/><path class="ln" d="${d}" stroke="${C}"${verified ? '' : ' stroke-dasharray="6 4"'}/>
-    ${ma.svg}${mb.svg}${arrowB ? arrow(g.pb, mb.len + 1, C) : ''}
+    ${ma.svg}${mb.svg}${arrowB}
     <text class="lbl" x="${L.x}" y="${yN}" text-anchor="${L.anchor}">${esc(name)}</text>
     <text class="ratio" x="${L.x}" y="${yK}" text-anchor="${L.anchor}">${line2}</text>${wm}</g>`;
 }
@@ -564,6 +587,11 @@ function keysLine(t, x, y, maxW) {
   if (fk.length) out += `${out ? '<tspan class="ksep">   </tspan>' : ''}${seg('FK', 'fk', fit(fk.join(', '), maxW - used - 44 - (more > 0 ? 24 : 0), 12, true))}${more > 0 ? `<tspan class="kcol"> +${more}</tspan>` : ''}`;
   return out ? `<text class="keys" x="${x}" y="${y}">${out}</text>` : '';
 }
+function grainText(t) {
+  const bits = [t.grain || t.row || ''];
+  if (t.rows != null) bits.push(`${num(t.rows)} 行`);
+  return bits.filter(Boolean).join(' · ') || '—';
+}
 function renderNode(n, i) {
   const {x, y, w, h} = n, unknown = !n.tables.length, color = BAND[bandOf(n)];
   let out = `<defs><clipPath id="clip${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/></clipPath></defs>
@@ -571,12 +599,22 @@ function renderNode(n, i) {
     <rect class="frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
     <rect class="band" x="${x}" y="${y}" width="${w}" height="${DG.band}" fill="${color}" clip-path="url(#clip${i})"/>
     <text class="ttl" x="${x + 14}" y="${y + 23}">${esc(fit(n.name, 120, 15))}</text>
-    <text class="bandnote" x="${x + w - 14}" y="${y + 22}" text-anchor="end">${esc(fit(bandNote(n), 140, 11))}</text>`;
-  const contentH = DG.pad + (n.tables.length ? n.tables.length * DG.block + Math.max(0, n.tables.length - 1) * DG.sep + 6 : DG.line + 8);
-  let yy = y + DG.band + Math.max(0, (h - DG.band - contentH) / 2) + DG.pad;
+    <text class="bandnote" x="${x + w - 14}" y="${y + 22}" text-anchor="end">${esc(fit(bandNote(n), 130, 11))}</text>`;
+  let yy = y + DG.band + DG.pad;
+  n.defLines.forEach((t, j) => { out += `<text class="def" x="${x + 14}" y="${yy + 13 + j * DG.line}">${esc(t)}</text>`; });
+  if (n.defLines.length) yy += n.defLines.length * DG.line + 6;
+  n.chips.forEach((row, j) => {                     // 有哪些内容：一行行小标签，悬停看里面有什么
+    let cx = x + 14;
+    row.forEach((c) => {
+      out += `<g class="chip"><rect x="${cx}" y="${yy + j * DG.chipH}" width="${c.w}" height="18" rx="9" fill="#f2f4f7"/>` +
+        `<circle cx="${cx + 10}" cy="${yy + j * DG.chipH + 9}" r="3" fill="${color}"/><text class="chiptext" x="${cx + 18}" y="${yy + j * DG.chipH + 13}">${esc(c.t)}</text></g>`;
+      cx += c.w + 6;
+    });
+  });
+  if (n.chips.length) yy += n.chips.length * DG.chipH + 8;
   if (unknown) out += `<text class="grain" x="${x + 14}" y="${yy + 14}">未接入数据源</text>`;
   n.tables.forEach((t, j) => {
-    if (j) out += `<line class="sep" x1="${x + 12}" x2="${x + w - 12}" y1="${yy - 5}" y2="${yy - 5}"/>`;
+    if (j) out += `<line class="sep" x1="${x + 12}" x2="${x + w - 12}" y1="${yy - DG.sep / 2}" y2="${yy - DG.sep / 2}"/>`;
     const roleW = t.role && t.role !== '主表' ? tw(t.role, 11) + 8 : 0, warnW = t.same_as.length ? 16 : 0;
     const name = fit(t.asset, w - 28 - roleW - warnW, 12.5, true);
     out += `<g class="tbl" data-asset="${esc(t.asset)}">
@@ -585,14 +623,9 @@ function renderNode(n, i) {
       ${roleW ? `<text class="trole" x="${x + w - 14}" y="${yy + 14}" text-anchor="end">${esc(t.role)}</text>` : ''}
       <text class="grain" x="${x + 14}" y="${yy + 32}">${esc(fit(grainText(t), w - 28, 12))}</text>
       ${keysLine(t, x + 14, yy + 50, w - 28)}</g>`;
-    yy += DG.block + DG.sep;
+    yy += DG.tbl + DG.sep;
   });
   return out + '</g>';
-}
-function grainText(t) {
-  const bits = [t.grain || t.row || ''];
-  if (t.rows != null) bits.push(`${num(t.rows)} 行`);
-  return bits.filter(Boolean).join(' · ') || '—';
 }
 function lgMarks(pm) {                            // 图例里的小样：左边一道竖线代表节点边框，接着是记号，然后是连线
   const S = 'stroke="#1f3a5f" stroke-width="1.5" stroke-linecap="round" fill="none"';
@@ -604,19 +637,21 @@ function lgMarks(pm) {                            // 图例里的小样：左边
 }
 function legendRow() {
   const item = (glyph, text) => `<span class="dl-item">${glyph}${text}</span>`;
-  const line = (dash) => `<svg width="34" height="16" viewBox="0 0 34 16"><path d="M2,8 L32,8" stroke="${dash ? '#8794a6' : '#1f3a5f'}" stroke-width="1.6" fill="none"${dash ? ' stroke-dasharray="6 4"' : ''}/></svg>`;
-  const mark = (t) => `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff6e5" stroke="#f6dca8"/><text x="8" y="11.5" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#b45309">!</text></svg>`;
-  const bands = Object.entries(BAND).filter(([k]) => k !== 'unknown').map(([k, c]) => `<svg width="18" height="16" viewBox="0 0 18 16"><rect x="2" y="4" width="14" height="8" rx="2" fill="${c}"/></svg>`).join('');
-  return `<div class="dlegend"><span class="dl-t">框 = 模型里的一个节点，框里列它底下的表</span>${item(line(false), '数据验证过')}${item(line(true), '未做数据验证')}
+  const line = (dash) => `<svg width="34" height="16" viewBox="0 0 34 16"><path d="M2,8 C12,8 22,8 32,8" stroke="${dash ? '#8794a6' : '#1f3a5f'}" stroke-width="1.6" fill="none"${dash ? ' stroke-dasharray="6 4"' : ''}/></svg>`;
+  const mark = () => `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff6e5" stroke="#f6dca8"/><text x="8" y="11.5" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#b45309">!</text></svg>`;
+  const band = (k, t) => `<span class="dl-item"><svg width="18" height="16" viewBox="0 0 18 16"><rect x="2" y="4" width="14" height="8" rx="2" fill="${BAND[k]}"/></svg>${t}</span>`;
+  return `<div class="dlegend">${band('object', '对象')}${band('part', '组成部分')}${band('target', '关联对象')}${band('source', '来源')}
+    ${item(line(false), '数据验证过')}${item(line(true), '未做数据验证')}
     <span class="dl-t">连线两端的基数</span>${item(lgMarks({many: false, zero: false}), '恰好一个')}${item(lgMarks({many: false, zero: true}), '零或一个')}${item(lgMarks({many: true, zero: false}), '一个或多个')}${item(lgMarks({many: true, zero: true}), '零或多个')}
-    ${item(mark(), '有告警，或这张表与另一张粒度键、行数都相同（疑似重复）')}<span class="dl-t">框可以拖动</span></div>`;
+    ${item(mark(), '有告警，或这张表与另一张粒度键、行数都相同（疑似重复）')}<span class="dl-t">线的颜色跟着节点走</span><span class="dl-t">悬停看细节，点表名看列、点连线看依据</span></div>`;
 }
 function nodeTip(n) {
   const tables = n.tables.map((t) => `<div>${t.same_as.length ? '<span style="color:var(--amber)">⚠ </span>' : ''}<span class="k">${esc(t.asset)}</span>${t.role ? ` <span class="mute">${esc(t.role)}</span>` : ''}<br><span class="mute">${esc(grainText(t))}</span></div>
     ${t.same_as.length ? `<div style="color:var(--amber);margin:-2px 0 4px">与 ${t.same_as.map(esc).join('、')} 粒度键、行数都相同，疑似重复</div>` : ''}`).join('');
+  const chips = n.chips.flat().filter((c) => c.tip).map((c) => `<div><b>${esc(c.t)}</b>　<span class="mute">${esc(fit(c.tip, 300, 12.5))}</span></div>`).join('');
   return `<div class="tip-h"><b>${esc(n.name)}</b>${badge(roleOf(n), 't-gray')}</div>
-    ${tables || '<div>本次输入没有它的数据源</div>'}
-    ${n.part && n.part.grain ? `<div class="mute">${esc(n.part.grain)}</div>` : ''}
+    ${n.defLines.map((t) => `<div>${esc(t)}</div>`).join('')}${chips ? `<div class="tip-s">内容</div>${chips}` : ''}
+    ${tables ? `<div class="tip-s">底下的表</div>${tables}` : '<div>本次输入没有它的数据源</div>'}
     <div class="tip-f">${n.asset ? '点表名看这张表的列' : ''}</div>`;
 }
 function edgeTip(e) {
@@ -637,8 +672,13 @@ function edgeTip(e) {
 }
 function draw() {
   const host = $('diagram'), {W, H} = LAYOUT;
+  const linked = new Set(EDGES.filter((e) => e.a === LAYOUT.main || e.b === LAYOUT.main).flatMap((e) => [e.a.name, e.b.name]));
+  const orphan = [...NODES.values()].filter((n) => n !== LAYOUT.main && !linked.has(n.name)).map((n) => {   // 没记录到与对象的关系：淡虚线连着，提醒模型漏了
+    const leftSide = n.x < LAYOUT.main.x, rx = leftSide ? LAYOUT.main.x : LAYOUT.main.x + LAYOUT.main.w, ox = leftSide ? n.x + n.w : n.x, oy = n.y + n.h / 2, ey = LAYOUT.main.y + LAYOUT.main.h / 2;
+    return `<path class="ln orphan" d="M${rx},${ey} C${rx + (leftSide ? -DG.gap : DG.gap) * 0.55},${ey} ${ox + (leftSide ? DG.gap : -DG.gap) * 0.55},${oy} ${ox},${oy}"/>`;
+  }).join('');
   host.innerHTML = `<svg class="diagram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:${W}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(O.name)}的对象关系图">
-    ${EDGES.map(renderEdge).join('')}${[...NODES.values()].map(renderNode).join('')}</svg>`;
+    ${orphan}${EDGES.map(renderEdge).join('')}${[...NODES.values()].map(renderNode).join('')}</svg>`;
 }
 function renderDiagram() {
   const host = $('diagram'); if (!host) return;
@@ -657,7 +697,7 @@ let graphBound = false;
 function bindGraph() {                             // 事件绑在容器上（图重画时 svg 会换掉，容器不换）
   const host = $('diagram'); if (!host.addEventListener || graphBound) return;
   graphBound = true;
-  let cur = null, drag = null;
+  let cur = null;
   const hideTip = () => { const t = document.getElementById('tip'); if (t) t.style.display = 'none'; };
   const dim = (key) => {
     const svg = host.querySelector('svg'); if (!svg) return;
@@ -666,25 +706,7 @@ function bindGraph() {                             // 事件绑在容器上（�
     svg.querySelectorAll('.box').forEach((b) => b.classList.toggle('dim', !!key && !near.has(b.dataset.node)));
     svg.querySelectorAll('.edge').forEach((b) => b.classList.toggle('dim', !!key && !near.has(b.dataset.rel)));
   };
-  const scale = () => { const svg = host.querySelector('svg'); return svg ? svg.getBoundingClientRect().width / LAYOUT.W : 1; };
-  host.addEventListener('mousedown', (e) => {
-    const g = e.target.closest('.box'); if (!g) return;
-    const n = NODES.get(g.dataset.node); if (!n) return;
-    drag = {n, x0: e.clientX, y0: e.clientY, nx: n.x, ny: n.y}; hideTip(); e.preventDefault();
-  });
-  window.addEventListener('mousemove', (e) => {
-    if (drag) { const sc = scale(); drag.n.x = drag.nx + (e.clientX - drag.x0) * sc; drag.n.y = drag.ny + (e.clientY - drag.y0) * sc; draw(); return; }
-  });
-  window.addEventListener('mouseup', () => {              // 拖完按新位置重算四边与落点
-    if (!drag) return;
-    drag = null;
-    const sides = {top: [], right: [], bottom: [], left: []};
-    NODES.forEach((n) => { if (n !== LAYOUT.main) sides[sideOf(n)].push(n); });
-    Object.values(sides).forEach((l) => l.sort((p, q) => (['top', 'bottom'].includes(sideOf(p)) ? p.x - q.x : p.y - q.y)));
-    LAYOUT.sides = sides; refreshEntries(); draw();
-  });
   host.addEventListener('mousemove', (e) => {
-    if (drag) return;
     const g = e.target.closest('.box, .edge'), key = g ? (g.dataset.node || g.dataset.rel) : null;
     if (key !== cur) { cur = key; dim(key); }
     if (!g) return hideTip();
@@ -701,7 +723,7 @@ function bindGraph() {                             // 事件绑在容器上（�
     const edge = e.target.closest('.edge'), tbl = e.target.closest('.tbl'), box = e.target.closest('.box');
     if (edge) openRelDrawer(edge.dataset.rel);
     else if (tbl) openDrawer(tbl.dataset.asset);
-    else if (box && NODES.get(box.dataset.node).asset) openDrawer(NODES.get(box.dataset.node).asset);
+    else if (box && NODES.get(box.dataset.node) && NODES.get(box.dataset.node).asset) openDrawer(NODES.get(box.dataset.node).asset);
     e.stopPropagation();                           // 图里的点击由图自己处理，不再交给页面的链接处理（连线带 data-rel，会被当成跳转）
   });
 }
@@ -734,7 +756,7 @@ function renderOverview() {
       <div class="t">${esc(c.text)}</div>
       <div class="small mute">依据 ${strs(c.evidence).map(withLinks).join('；')}</div></div>`).join('');
   $('p-overview').innerHTML = `
-    <div class="card diagram-card"><h2>对象关系图 <span class="hint">框是模型里的节点，框里列它底下的表；动作、告警和依据，悬停或点击连线再看</span></h2>${legendRow()}<div class="diagram-scroll"><div id="diagram"></div></div></div>
+    <div class="card diagram-card"><h2>对象关系图 <span class="hint">对象在中间，其余节点分列左右；框里写它是什么、有哪些内容、底下是哪张表；关联键、动作、告警和依据，悬停或点击连线再看</span></h2>${legendRow()}<div class="diagram-scroll"><div id="diagram"></div></div></div>
     <div class="tiles">
       <div class="tile"><div class="k">关系</div><div class="v">${RELS.length}<small>条</small></div></div>
       <div class="tile"><div class="k">动作</div><div class="v">${ACTS.length}<small>个</small></div></div>

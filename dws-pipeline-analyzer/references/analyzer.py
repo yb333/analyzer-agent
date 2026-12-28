@@ -1193,7 +1193,7 @@ def _assemble_artifact_dir(input_path: Path) -> dict:
     from pipeline_core import run_from_dir, AssemblyError
     try:
         core = run_from_dir(str(input_path), include_dq=True, channel="analyze",
-                            entry_title="")
+                            entry_title="", with_i_view_step=True)   # 资产是 _i 视图：DDL 里的视图逻辑解析进链路
     except AssemblyError as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
@@ -1205,6 +1205,18 @@ def _assemble_artifact_dir(input_path: Path) -> dict:
         "input_type": "artifact_dir",
         "input_path": core["input_path"],   # 术加制品包路径（provenance 用）
     }
+
+
+def _asset_dir_for_view(bundle: dict, knowledge: dict, input_path) -> str:
+    """资产是 I 视图、且制品目录就是按视图名建的（资产目录 = 视图名）时返回这个目录名——产出落回它自己；否则空串（照旧按规则组英文名）。
+
+    制品包对着 _f 表、规则组英文名是 _f，按规则组命名会落到旁边一个目录，资产说明书就对不上（内网实报 2026-12-28）。
+    """
+    asset_info = (knowledge.get("meta") or {}).get("asset_info") or {}
+    if bundle.get("input_type") == "artifact_dir" and asset_info.get("is_view") \
+            and Path(input_path).parent.name.lower() == str(asset_info.get("view_table") or "").lower():
+        return Path(input_path).parent.name
+    return ""
 
 
 def _finish_analysis(args, bundle: dict, base_output_dir: Path,
@@ -1240,11 +1252,16 @@ def _finish_analysis(args, bundle: dict, base_output_dir: Path,
     knowledge["meta"].pop("_timings", None)
 
     # 输出目录：基础目录/规则组英文名；过程件进 _internal/
+    # 资产是 _i 视图、且制品目录就是按视图名建的（资产目录 = 视图名）时，产出落回这个目录自己——
+    # 制品包对着 _f 表、规则组英文名是 _f，按规则组命名会落到旁边一个目录，资产说明书就对不上（内网实报 2026-12-28）
     group_en = (raw.get("rule_group_en") or "").strip()
     if not group_en:
         group_en = (raw.get("rule_group_code") or "").strip() or "output"
     safe_group_en = re.sub(r'[<>:"/\\|?*\s]', "_", group_en)
-    output_dir = base_output_dir / safe_group_en
+    asset_dir_name = _asset_dir_for_view(bundle, knowledge, input_path)
+    if asset_dir_name:
+        print(f"[输出目录] 资产目录按 I 视图命名（{asset_dir_name}），产出落回它自己")
+    output_dir = base_output_dir / (asset_dir_name or safe_group_en)
     internal_dir = output_dir / "_internal"
     internal_dir.mkdir(parents=True, exist_ok=True)
     print(f"输出目录: {output_dir}")

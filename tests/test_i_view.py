@@ -456,3 +456,84 @@ class TestIViewFieldPenetration:
             assert not f.get("is_view_extra")
             assert not f.get("is_base_only")
 
+
+class TestIViewFromDdlInArtifactDir:
+    """制品目录通道：制品包对着 F 表、DDL 清单里有 F 表对应的 I 视图时，视图逻辑解析进来作为链路最后一步。
+
+    内网资产是 _i 视图（资产目录按视图名建），制品包只对着 _f 表；_i 上的逻辑（扩维、合并）不解析进来，说明书就看不到。
+    """
+
+    F_SQL = "SELECT a.cust_id, a.amt FROM ods.ods_trade a"
+    VIEW_DDL = ("CREATE OR REPLACE VIEW dws.dwb_trade_sum_i AS\n"
+                "SELECT f.cust_id, f.amt, c.cust_name\n"
+                "FROM dws.dwb_trade_sum_f f\n"
+                "LEFT JOIN dws.dim_customer c ON f.cust_id = c.cust_id;\n")
+
+    def _core(self, tmp_path, view_ddl, dir_name="DWB_TRADE_SUM_I"):
+        import contextlib
+        import io
+        from _build_xlsx import build_xlsx
+        from pipeline_core import run_from_dir
+        d = tmp_path / dir_name
+        d.mkdir()
+        build_xlsx(str(d / "execution_tasks.xlsx"), rules=[{
+            "rule_code": "UR001", "rule_type": 1, "exec_sequence": 1, "target_schema": "dws", "target_table": "dwb_trade_sum_f",
+            "delete_mode": "1", "query_sql": self.F_SQL, "rule_group_code": "GR001", "rule_group_en": "DWB_TRADE_SUM_F",
+            "rule_name": "汇总"}])
+        (d / "dwb_trade_sum_f.sql").write_text(
+            "CREATE TABLE dws.dwb_trade_sum_f (cust_id VARCHAR(32), amt DECIMAL(18,2));\n", encoding="utf-8")
+        if view_ddl is not None:
+            (d / "dwb_trade_sum_i.sql").write_text(view_ddl, encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return run_from_dir(str(d), include_dq=False, channel="test", entry_title="", with_i_view_step=True)
+
+    def test_view_ddl_becomes_the_last_step_and_the_view_is_the_asset(self, tmp_path):
+        k = self._core(tmp_path, self.VIEW_DDL)["knowledge"]
+        steps = k["topology"]["steps"]
+        assert [s["target_table"] for s in steps] == ["dwb_trade_sum_f", "dwb_trade_sum_i"] and steps[1]["is_view_step"]
+        assert k["meta"]["target_table"] == "dwb_trade_sum_i"                      # 资产是视图，不再是 F 表
+        info = k["meta"]["asset_info"]
+        assert (info["is_view"], info["view_table"], info["base_table"], info["view_step"]) == (
+            True, "dwb_trade_sum_i", "dwb_trade_sum_f", steps[1]["step_id"])
+        assert any("dim_customer" in str(t) for t in steps[1]["source_tables_from_sql"])   # 视图里关联的维表进了血缘
+
+    def test_exports_keep_only_the_package_rules(self, tmp_path):
+        """facts / spec 导出不追加视图步骤：导出的规则必须仍是制品包里的那几条（视图名只记进 asset_info）。"""
+        import contextlib
+        import io
+        from _build_xlsx import build_xlsx
+        from pipeline_core import run_from_dir
+        d = tmp_path / "bag"
+        d.mkdir()
+        build_xlsx(str(d / "execution_tasks.xlsx"), rules=[{
+            "rule_code": "UR001", "rule_type": 1, "exec_sequence": 1, "target_schema": "dws", "target_table": "dwb_trade_sum_f",
+            "delete_mode": "1", "query_sql": self.F_SQL, "rule_group_code": "GR001", "rule_group_en": "DWB_TRADE_SUM_F",
+            "rule_name": "汇总"}])
+        (d / "ddl.sql").write_text("CREATE OR REPLACE VIEW dws.dwb_trade_sum_i AS SELECT * FROM dws.dwb_trade_sum_f;", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            core = run_from_dir(str(d), include_dq=False, channel="spec", entry_title="")
+        assert len(core["rules"]) == 1 and [s["target_table"] for s in core["knowledge"]["topology"]["steps"]] == ["dwb_trade_sum_f"]
+        assert core["knowledge"]["meta"]["asset_info"]["view_table"] == "dwb_trade_sum_i"
+
+    def test_without_view_ddl_the_f_table_stays_the_target(self, tmp_path):
+        k = self._core(tmp_path, None)["knowledge"]
+        assert [s["target_table"] for s in k["topology"]["steps"]] == ["dwb_trade_sum_f"] and "asset_info" not in k["meta"]
+
+    def test_output_lands_back_in_an_asset_dir_named_after_the_view(self, tmp_path):
+        """资产目录按视图名建（DWB_TRADE_SUM_I）：产出落回它自己；目录按 F 命名或别的名：照旧按规则组英文名。"""
+        import sys as _sys
+        from analyzer import _asset_dir_for_view
+        k = self._core(tmp_path, self.VIEW_DDL)["knowledge"]
+        assert _asset_dir_for_view({"input_type": "artifact_dir"}, k, tmp_path / "DWB_TRADE_SUM_I" / "execution_tasks.xlsx") == "DWB_TRADE_SUM_I"
+        assert _asset_dir_for_view({"input_type": "artifact_dir"}, k, tmp_path / "别的目录" / "execution_tasks.xlsx") == ""
+        assert _asset_dir_for_view({"input_type": "yml_dir"}, k, tmp_path / "DWB_TRADE_SUM_I" / "a.yml") == ""
+        from analyzer import main
+        output_base = tmp_path / "out"
+        old_argv = _sys.argv
+        _sys.argv = ["analyzer.py", "--input", str(tmp_path / "DWB_TRADE_SUM_I"), "--output", str(output_base)]
+        try:
+            main()
+        finally:
+            _sys.argv = old_argv
+        assert (output_base / "DWB_TRADE_SUM_I" / "_internal" / "knowledge_draft.json").exists()
+        assert not (output_base / "DWB_TRADE_SUM_F").exists()
