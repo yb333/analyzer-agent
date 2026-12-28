@@ -2,7 +2,7 @@
 
 DWS 数据仓库 ETL 资产理解工具——帮你快速理解一个 ETL 资产的数据从哪来、怎么加工的、字段怎么映射的，自动生成文档。
 
-在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。安装时会同步装到 dsh（DeepSeek Harness），那边用 `/dws-pipeline-analyzer` 或自然语言触发。仓库里有两个技能：`dws-pipeline-analyzer`（过程视角：怎么加工的）和 `dws-asset-ontology`（语义视角：这个资产是什么）。
+在 AI 对话工具（codeagent / opencode）里用斜杠命令触发，比如输入 `/analyze` 就能分析一个 ETL 资产。安装时会同步装到 dsh（DeepSeek Harness），那边用 `/dws-pipeline-analyzer` 或自然语言触发。仓库里有三个技能：`dws-pipeline-analyzer`（过程视角：怎么加工的）、`dws-asset-ontology`（语义视角：这个资产是什么）和 `dws-object-ontology`（对象视角：一组表描述的对象是什么、怎么连）。
 
 > 📋 **[更新日志](更新日志.md)** — 每次更新了什么，看这里
 
@@ -67,7 +67,8 @@ git pull
 | 跨资产影响分析 | `/impact-analysis --cross-asset` | 按表名自动定位代码仓目录，批量分析受影响资产 |
 | 需求 SPEC 导出 | `/export-spec` | 术加制品 → 需求SPEC.xlsx：数据源/表关联/需求字段自动填，业务背景人工位留给人补 |
 | 资产事实包导出 | `/export-facts` | 存量资产 → asset_facts.json 纯物理事实包（给 design-dev-agent 优化场景当输入） |
-| 资产说明书（语义视角） | **另一个技能** `dws-asset-ontology`：`run.py --asset-dir {资产目录}` | 回答"这个资产是什么"：读 /analyze 落下的知识草稿（没有就先调 /analyze），模型做分析、自己查数据，出 `asset_manual.md` |
+| 资产说明书（语义视角） | **另一个技能** `dws-asset-ontology`：`run.py --asset-dir {资产目录}` | 回答"这个资产是什么"：读 /analyze 落下的知识草稿（没有就先调 /analyze），模型做分析、自己查数据，出 `asset_manual.md` / `.html` |
+| 对象语义模型（对象视角） | **第三个技能** `dws-object-ontology`：`run.py --object-dir {对象目录} --assets {资产目录1},…` | 回答"一组表描述的对象是什么、表和表怎么连"：读各表的资产说明书（没有就先跑资产本体技能），模型做分析、自己查数据，出 `object_model.md` |
 
 ---
 
@@ -192,7 +193,7 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 
 ```
 制品目录 ──(dws-pipeline-analyzer：/analyze)──────────> {资产目录}/_internal/knowledge_draft.json
-         ──(dws-asset-ontology：run.py --asset-dir …)──> {资产目录}/asset_manual.md + asset_manual.json
+         ──(dws-asset-ontology：run.py --asset-dir …)──> {资产目录}/asset_manual.md + .json + .html
 ```
 
 **引擎负责追和拼，模型负责读懂和解释，工具只组卷、记账、提提醒。** 一条原则：确定性的动作、
@@ -210,16 +211,54 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
   每次检查写一句能判真假的主张（如 `key_cnt = row_cnt`），`--stage log --claim` 记一笔，工具按结果算真假并留证。
 - **只守两条底线，其余只提醒**：列要全（没归族的列是缺口）；查没查数据要如实（"已验证"要求粒度键
   恰好被一笔成立的检查验证过）。说明书随时能出，缺口和提醒写在抬头；没有待确认清单——只有矛盾才提醒。
+- **说明书只说这张表自己的情况**：这张表和别的表怎么连，资产级不知道，也不记（见下一节）；工具把自己从
+  知识草稿里取的加工事实（目标表、来源表、加工里的关联）补进说明书。网页视图 `asset_manual.html` 与 md、json 同源。
 
 ```
 python dws-pipeline-analyzer/run.py analyze --input 制品目录 --output ./output/      # 逆向技能：落知识草稿，打印「输出目录」
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 空骨架 + 基础画像脚本（并打印下一步）
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage log --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --purpose "…" --sql "…" --result-file r.txt
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.md（与 asset_report.html 同级）
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.md / .json / .html（与 asset_report.html 同级）
 ```
 
-两个技能都不依赖斜杠命令。三步流程、分工、一个样例写在 `dws-asset-ontology/SKILL.md`；
+三个技能都不依赖斜杠命令。三步流程、分工、一个样例写在 `dws-asset-ontology/SKILL.md`；
 说明书的结构与记检查的写法用 `--stage schema` 看。
+
+### 9. 对象语义模型·对象视角（对象本体技能 `dws-object-ontology`）
+
+资产说明书回答"**这张表是什么**"；对象本体技能回答"**一组表描述的对象是什么、表和表怎么连**"——出一份
+**对象语义模型** `object_model.md`：对象是什么、有哪些属性和组成部分、和别的对象怎么连（用哪两列、基数多少、
+键可不可靠）、身上会发生什么、每张表在模型里是什么角色。以"机会点"为例：机会点信息是主数据源，方案和预测
+是它的组成部分，审批单是它的来源，客户是它的关联对象——"想看某个客户提供的机会点方案"要走的路径，
+提问时从这些关系里现算（本层只存关系，不存路径）。
+
+这是**第三个技能**：仓库里的 `dws-object-ontology/` 目录。三层各读各的，上层只读下层的交付物：
+
+```
+{资产目录}/asset_manual.json ──(dws-object-ontology：run.py --object-dir …)──> {对象目录}/object_model.md + .json + .html
+```
+
+**层级有先后**：资产级一次只看一张表，不知道表和表的关系（说明书里不记）；资产之间的关系在对象级才找。
+
+- **工具只拼事实**：把各表说明书拼成跨表事实——哪些表说的是同一个主体、同名列出现在哪几张表（物理来源是否相同）、
+  某张表自己的加工里把哪两列关联过。连接怎么认、关系叫什么、基数多少，由模型判断。
+- **模型当分析师**：读事实，从头写 `model.json`（对象 / 属性 / 组成部分 / 关系 / 动作 / 数据映射 / 一致性问题）；
+  **关系与动作用名字互相引用，不设编号；关系类型不设枚举；不存取数路径**。
+- **数据验证必做**：先跑关联列画像（每张表每个关联列的行数、去重数、空值数），再给两端都有数据的每条关系
+  查一笔引用完整性（`--stage log --claim "orphan_cnt = 0"`）。样例里数据就纠正了想当然：28 个机会点没有方案、
+  10 个没有预测，所以"包含方案 / 包含预测"的基数是 0..N 而不是 1..N。
+- **只守两条底线**：每张表都有角色（输入的每张表都要在模型里，名字引用要能落地）；查没查数据要如实。
+  模型随时能出，缺口和提醒写在抬头。
+
+```
+python dws-object-ontology/run.py --object-dir output/机会点 --assets output/DWB_OPP_INFO_D,output/DWB_OPP_PLAN_D,…   # 登记 + 准备
+python dws-object-ontology/run.py --object-dir output/机会点 --stage log --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.txt
+python dws-object-ontology/run.py --object-dir output/机会点 --stage render          # 出 object_model.md / .json / .html
+```
+
+样例（合成资产）：`docs/samples/object_level/`——`object_model.html` 是给人看的视图（关系图 + 六页），
+`assets/` 下是五张表各自的资产说明书。三步流程、分工写在 `dws-object-ontology/SKILL.md`；
+模型的结构用 `--stage schema` 看。
 
 ---
 

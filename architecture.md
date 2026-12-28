@@ -136,7 +136,8 @@ knowledge = {
 
 knowledge 的结构已经成熟（200+ 测试覆盖），**既有键只增不改**（四视图、facts、SPEC 按位置读它们）。
 DDL 声明的表结构作为事实挂进来（§4.1）；跨资产的实体、对象之间的关联这类实体维度信息不往里塞，
-实体视角的汇总仍由规划中的 asset_profile 承担。
+实体视角的汇总仍由规划中的 asset_profile 承担；多个资产描述的对象由对象本体技能基于各表的 asset_manual.json
+来做（§8），不回头往草稿里加。
 
 ### 4.4 asset_profile 的定位（实体视角，新增）
 
@@ -460,24 +461,45 @@ dws-pipeline-analyzer/
 ├── run.py                脚本调度器（dispatch到references/*.py）
 
 dws-asset-ontology/       ★ 第二个技能：资产本体（回答「这个资产是什么」，端到端出资产说明书·语义视角）
-├── SKILL.md              触发条件 + 端到端过程与逻辑（七步、分工、硬规则、DDL 没声明主键时怎么办；
+├── SKILL.md              触发条件 + 三步走（读 → 写 → 查数据）、分工、两条底线、DDL 没声明主键时怎么办；
 │                         描述 ≤500 字符：dsh 技能目录只渲染前 500）
 ├── run.py                入口：run.py --asset-dir {资产目录} --stage …（零第三方依赖，无依赖自检）
 ├── references/
-│   ├── ontology.py        CLI（prepare/summary/fields/inspect/profile/schema/checks/log/report/
-│   │                     validate/render）
+│   ├── ontology.py        CLI（prepare/summary/fields/inspect/log-profile/log/report/check/render/schema）
+│   ├── templates/asset_manual_view.html  资产说明书的网页视图 asset_manual.html（八页，与 md、json 同一份内容）
 │   ├── ontology_view.py   看证据：只读知识草稿、组卷（每列的事实拼到一起）、线索（表达式模板相同的列/
 │   │                     角色/身份/行类型）、概要/字段清单/探查的渲染
 │   ├── ontology_manual.py 资产说明书：结构定义 SPEC（说明文档、空骨架、形状检查同出这一处）、提醒
-│   │                     （只守两条底线，不拦出稿）、补全逐列明细、Markdown 渲染（说明书由模型从头写）
+│   │                     （只守两条底线，不拦出稿）、补全逐列明细与这张表自己的加工事实 facts、
+│   │                     Markdown / 网页渲染（说明书由模型从头写）
 │   └── ontology_checks.py 查数据：基础画像 SQL、检查记录；模型写一句主张，工具按结果算真假
 
-两个技能的边界（v1.36 起只隔一个知识草稿）：
+dws-object-ontology/      ★ 第三个技能：对象本体（回答「一组表描述的对象是什么、表和表怎么连」，出对象语义模型）
+├── SKILL.md              触发条件 + 三步走（读 → 写 → 查数据）、分工、两条底线（描述 ≤500 字符）
+├── run.py                入口：run.py --object-dir {对象目录} [--assets …] --stage …（零第三方依赖）
+├── references/
+│   ├── object.py          CLI（prepare/inspect/schema/log-profile/log/report/check/render），每步打印下一步
+│   ├── object_view.py     读：登记这组表、读各表 asset_manual.json、拼跨表事实（主体分组 / 同名列 / 跨表同源 /
+│   │                     加工里已关联的）——只拼不判，不读知识草稿、不解析 SQL
+│   ├── object_model.py    模型：结构定义 SPEC（说明、骨架、检查同源）、两条底线的提醒、工具算的验证状态与
+│   │                     数据映射、Markdown 渲染（模型由模型从头写）
+│   ├── object_checks.py   查数据：关联列画像、记账、报告；结果解析 / 主张求值 / 日志读写与资产级逐字同源
+│   └── templates/object_model_view.html  对象语义模型的网页视图（关系图 + 六页 + 下钻抽屉）
+
+三个技能的边界（v1.38：三层各读各的，上层只读下层的交付物）：
   dws-pipeline-analyzer（引擎，过程视角）──/analyze──> {资产目录}/_internal/knowledge_draft.json
   dws-asset-ontology（零依赖，语义视角）<--run.py --asset-dir {资产目录}--  知识草稿只读；本体的
   可变状态（manual.json、data_log.jsonl、data_evidence.json、verification_report.md）写在
-  {资产目录}/_internal/ontology/；说明书 asset_manual.md|.json 落在资产目录根，与 asset_report.html 同级。
-  两边各自独立安装，互相不 import。本体技能被触发一次负责到底：没有草稿就先调逆向技能的 /analyze。
+  {资产目录}/_internal/ontology/；说明书 asset_manual.md|.json|.html 落在资产目录根，与 asset_report.html 同级。
+  dws-object-ontology（零依赖，对象视角）<--run.py --object-dir {对象目录}--  只读各表的 asset_manual.json
+  （第一次用 --assets 登记这组表）；可变状态（assets.json、facts.md、model.json、data_log.jsonl、
+  data_evidence.json、verification_report.md）写在 {对象目录}/_internal/object/；模型 object_model.md|.json|.html
+  落在对象目录根。
+  三个技能各自独立安装，互相不 import。本体技能被触发一次负责到底：资产级没有草稿就先调逆向技能的 /analyze；
+  对象级哪张表没有说明书就先跑资产本体技能。与资产级同源的只有"结果解析 / 主张求值 / 日志读写"这一段代码
+  （原样拷贝，test_object_checks 守着两份逐字一致——主张的写法只能有一套）。
+  **层级有先后（用户定调）：资产级一次只看一张表，不知道表和表的关系，说明书里不记；资产之间的关系在
+  对象级才找**，对象级工具只"拼"事实（同名列、血缘同源、加工里已关联的），连接怎么认、基数多少由模型判断。
   分工：引擎负责追和拼（单一真相），工具只从草稿里选取和呈现，模型负责读懂和解释、自己写 SQL 查数据——
   确定性动作与能准确反映现状的交给脚本，判断归模型；任务层不解析 SQL。
   少设限（v1.37，用户定调"给模型基本流程和方法，让模型发挥"）：技能只给三步流程（读 → 写 → 查数据），
@@ -589,6 +611,8 @@ commands/（每个command = 一个完整任务工作流）
 | 资产语义模型（本体方向） | 独立技能 dws-asset-ontology，只读知识草稿，模型当分析师（v1.36） | 语义产出几乎全靠模型；引擎负责追和拼，任务层不重新解析 SQL。v1.35 的证据包（拿到引擎产出后又从 SQL 原文重做一遍）在真实资产上出 KeyError、丢子查询 JOIN，已删 |
 | 知识草稿的边界 | 只承载确定性的内容：引擎追到、拼到的 + DDL 里承载的 | 主键/唯一键常不在 DDL 显式声明，草稿不猜；需要数据探索才知道的放语义模型里做 |
 | 资产说明书 v1 | manual.json 底层结构化 + Markdown 可视化；五个要素（一行是什么 / 取数规则 / 列目录按族 / 度量口径 / 矛盾）；每条信息带依据与确认程度；没有待确认清单，只有矛盾才提醒 | 信息只要全，谁看都可以；终极场景是别的模型据此写 SQL 答问；输入的事实稳定，产出就是确定的 |
+| 对象语义模型 v1（对象级） | 独立技能 dws-object-ontology，只读各表的 asset_manual.json，模型当分析师；跨表事实由工具拼（同名列 / 血缘同源 / 加工里已关联的），连接与基数由模型判断并用数据验证；关系与动作用名字互相引用、不设编号、不存路径；关系类型不设枚举 | 一组表描述的对象（机会点：主表 + 方案 + 预测 + 审批单 + 客户）要在资产级之上才看得全；用户："重点是对象语义模型能支撑路径的构建和寻找"——路径在提问时从关系里现算，本层只存关系 |
+| 每层只知道自己的范围 | 层级有先后：资产级只说这张表自己的情况，不记资产之间的关系；资产之间的关系在对象级才找。资产级的"优化"指优化显示（asset_manual.html），不是加内容 | 我曾提给资产说明书加「关联」要素（哪几列指向哪个对象），用户纠正："你得考虑先后顺序啊……没法知道资产之间的关系，我只能知道资产自己的情况"——把上层的知识往下层塞是错的 |
 | 技能的约束力度 | 少设限：只守"列要全""查没查数据要如实"两条底线，其余提醒不拦；说明/骨架/检查同源 | v1.36 的六条形式校验、检查类型与别名约定、族候选在内网弱模型上成了负担：说明与校验器脱节、大量检查只能用 other 兜底、同源聚出来的"族"没用。判断归模型，工具别替它设关卡 |
 
 ---

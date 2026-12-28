@@ -4,6 +4,7 @@ description: |-
   DWS ETL 制品包分析器：从制品包（execution_tasks.xlsx）或代码仓 yml 反向提取 ETL 知识。
   过程视角"这个资产怎么加工的"：analyze → mapping.xlsx、asset_report.html、tech_design.md。
   "这个资产是什么"不归本技能：交给 dws-asset-ontology 技能（它直接读本技能 /analyze 落下的知识草稿）。
+  "一组表描述的对象是什么、怎么连"（对象语义模型）也不归本技能：交给 dws-object-ontology 技能。
   触发——用户给了制品包/xlsx/yml，或说：分析这个表、ETL是干什么的、字段血缘、数据从哪来、生成mapping、
   出报告、文档化、资产盘点、现状分析；源端变更、字段变了、影响分析（→影响分析）。
   "资产说明书"默认指过程视角的 asset_report.html。分不清先问用户。
@@ -19,6 +20,7 @@ description: |-
 |------|------|------|
 | 这个资产**怎么加工的**（加工逻辑、字段血缘、mapping、技术设计文档） | `run.py analyze`，流程见下方"工作流程" | `mapping.xlsx`、`asset_report.html`、`tech_design.md` |
 | 这个资产**是什么**（一行是什么、关于哪个对象、有哪些属性） | **不在本技能**：交给 `dws-asset-ontology` 技能——它读本技能 /analyze 落在 `{输出目录}/_internal/knowledge_draft.json` 的知识草稿，没有就先调本技能的 /analyze | 说明书 `asset_manual.md`，由那个技能产在同一个输出目录 |
+| 一组表描述的**对象**是什么、表和表**怎么连**（对象语义模型） | **不在本技能**：交给 `dws-object-ontology` 技能——它读各表由 `dws-asset-ontology` 出的资产说明书；哪张表还没有，先跑那个技能 | 模型 `object_model.md`，产在你指定的对象目录 |
 
 其余入口：`facts` / `spec`（面向 agent 的事实包、需求 SPEC）、`analyze-chain`（资产集合目录建全图）、
 `batch`（多制品包批量）、`impact_analyzer`（影响分析，要先有 analyze 的产物）、`inspect`（只读探查
@@ -27,7 +29,8 @@ knowledge 草稿）、`field_search`（多规则组按关键字搜字段使用�
 
 用户通常怎么说——过程视角："分析这个制品包""这个表是干什么的""生成mapping""出个技术设计文档"；
 影响分析："源端字段变了，对我的资产有什么影响"；
-"这张表到底是什么（给本体/语义用）""出资产说明书"：交给 `dws-asset-ontology`（它会先调本技能的 /analyze，再读知识草稿）。
+"这张表到底是什么（给本体/语义用）""出资产说明书"：交给 `dws-asset-ontology`（它会先调本技能的 /analyze，再读知识草稿）；
+"这几张表描述的对象是什么、表和表怎么连"：交给 `dws-object-ontology`（它读各表的资产说明书，没有的先由资产本体技能出）。
 
 ## 依赖检查（首次执行前）
 
