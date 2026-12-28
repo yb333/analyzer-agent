@@ -8,6 +8,7 @@
     python _dbkit.py --sql "…" --out result.txt        # 结果写到文件而不是打印
 
 输出：表头一行 + 数据行，CSV。数据是合成的（_sqlite_sim.make_db），不含任何真实业务内容。
+本地假库只有一个数据日期：SQL 里的占位符 <数据日期> 会自动换成它（真库里要自己填实际日期）。
 """
 
 import argparse
@@ -18,7 +19,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _opp_sim import make_db, run_sql  # noqa: E402
+from _opp_sim import DATE, make_db, run_sql  # noqa: E402
 
 
 def _run_script(con, text):
@@ -48,7 +49,7 @@ def main():
         if not sql:
             continue
         try:
-            table = run_sql(con, sql)
+            table = run_sql(con, sql.replace("<数据日期>", DATE))
         except Exception as e:                      # 如实报错，不吞
             print(f"SQL 执行失败：{e}\n{sql}", file=sys.stderr)
             return 1
