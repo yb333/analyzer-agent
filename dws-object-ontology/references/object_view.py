@@ -27,8 +27,9 @@ MANIFEST_NAME = "assets.json"
 MANUAL_NAME = "asset_manual.json"
 MANIFEST_VERSION = "1"
 
-ROLE_LABELS = {"identity": "标识", "measure": "度量", "category": "分类", "flag": "标志",
-               "time": "时间", "technical": "技术", "descriptive": "描述"}
+ROLE_LABELS = {"identity": "标识", "measure": "度量", "category": "分类", "flag": "标志",        # 旧版说明书的族角色
+               "time": "时间", "technical": "技术", "descriptive": "描述",
+               "relation": "关系", "dimension": "维度", "label": "标签", "attribute": "属性", "audit": "审计"}   # 现在每列一个角色
 LINEAGE_LABELS = {"pass_through": "全链路直取", "derived": "有加工", "constant": "常量/变量", "unknown": "未找到"}
 ROW_KIND_LABELS = {"object": "对象当前态", "event": "事件", "observation": "观测", "unknown": "未定（证据不足）"}
 
@@ -293,7 +294,7 @@ def build_facts(assets: list) -> dict:
                     {"asset": a["name"], "column": c["name"], "lineage_kind": c["lineage_kind"]})
     shared = []
     for name, places in by_name.items():
-        if len({p["asset"] for p in places}) < 2 or all(p["role"] == "technical" for p in places):
+        if len({p["asset"] for p in places}) < 2 or all(p["role"] in ("technical", "audit") for p in places):
             continue                      # 技术列（加工留痕）在哪张表里都一样，不列
         origins = {tuple(p["origin"]) for p in places}
         shared.append({"name": name, "places": places, "same_origin": len(origins) == 1 and all(origins)})

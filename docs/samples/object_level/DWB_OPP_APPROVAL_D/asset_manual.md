@@ -32,28 +32,28 @@
 ### 按族
 | 族 | 业务名 | 同义说法 | 含义 | 角色 | 列数 | 变化轴 | 单位 | 空值含义 | 确认程度 |
 |---|---|---|---|---|---|---|---|---|---|
-| P01 | 键与数据日期 |  | 审批单号 + 数据日期唯一确定一行 | 标识 | 2 | — | — | — | 数据验证过（C001） |
-| P05 | 回写的机会点编号 |  | 审批通过后转化出的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空 | 标识 | 1 | — | — | 为空表示尚未转化出机会点（审批中或被驳回） | 从草稿事实得出 |
+| P01 | 键与数据日期 |  | 审批单号 + 数据日期唯一确定一行 | 关系 | 2 | — | — | — | 数据验证过（C001） |
+| P02 | 申请内容 |  | 申请的是哪个客户、哪个产品、多少钱、什么时候提的 | 关系 | 3 | — | — | — | 从草稿事实得出 |
+| P05 | 回写的机会点编号 |  | 审批通过后转化出的机会点编号（回写）；一单拆成多个机会点时只回写第一个；审批中、驳回的为空 | 关系 | 1 | — | — | 为空表示尚未转化出机会点（审批中或被驳回） | 从草稿事实得出 |
+| P04 | 审批结果 |  | 审批状态代码与它的中文名，以及审批日期、审批人 | 维度 | 4 | — | — | 审批中的单子 approve_date 为空 | 从草稿事实得出 |
 | P03 | 申请金额 |  | 申请的金额 | 度量 | 1 | — | 元 | — | 从草稿事实得出 |
-| P04 | 审批结果 |  | 审批状态代码与它的中文名，以及审批日期、审批人 | 分类 | 4 | — | — | 审批中的单子 approve_date 为空 | 从草稿事实得出 |
-| P06 | 技术列 |  | 加工留痕，不进业务语义 | 技术 | 1 | — | — | — | 从草稿事实得出 |
-| P02 | 申请内容 |  | 申请的是哪个客户、哪个产品、多少钱、什么时候提的 | 描述 | 3 | — | — | — | 从草稿事实得出 |
+| P06 | 技术列 |  | 加工留痕，不进业务语义 | 审计 | 1 | — | — | — | 从草稿事实得出 |
 
 ### 逐列明细
-| 编号 | 列名 | 中文名 | 类型 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |
-|---|---|---|---|---|---|---|---|---|
-| F001 | apply_no | 审批单号 | VARCHAR(32) | P01 | 全链路直取 | ods_opp_apply.apply_no | 非空 | — |
-| F002 | cust_id | 客户ID | VARCHAR(64) | P02 | 全链路直取 | ods_opp_apply.cust_id | 可空 | — |
-| F003 | prod_code | 产品代码 | VARCHAR(8) | P02 | 全链路直取 | ods_opp_apply.prod_code | 可空 | — |
-| F004 | apply_amt | 申请金额 | DECIMAL(20,2) | P03 | 全链路直取 | ods_opp_apply.apply_amt | 可空 | — |
-| F005 | apply_date | 申请日期 | DATE | P02 | 全链路直取 | ods_opp_apply.apply_date | 可空 | — |
-| F006 | approve_status | 审批状态代码 | VARCHAR(8) | P04 | 全链路直取 | ods_opp_apply.approve_status | 可空 | — |
-| F007 | approve_status_name | 审批状态 | VARCHAR(16) | P04 | 有加工 | ods_opp_apply.approve_status | 可空 | — |
-| F008 | approve_date | 审批日期 | DATE | P04 | 全链路直取 | ods_opp_apply.approve_date | 可空 | — |
-| F009 | opp_id | 机会点编号 | VARCHAR(32) | P05 | 全链路直取 | ods_opp_apply.opp_id | 可空 | — |
-| F010 | approve_user | 审批人 | VARCHAR(32) | P04 | 全链路直取 | ods_opp_apply.approve_user | 可空 | — |
-| F011 | data_date | 数据日期 | DATE | P01 | 常量/变量 | 常量/变量 | 非空 | — |
-| F012 | etl_time | 加工时间 | TIMESTAMP | P06 | 常量/变量 | 常量/变量 | 可空 | — |
+| 编号 | 列名 | 中文名 | 类型 | 角色 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |
+|---|---|---|---|---|---|---|---|---|---|
+| F001 | apply_no | 审批单号 | VARCHAR(32) | 关系 | P01 | 全链路直取 | ods_opp_apply.apply_no | 非空 | — |
+| F002 | cust_id | 客户ID | VARCHAR(64) | 关系 | P02 | 全链路直取 | ods_opp_apply.cust_id | 可空 | — |
+| F003 | prod_code | 产品代码 | VARCHAR(8) | 关系 | P02 | 全链路直取 | ods_opp_apply.prod_code | 可空 | — |
+| F004 | apply_amt | 申请金额 | DECIMAL(20,2) | 度量 | P03 | 全链路直取 | ods_opp_apply.apply_amt | 可空 | — |
+| F005 | apply_date | 申请日期 | DATE | 维度 | P02 | 全链路直取 | ods_opp_apply.apply_date | 可空 | — |
+| F006 | approve_status | 审批状态代码 | VARCHAR(8) | 维度 | P04 | 全链路直取 | ods_opp_apply.approve_status | 可空 | — |
+| F007 | approve_status_name | 审批状态 | VARCHAR(16) | 属性 | P04 | 有加工 | ods_opp_apply.approve_status | 可空 | — |
+| F008 | approve_date | 审批日期 | DATE | 维度 | P04 | 全链路直取 | ods_opp_apply.approve_date | 可空 | — |
+| F009 | opp_id | 机会点编号 | VARCHAR(32) | 关系 | P05 | 全链路直取 | ods_opp_apply.opp_id | 可空 | — |
+| F010 | approve_user | 审批人 | VARCHAR(32) | 属性 | P04 | 全链路直取 | ods_opp_apply.approve_user | 可空 | — |
+| F011 | data_date | 数据日期 | DATE | 维度 | P01 | 常量/变量 | 常量/变量 | 非空 | — |
+| F012 | etl_time | 加工时间 | TIMESTAMP | 审计 | P06 | 常量/变量 | 常量/变量 | 可空 | — |
 
 ## 度量口径
 ### 度量

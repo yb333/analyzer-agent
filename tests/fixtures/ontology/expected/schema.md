@@ -28,7 +28,8 @@
 | `access_rules.counting_notes` | 否 | 计数和加总的注意点 |
 | `access_rules.evidence` | 否 | 依据 |
 | `catalog` | 是 | 列目录 |
-| `catalog.groups` | 是 | 族：**每一列恰好属于一个族**，技术列单独成族。每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、role（identity 标识 / measure 度量 / category 分类 / flag 标志 / time 时间 / technical 技术 / descriptive 描述）、fields（成员列的字段编号）、axis（变化轴）、unit（单位）、nullable_meaning（空值是什么意思）、evidence、confirmation |
+| `catalog.groups` | 是 | 族：**每一列恰好属于一个族**，技术列单独成族；按业务概念归，不要按列顺序切。每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、fields（成员列的字段编号；可以写模板编号 T01 代指它的全部成员）、axis（变化轴）、unit（单位）、nullable_meaning（空值是什么意思）、evidence、confirmation。族的角色不用写，由成员列的角色推出来 |
+| `catalog.roles` | 否 | 每列的角色：字段编号 → 关系 relation / 维度 dimension / 标签 label / 度量 measure / 属性 attribute / 审计 audit。骨架按线索预填了初始值（中文），由你改；写别的词也行，按属性探索。粒度不设角色——哪几列在粒度键里由 row.grain_fields 声明。角色的意思：关系＝指向谁：值是另一个对象的标识——出现在关联条件里、名字像 xxx_id；维度＝属于哪一类：取值有限、有码表，用来分组筛选（时间列也算）；标签＝加工规则打上的判定结果：名字像 is_/flag_/ind，值是 Y/N、0/1 这类——不管是谁加工的，带过来也算；度量＝可以加总的数：聚合 / 透视 / 窗口加工出来的，或名字像金额数量；属性＝主体自身的描述内容：名称、地址、日期、备注——不是指向谁、不是分类、不是多少；审计＝加工过程留下的技术字段：常量 / 批次变量、列名像审计列 |
 | `metrics` | 是 | 度量口径 |
 | `metrics.measures` | 否 | 度量。每项 name、group（想挂在哪个族上展示就填它的编号，可省；度量的列不必都在这个族里）、fields、definition、template（算法模板）、filters、time_window、additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation |
 | `metrics.enums` | 否 | 枚举。每项 field、name、values（每项 value、label）、evidence、confirmation |
@@ -40,8 +41,10 @@
 1. **列要全**：每一列恰好属于一个族（`catalog.groups[].fields`），技术列单独成族。没归的列是缺口，`--stage check` 会列出来。
 2. **查没查数据要如实**：状态升到「已验证」，要求你声明的粒度键恰好被一笔成立的检查验证过（`--stage log --fields <粒度键> --claim …`）。写了 `data` 的信息要在 evidence 里引用检查编号（成立或不成立都算）。
 
-其余都只是提醒：用词不在建议范围、枚举取值在表达式原文和记下的实际取值里都找不到、必带条件没提到所列的列、没写依据、矛盾没带依据。说明书照样出，提醒写在抬头。
-族怎么归、每列是什么角色、一行是什么，由你判断；概要里「表达式模板相同的列」只是一条事实。
+不成立的检查要有下文：主张和数据冲突，要么改说明书、要么写进 conflicts，都在依据里引用那笔的编号；没引用的是缺口。说明书声明的枚举取值和数据不一致（多出来的值没写进 conflicts）也是缺口。
+
+其余都只是提醒：角色或用词不在建议范围、枚举取值在表达式原文和记下的实际取值里都找不到、必带条件没提到所列的列、没写依据、矛盾没带依据、某个族像按列顺序切的。说明书照样出，提醒写在抬头。
+族怎么归、每列是什么角色、一行是什么，由你判断；骨架预填的只是初始值（每列的角色、名字同干的簇、技术列）。
 **没有待确认清单**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才进 `conflicts`。
 
 说明书只说**这张表自己的情况**。这张表和别的表怎么连，资产级不知道，也不在这里记——关系要到对象级（技能 `dws-object-ontology`，读本技能出的各表 asset_manual.json）才找。工具会把自己从知识草稿里取的加工事实（目标表、来源表、加工里的关联）补进 `facts`，不用你写。

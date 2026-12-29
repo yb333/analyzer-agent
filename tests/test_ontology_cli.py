@@ -194,7 +194,8 @@ class TestOntologyStages:
         assert _norm_sql(_read(work / "profile.sql")) == _norm_sql(_read(EXPECTED / "profile.sql"))
         assert "# 语义证据概要：DWB_CUST_ASSET_D" in r.stdout
         sk = json.loads(_read(work / "manual_skeleton.json"))
-        assert sk["schema_version"] == "2.0" and sk["catalog"]["groups"] == [] and "confirmation" in sk["row"]
+        assert sk["schema_version"] == "2.0" and len(sk["catalog"]["groups"]) == 3 and len(sk["catalog"]["roles"]) == 132 \
+            and "confirmation" in sk["row"]
         assert "dbkit" in _read(work / "profile.sql") and "GROUP BY" not in _read(work / "profile.sql")
         nxt = r.stdout.split("下一步：")[1]
         assert "--stage check" in nxt and "log-profile" in nxt and "dbkit" in nxt and str(work / "manual.json") in nxt
@@ -398,14 +399,14 @@ class TestRemindersDoNotBlock:
         import shutil
         shutil.copy(_work(out) / "manual_skeleton.json", _work(out) / "manual.json")
         r = _ont(asset_dir, "--stage", "check")
-        assert r.returncode == 0 and "缺口 5 条" in r.stdout and "132 列没有归进任何族" in r.stdout
+        assert r.returncode == 0 and "缺口 5 条" in r.stdout and "120 列没有归进任何族" in r.stdout
         r = _ont(asset_dir, "--stage", "render")
-        assert r.returncode == 0 and "缺口 5｜提醒 0" in r.stdout
+        assert r.returncode == 0 and "缺口 5｜提醒 4" in r.stdout
         md = _read(_manual(out))
-        assert "> 状态：**草稿**（5 处缺口" in md and "| 还没有归族 |" in md
+        assert "> 状态：**草稿**（5 处缺口" in md and "| P01 | 技术列 |" in md
         assert "…（完整清单见 --stage check）" in md                  # 抬头只列前面一段，完整清单看逐列明细
-        assert "| F001 | cust_id | 客户ID | VARCHAR(64) | — | 全链路直取 |" in md and \
-            "| F132 | del_flag | 删除标志 | CHAR(1) | — | 常量/变量 |" in md
+        assert "| F001 | cust_id | 客户ID | VARCHAR(64) | 关系 | P02 | 全链路直取 |" in md and \
+            "| F132 | del_flag | 删除标志 | CHAR(1) | 审计 | P01 | 常量/变量 |" in md
 
     def test_manual_path_and_broken_manual(self, fresh, tmp_path):
         out, asset_dir = fresh

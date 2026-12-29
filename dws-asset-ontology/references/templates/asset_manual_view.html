@@ -152,9 +152,14 @@ const nameOf = (id) => (byId[id] ? byId[id].name : String(id || ''));
 const namesOf = (ids) => arr(ids).map(nameOf).join(', ');
 const badge = (text, cls) => (text ? `<span class="tag ${cls}">${esc(text)}</span>` : '');
 
-const ROLE = {identity: '标识', measure: '度量', category: '分类', flag: '标志', time: '时间', technical: '技术', descriptive: '描述'};
-const ROLE_CLS = {identity: 't-navy', measure: 't-blue', category: 't-violet', flag: 't-amber', time: 't-teal', technical: 't-gray', descriptive: 't-gray'};
-const ROLE_ORDER = ['identity', 'measure', 'category', 'flag', 'time', 'technical', 'descriptive'];
+/* 每列一个角色：关系 / 维度 / 标签 / 度量 / 属性 / 审计（旧版说明书里的标识、分类、标志、时间、技术、描述也认） */
+const ROLE = {relation: '关系', dimension: '维度', label: '标签', measure: '度量', attribute: '属性', audit: '审计',
+  identity: '标识', category: '分类', flag: '标志', time: '时间', technical: '技术', descriptive: '描述'};
+const ROLE_CLS = {relation: 't-navy', dimension: 't-violet', label: 't-amber', measure: 't-blue', attribute: 't-teal', audit: 't-gray',
+  identity: 't-navy', category: 't-violet', flag: 't-amber', time: 't-teal', technical: 't-gray', descriptive: 't-teal'};
+const ROLE_ORDER = ['relation', 'dimension', 'label', 'measure', 'attribute', 'audit'];
+const roleText = (r) => ROLE[r] || String(r || '');
+const roleCls = (r) => ROLE_CLS[r] || 't-gray';
 const KIND = {object: '对象当前态', event: '事件', observation: '观测', unknown: '未定（证据不足）'};
 const LINEAGE = {pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'};
 const LINEAGE_CLS = {pass_through: 't-teal', derived: 't-blue', constant: 't-amber', unknown: 't-gray'};
@@ -213,7 +218,7 @@ function renderHead() {
 function renderOverview() {
   const nIssues = CONFLICTS.length + GAPS.length + REMINDERS.length;
   const cards = GROUPS.map((g) => `<div class="fam-card" data-group="${esc(g.id)}">
-      <div class="fc-h"><span class="mono mute small">${esc(g.id)}</span>${badge(ROLE[g.role] || g.role, ROLE_CLS[g.role] || 't-gray')}</div>
+      <div class="fc-h"><span class="mono mute small">${esc(g.id)}</span>${badge(roleText(g.role), roleCls(g.role))}</div>
       <div class="fc-n">${esc(g.name)}</div><div class="fc-m small mute">${esc(g.meaning || '')}</div>
       <div class="fc-c small">${arr(g.fields).length} 列</div></div>`).join('');
   const loose = COLS.filter((c) => !c.group).length;
@@ -297,7 +302,7 @@ function colRow(c) {
 function groupCard(g) {
   const cols = arr(g.fields).map((i) => byId[i]).filter(Boolean);
   return `<div class="card group" id="g-${esc(g.id)}" data-group-card="${esc(g.id)}">
-    <div class="group-h"><span class="mono mute small">${esc(g.id)}</span><b>${esc(g.name)}</b>${badge(ROLE[g.role] || g.role, ROLE_CLS[g.role] || 't-gray')}
+    <div class="group-h"><span class="mono mute small">${esc(g.id)}</span><b>${esc(g.name)}</b>${badge(roleText(g.role), roleCls(g.role))}
       <span class="mute small">${cols.length} 列${g.axis ? '｜' + esc(g.axis) : ''}${g.unit ? '｜' + esc(g.unit) : ''}${arr(g.aliases).length ? '｜又叫：' + arr(g.aliases).map(esc).join('、') : ''}</span>
       <span style="margin-left:auto">${confTag(g)}</span></div>
     <div class="small">${esc(g.meaning || '')}${g.nullable_meaning ? `　<span class="mute">空值含义：</span>${esc(g.nullable_meaning)}` : ''}</div>
@@ -306,7 +311,7 @@ function groupCard(g) {
     <tbody>${cols.map(colRow).join('')}</tbody></table></div>`;
 }
 function renderCatalog() {
-  const sorted = [...GROUPS].sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));
+  const sorted = [...GROUPS].sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));   // 关系 → 维度 → 标签 → 度量 → 属性 → 审计
   const loose = COLS.filter((c) => !c.group);
   const looseCard = loose.length ? `<div class="card group" style="border-color:var(--amber-line)"><div class="group-h"><b style="color:var(--amber)">未归族的列</b><span class="mute small">${loose.length} 列——这是缺口</span></div>
     <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>画像</th><th>表达式</th></tr></thead><tbody>${loose.map(colRow).join('')}</tbody></table></div>` : '';

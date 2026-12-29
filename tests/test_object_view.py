@@ -135,7 +135,7 @@ class TestFacts:
                                          "fields": ["data_date"]}]
         opp = next(c for c in plan["columns"] if c["name"] == "opp_id")
         assert (opp["id"], opp["group"], opp["role"], opp["in_grain"], opp["origin"]) == (
-            "F002", "P05", "identity", False, [{"table": "ods.ods_opp_plan", "field": "opp_id"}])
+            "F002", "P05", "relation", False, [{"table": "ods.ods_opp_plan", "field": "opp_id"}])
         assert plan["enums"][0]["column"] == "plan_status_name" and plan["notes"] == {"gaps": 0, "reminders": 0}
 
     def test_subjects_and_shared_names(self, facts):

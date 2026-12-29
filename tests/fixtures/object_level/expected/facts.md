@@ -20,7 +20,7 @@
 - 目标表：`dws.dim_customer`｜写入：增量｜分区列：无｜DDL 主键：cust_id｜行数：未取到
 - 时间口径：当前态（MERGE 按客户号合并，不留历史）｜更新频率：每日
 - 计数注意：一行一个客户；按客户计数直接 COUNT(*)
-- 族：P01 键（标识：cust_id）；P02 客户基本信息（描述：cust_name, cust_type）；P03 归属信息（描述：region_id, manager_id）；P04 技术列（技术：etl_time）
+- 族：P01 键（关系：cust_id）；P02 客户基本信息（维度：cust_name, cust_type）；P03 归属信息（关系：region_id, manager_id）；P04 技术列（审计：etl_time）
 - 来源表：`ods.ods_cust_info`
 
 ### DWB_OPP_APPROVAL_D
@@ -30,7 +30,7 @@
 - 时间口径：按日快照；每日重写当天分区｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是一张审批单；审批中、驳回的单子没有转化出机会点（opp_id 为空）
-- 族：P01 键与数据日期（标识：apply_no, data_date）；P02 申请内容（描述：cust_id, prod_code, apply_date）；P03 申请金额（度量：apply_amt）；P04 审批结果（分类：approve_status, approve_status_name, approve_date, approve_user）；P05 回写的机会点编号（标识：opp_id）；P06 技术列（技术：etl_time）
+- 族：P01 键与数据日期（关系：apply_no, data_date）；P02 申请内容（关系：cust_id, prod_code, apply_date）；P03 申请金额（度量：apply_amt）；P04 审批结果（维度：approve_status, approve_status_name, approve_date, approve_user）；P05 回写的机会点编号（关系：opp_id）；P06 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_apply`
 
 ### DWB_OPP_FCST_M
@@ -40,7 +40,7 @@
 - 时间口径：按日快照；每日重写当天分区。每一行是对未来某个月的预测｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是机会点 × 预测月份；一个机会点有 6 行。按机会点汇总要先按机会点收拢；有 3 行挂不到机会点（见对象说明书）
-- 族：P01 键与数据日期（标识：opp_id, fcst_month, data_date）；P02 预测度量（度量：fcst_amt, fcst_qty）；P03 预测版本（描述：fcst_version, fcst_date）；P04 技术列（技术：etl_time）
+- 族：P01 键与数据日期（关系：opp_id, fcst_month, data_date）；P02 预测度量（度量：fcst_amt, fcst_qty）；P03 预测版本（维度：fcst_version, fcst_date）；P04 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_fcst`
 
 ### DWB_OPP_INFO_D
@@ -50,7 +50,7 @@
 - 时间口径：按日快照；每日重写当天分区（data_date 由批次变量 P_CYCLE_ID 生成）｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是机会点 × 日；数机会点个数要限定一个数据日期；按客户汇总金额前先确认客户号取的是本表的（方案表里的客户号是副本，见对象说明书）
-- 族：P01 键与数据日期（标识：opp_id, data_date）；P02 基本信息（描述：opp_name, prod_code, expect_date, stage_code）；P03 阶段与状态（分类：stage_name, status_name）；P04 机会点金额（度量：opp_amt）；P05 关联对象（描述：cust_id, manager_id, apply_no）；P06 客户名称副本（描述：cust_name）；P07 技术列（技术：etl_time）
+- 族：P01 键与数据日期（关系：opp_id, data_date）；P02 基本信息（关系：opp_name, prod_code, expect_date, stage_code）；P03 阶段与状态（属性：stage_name, status_name）；P04 机会点金额（度量：opp_amt）；P05 关联对象（关系：cust_id, manager_id, apply_no）；P06 客户名称副本（属性：cust_name）；P07 技术列（审计：etl_time）
 - 来源表：`ods.ods_cust_info`、`ods.ods_opp_info`
 
 ### DWB_OPP_PLAN_D
@@ -60,7 +60,7 @@
 - 时间口径：按日快照；每日重写当天分区｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是一个方案；一个机会点可以有多个方案，按机会点汇总金额时不能直接带本表（会按方案数重复）
-- 族：P01 键与数据日期（标识：plan_id, data_date）；P02 方案内容（描述：plan_name, plan_ver, eff_date）；P03 方案金额（度量：plan_amt）；P04 方案状态（分类：plan_status_name）；P05 所属机会点（标识：opp_id）；P06 引用副本（描述：opp_name, cust_id）；P07 技术列（技术：etl_time）
+- 族：P01 键与数据日期（关系：plan_id, data_date）；P02 方案内容（属性：plan_name, plan_ver, eff_date）；P03 方案金额（度量：plan_amt）；P04 方案状态（属性：plan_status_name）；P05 所属机会点（关系：opp_id）；P06 引用副本（关系：opp_name, cust_id）；P07 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_info`、`ods.ods_opp_plan`
 
 ## 按主体分组
@@ -79,63 +79,63 @@
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DIM_CUSTOMER | F001 | P01 | 标识 | 是 | 全链路直取 | ods.ods_cust_info.cust_id | dws.dim_customer |
-| DWB_OPP_APPROVAL_D | F002 | P02 | 描述 | 否 | 全链路直取 | ods.ods_opp_apply.cust_id | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F003 | P05 | 描述 | 否 | 全链路直取 | ods.ods_opp_info.cust_id | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F004 | P06 | 描述 | 否 | 全链路直取 | ods.ods_opp_plan.cust_id | dws.dwb_opp_plan_d |
+| DIM_CUSTOMER | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_cust_info.cust_id | dws.dim_customer |
+| DWB_OPP_APPROVAL_D | F002 | P02 | 关系 | 否 | 全链路直取 | ods.ods_opp_apply.cust_id | dws.dwb_opp_approval_d |
+| DWB_OPP_INFO_D | F003 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.cust_id | dws.dwb_opp_info_d |
+| DWB_OPP_PLAN_D | F004 | P06 | 关系 | 否 | 全链路直取 | ods.ods_opp_plan.cust_id | dws.dwb_opp_plan_d |
 
 ### data_date —— 4 张表（物理来源不同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F011 | P01 | 标识 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_approval_d |
-| DWB_OPP_FCST_M | F007 | P01 | 标识 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_fcst_m |
-| DWB_OPP_INFO_D | F013 | P01 | 标识 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F010 | P01 | 标识 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_plan_d |
+| DWB_OPP_APPROVAL_D | F011 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_approval_d |
+| DWB_OPP_FCST_M | F007 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_fcst_m |
+| DWB_OPP_INFO_D | F013 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_info_d |
+| DWB_OPP_PLAN_D | F010 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_plan_d |
 
 ### opp_id —— 4 张表（物理来源不同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F009 | P05 | 标识 | 否 | 全链路直取 | ods.ods_opp_apply.opp_id | dws.dwb_opp_approval_d |
-| DWB_OPP_FCST_M | F001 | P01 | 标识 | 是 | 全链路直取 | ods.ods_opp_fcst.opp_id | dws.dwb_opp_fcst_m |
-| DWB_OPP_INFO_D | F001 | P01 | 标识 | 是 | 全链路直取 | ods.ods_opp_info.opp_id | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F002 | P05 | 标识 | 否 | 全链路直取 | ods.ods_opp_plan.opp_id | dws.dwb_opp_plan_d |
+| DWB_OPP_APPROVAL_D | F009 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_apply.opp_id | dws.dwb_opp_approval_d |
+| DWB_OPP_FCST_M | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_opp_fcst.opp_id | dws.dwb_opp_fcst_m |
+| DWB_OPP_INFO_D | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_opp_info.opp_id | dws.dwb_opp_info_d |
+| DWB_OPP_PLAN_D | F002 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_plan.opp_id | dws.dwb_opp_plan_d |
 
 ### apply_no —— 2 张表（物理来源不同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F001 | P01 | 标识 | 是 | 全链路直取 | ods.ods_opp_apply.apply_no | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F011 | P05 | 描述 | 否 | 全链路直取 | ods.ods_opp_info.apply_no | dws.dwb_opp_info_d |
+| DWB_OPP_APPROVAL_D | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_opp_apply.apply_no | dws.dwb_opp_approval_d |
+| DWB_OPP_INFO_D | F011 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.apply_no | dws.dwb_opp_info_d |
 
 ### cust_name —— 2 张表（物理来源相同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DIM_CUSTOMER | F002 | P02 | 描述 | 否 | 全链路直取 | ods.ods_cust_info.cust_name | dws.dim_customer |
-| DWB_OPP_INFO_D | F004 | P06 | 描述 | 否 | 全链路直取 | ods.ods_cust_info.cust_name | dws.dwb_opp_info_d |
+| DIM_CUSTOMER | F002 | P02 | 属性 | 否 | 全链路直取 | ods.ods_cust_info.cust_name | dws.dim_customer |
+| DWB_OPP_INFO_D | F004 | P06 | 属性 | 否 | 全链路直取 | ods.ods_cust_info.cust_name | dws.dwb_opp_info_d |
 
 ### manager_id —— 2 张表（物理来源不同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DIM_CUSTOMER | F005 | P03 | 描述 | 否 | 全链路直取 | ods.ods_cust_info.manager_id | dws.dim_customer |
-| DWB_OPP_INFO_D | F010 | P05 | 描述 | 否 | 全链路直取 | ods.ods_opp_info.manager_id | dws.dwb_opp_info_d |
+| DIM_CUSTOMER | F005 | P03 | 关系 | 否 | 全链路直取 | ods.ods_cust_info.manager_id | dws.dim_customer |
+| DWB_OPP_INFO_D | F010 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.manager_id | dws.dwb_opp_info_d |
 
 ### opp_name —— 2 张表（物理来源相同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DWB_OPP_INFO_D | F002 | P02 | 描述 | 否 | 全链路直取 | ods.ods_opp_info.opp_name | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F003 | P06 | 描述 | 否 | 全链路直取 | ods.ods_opp_info.opp_name | dws.dwb_opp_plan_d |
+| DWB_OPP_INFO_D | F002 | P02 | 属性 | 否 | 全链路直取 | ods.ods_opp_info.opp_name | dws.dwb_opp_info_d |
+| DWB_OPP_PLAN_D | F003 | P06 | 属性 | 否 | 全链路直取 | ods.ods_opp_info.opp_name | dws.dwb_opp_plan_d |
 
 ### prod_code —— 2 张表（物理来源不同）
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F003 | P02 | 描述 | 否 | 全链路直取 | ods.ods_opp_apply.prod_code | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F005 | P02 | 描述 | 否 | 全链路直取 | ods.ods_opp_info.prod_code | dws.dwb_opp_info_d |
+| DWB_OPP_APPROVAL_D | F003 | P02 | 关系 | 否 | 全链路直取 | ods.ods_opp_apply.prod_code | dws.dwb_opp_approval_d |
+| DWB_OPP_INFO_D | F005 | P02 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.prod_code | dws.dwb_opp_info_d |
 
 ## 同源列（列名不同，物理来源相同）
 

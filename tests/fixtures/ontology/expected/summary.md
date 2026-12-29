@@ -50,7 +50,14 @@
 - 被键/分组点名的列 [cert_no, data_date]：DDL 唯一键
 - 称主键/唯一的质量规则 DQ_0001 客户资产主键唯一性检查：`SELECT cust_id, data_date FROM dws.dwb_cust_asset_d GROUP BY cust_id, data_date HAVING COUNT(*) > 1`（是哪几列由你读）
 - 称主键/唯一的质量规则 DQ_0002 证件号唯一性检查：`SELECT cert_no, data_date FROM dws.dwb_cust_asset_d WHERE data_date = '20261218' GROUP BY cert_no, data_date HAVING COUNT(*) > 1`（是哪几列由你读）
-- 列名形态线索：度量 99 · 标志 13 · 标识 4 · 时间 4 · 技术 4 · 描述 3 · 分类 3 · 无 2
+- 关系 4（指向谁：值是另一个对象的标识——出现在关联条件里、名字像 xxx_id）：cust_id, region_id, cert_no, branch_id
+- 维度 7（属于哪一类：取值有限、有码表，用来分组筛选（时间列也算））：cust_type, region_lvl, join_date, cust_lvl, first_txn_date, last_txn_date, data_date
+- 标签 13（加工规则打上的判定结果：名字像 is_/flag_/ind，值是 Y/N、0/1 这类——不管是谁加工的，带过来也算）：is_hold_dep, is_hold_wea, is_hold_fnd, is_hold_loa, is_hold_ins, is_hold_bon, is_hold_dep_12m, is_hold_wea_12m, is_hold_fnd_12m, is_hold_loa_12m, is_hold_ins_12m, is_hold_bon_12m, is_risk_cust
+- 度量 100（可以加总的数：聚合 / 透视 / 窗口加工出来的，或名字像金额数量）：dep_bal_cur, dep_bal_m1, dep_bal_m3, dep_bal_m12, dep_cnt_cur, dep_cnt_m1, dep_cnt_m3, dep_cnt_m12, dep_txn_cur, dep_txn_m1, dep_txn_m3, dep_txn_m12, dep_avg_cur, dep_avg_m1, dep_avg_m3, dep_avg_m12, wea_bal_cur, wea_bal_m1, wea_bal_m3, wea_bal_m12, wea_cnt_cur, wea_cnt_m1, wea_cnt_m3, wea_cnt_m12, wea_txn_cur, wea_txn_m1, wea_txn_m3, wea_txn_m12, wea_avg_cur, wea_avg_m1, wea_avg_m3, wea_avg_m12, fnd_bal_cur, fnd_bal_m1, fnd_bal_m3, fnd_bal_m12, fnd_cnt_cur, fnd_cnt_m1, fnd_cnt_m3, fnd_cnt_m12 …
+- 属性 4（主体自身的描述内容：名称、地址、日期、备注——不是指向谁、不是分类、不是多少）：cust_name, cust_type_name, region_name, contact_phone
+- 审计 4（加工过程留下的技术字段：常量 / 批次变量、列名像审计列）：etl_cycle, etl_time, data_src, del_flag
+- 名字同干的列（骨架里已预填成族，业务名和含义留给你写）：cust → cust_id, cust_name, cust_type, cust_type_name, cust_lvl；region → region_id, region_name, region_lvl
+- 归族按业务概念归（同一个概念的码值 + 名称、同一个主题的一组属性），**不要按列顺序切**；族的角色不用写，由成员列的角色推出来
 
 ## 数据检查
 - 还没有记录数据检查：以上全部只是静态证据

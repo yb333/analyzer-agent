@@ -38,15 +38,14 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from ontology_checks import (CLAIM_DOC, actual_values, check_map, cited_ids, field_flags,
+from ontology_checks import (CLAIM_DOC, SHAPE_LABELS, actual_values, check_map, cited_ids, field_flags,
                              grain_status)
-from ontology_view import LINEAGE_LABELS, relation_text
+from ontology_view import (LINEAGE_LABELS, ROLES, ROLE_DOC, ROLE_LABELS, ROLE_ORDER, name_stem,
+                            normalize_role, relation_text, same_stem_clusters)
 
 MANUAL_SCHEMA_VERSION = "2.0"
 
-ROLES = ("identity", "measure", "category", "flag", "time", "technical", "descriptive")
-ROLE_LABELS = {"identity": "标识", "measure": "度量", "category": "分类", "flag": "标志",
-               "time": "时间", "technical": "技术", "descriptive": "描述"}
+ROLE_WORDS = " / ".join(f"{v} {k}" for k, v in ROLE_LABELS.items())          # 度量 measure / 维度 dimension / …
 ROW_KINDS = ("object", "event", "observation", "unknown")
 ROW_KIND_LABELS = {"object": "对象当前态", "event": "事件", "observation": "观测",
                    "unknown": "未定（证据不足）"}
@@ -84,7 +83,9 @@ SPEC = [
     ("access_rules.counting_notes", "str", False, "计数和加总的注意点"),
     ("access_rules.evidence", "str[]", False, "依据"),
     ("catalog", "obj", True, "列目录"),
-    ("catalog.groups", "obj[]", True, "族：**每一列恰好属于一个族**，技术列单独成族"),
+    ("catalog.groups", "obj[]", True, "族：**每一列恰好属于一个族**，技术列单独成族；按业务概念归，不要按列顺序切"),
+    ("catalog.roles", "obj", False, "每列的角色：字段编号 → " + ROLE_WORDS + "。骨架按线索预填了初始值（中文），由你改；"
+                     "写别的词也行，按属性探索。粒度不设角色——哪几列在粒度键里由 row.grain_fields 声明"),
     ("metrics", "obj", True, "度量口径"),
     ("metrics.measures", "obj[]", False, "度量"),
     ("metrics.enums", "obj[]", False, "枚举"),
@@ -94,10 +95,10 @@ SPEC = [
 ITEMS = {
     "background": "每项 source（资料名）、readable（true/false）、used_for（用在了哪些信息上）",
     "access_rules.must_filters": "每项 condition（条件原文）、why（为什么必带）、fields（涉及的列）、evidence",
+    "catalog.roles": "角色的意思：" + "；".join(f"{ROLE_LABELS[k]}＝{ROLE_DOC[k]}" for k in ROLES),
     "catalog.groups": "每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、"
-                      "role（" + " / ".join(f"{k} {v}" for k, v in ROLE_LABELS.items()) + "）、"
-                      "fields（成员列的字段编号）、axis（变化轴）、unit（单位）、"
-                      "nullable_meaning（空值是什么意思）、evidence、confirmation",
+                      "fields（成员列的字段编号；可以写模板编号 T01 代指它的全部成员）、axis（变化轴）、unit（单位）、"
+                      "nullable_meaning（空值是什么意思）、evidence、confirmation。族的角色不用写，由成员列的角色推出来",
     "metrics.measures": "每项 name、group（想挂在哪个族上展示就填它的编号，可省；度量的列不必都在这个族里）、"
                         "fields、definition、template（算法模板）、filters、time_window、"
                         "additive（一句话：能不能加总、怎么加）、unit、evidence、confirmation",
@@ -130,9 +131,12 @@ def manual_schema_doc() -> str:
           "（`--stage log --fields <粒度键> --claim …`）。写了 `data` 的信息要在 evidence 里引用检查编号"
           "（成立或不成立都算）。",
           "",
-          "其余都只是提醒：用词不在建议范围、枚举取值在表达式原文和记下的实际取值里都找不到、"
-          "必带条件没提到所列的列、没写依据、矛盾没带依据。说明书照样出，提醒写在抬头。",
-          "族怎么归、每列是什么角色、一行是什么，由你判断；概要里「表达式模板相同的列」只是一条事实。",
+          "不成立的检查要有下文：主张和数据冲突，要么改说明书、要么写进 conflicts，都在依据里引用那笔的编号；"
+          "没引用的是缺口。说明书声明的枚举取值和数据不一致（多出来的值没写进 conflicts）也是缺口。",
+          "",
+          "其余都只是提醒：角色或用词不在建议范围、枚举取值在表达式原文和记下的实际取值里都找不到、"
+          "必带条件没提到所列的列、没写依据、矛盾没带依据、某个族像按列顺序切的。说明书照样出，提醒写在抬头。",
+          "族怎么归、每列是什么角色、一行是什么，由你判断；骨架预填的只是初始值（每列的角色、名字同干的簇、技术列）。",
           "**没有待确认清单**：输入的事实是稳定的，产出就是确定的；只有事实之间对不上才进 `conflicts`。",
           "", "说明书只说**这张表自己的情况**。这张表和别的表怎么连，资产级不知道，也不在这里记——"
           "关系要到对象级（技能 `dws-object-ontology`，读本技能出的各表 asset_manual.json）才找。"
@@ -142,11 +146,31 @@ def manual_schema_doc() -> str:
 
 
 def manual_skeleton(dossier: dict) -> dict:
-    """一份空说明书：只有资产名和空结构，不含任何判断。"""
+    """一份骨架：空结构 + 克制的预填——每列的角色初始值（一个词，带线索）、技术列成族、名字同干的簇成族。
+
+    预填的只有最明显的：同干簇的名字和含义留空由模型写，其余的族留给模型归。不含别的判断。
+    """
     sk = {"schema_version": MANUAL_SCHEMA_VERSION, "asset": dossier["asset"]["name"]}
     for path, kind, _req, _doc in SPEC[2:]:
         parent, key = _locate(sk, path, create=True)
         parent[key] = [] if kind in ("str[]", "obj[]") else {} if kind == "obj" else None if kind == "bool" else ""
+    fields = dossier["fields"]
+    sk["catalog"]["roles"] = {f["id"]: ROLE_LABELS[f["role"]] for f in fields if f.get("role") in ROLE_LABELS}
+    groups = []
+
+    def group(fields_, **kw):
+        g = {"id": f"P{len(groups) + 1:02d}", "name": "", "aliases": [], "meaning": "", "fields": [f["id"] for f in fields_],
+             "axis": "", "unit": "", "nullable_meaning": "", "evidence": [], "confirmation": "static"}
+        g.update(kw)
+        groups.append(g)
+
+    audit = [f for f in fields if f.get("role") == "audit"]
+    if len(audit) >= 2:
+        group(audit, name="技术列", meaning="审计、批次、常量列，不进业务语义", evidence=["工具预填：常量/变量列、列名像审计列"])
+    for c in same_stem_clusters(fields):
+        group(c, evidence=[f"工具预填：名字同干 {c[0].get('stem') or name_stem(c[0]['name'])}（去掉 id/name/type/lvl 这类后缀后相同）；"
+                           "业务名和含义由你写，可以合并、拆开"])
+    sk["catalog"]["groups"] = groups
     return sk
 
 
@@ -236,6 +260,50 @@ def _literal_in(value: str, text: str) -> bool:
 # 提醒（不拦）
 # ═══════════════════════════════════════════════════════════════
 
+_GENERIC_COMMENT_WORDS = ("代码", "名称", "编号", "标志", "日期", "时间", "金额", "数量", "类型", "等级", "是否", "标识",
+                          "字段", "信息", "代码", "编码", "描述", "备注", "统计", "口径")
+
+
+def _comment_keys(text: str) -> set:
+    """注释里的字二元组（去掉通用词），用来粗看两条注释有没有共同点。"""
+    s = re.sub(r"[\s（）()：:，,。；;、/\-—_|\[\]【】]+", "", str(text or ""))
+    for w in _GENERIC_COMMENT_WORDS:
+        s = s.replace(w, "")
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def _looks_sliced_by_order(by: dict, dossier: dict, members: list) -> bool:
+    """成员列编号连续、名字和注释却两两没有共同点：像按列顺序切的。至少 4 列才看（两三列的族碰巧相邻很正常）。
+
+    有共同点 = 名字同干、或名字开头有相同的词（is_hold_dep 和 is_hold_wea 同有 hold）、或注释有相同的词组、
+    或同一个表达式模板的成员。只提醒，不拦。
+    """
+    nums = sorted(int(by[i]["id"][1:]) for i in members if i in by and by[i]["id"][1:].isdigit())
+    if len(nums) < 4 or nums[-1] - nums[0] + 1 != len(nums):
+        return False
+    members = [i for i in members if i in by]
+    if all(by[i].get("role") == "audit" for i in members):
+        return False                                   # 技术列本来就该单独成族，名字各不相同是正常的
+    templates = [set(t["member_ids"]) for t in dossier.get("templates") or []]
+    if any(all(i in tp for i in members) for tp in templates):
+        return False
+    keys = {i: _comment_keys(by[i].get("comment")) for i in members}
+    heads = {i: {t for t in str(by[i]["name"]).lower().split("_") if t and t not in ("is", "has", "flag", "ind")}
+             - _WINDOW_WORDS for i in members}
+    pairs = related = 0
+    for a in members:
+        for b in members:
+            if a < b:
+                pairs += 1
+                if (by[a].get("stem") or name_stem(by[a]["name"])) == (by[b].get("stem") or name_stem(by[b]["name"])) \
+                        or heads[a] & heads[b] or keys[a] & keys[b]:
+                    related += 1
+    return pairs and related * 2 < pairs            # 多数成员之间没有共同点才算
+
+
+_WINDOW_WORDS = {"cur", "m1", "m2", "m3", "m6", "m12", "ytd", "mtd", "d1", "w1", "q1", "h1", "prev", "last", "ly", "lm", "ld"}
+
+
 def _mentioned_in_conflicts(manual, fid: str, value: str) -> bool:
     """这个取值有没有在针对这一列的矛盾里被点到（按整个词找，'C' 不算被 'CD' 点到）。"""
     token = re.compile(r"(?<![\w.])" + re.escape(str(value)) + r"(?![\w.])")
@@ -290,13 +358,18 @@ def check_manual(manual, dossier: dict) -> dict:
     by = {f["id"]: f for f in dossier["fields"]}
     cmap = check_map(dossier)
 
-    def ids_ok(value, where) -> list:
+    def ids_ok(value, where, expand_into=None) -> list:
+        """字段编号 / 列名 / 模板编号（T01 代指它的全部成员）→ 字段编号列表。"""
         out = []
+        templates = {t["id"]: t for t in dossier.get("templates") or []}
         for i in value if isinstance(value, list) else []:
             key = str(i or "").strip()
+            if key.upper() in templates:
+                out += [x for x in templates[key.upper()]["member_ids"] if x not in out]
+                continue
             fid = key.upper() if key.upper() in by else key
             if fid not in by:
-                remind(where, f"字段 {i!r} 不存在（列的编号见 `--stage fields`）")
+                remind(where, f"字段 {i!r} 不存在（列的编号见 `--stage fields`；也可以写模板编号 T01 代指它的全部成员）")
             elif fid not in out:
                 out.append(fid)
         return out
@@ -344,6 +417,22 @@ def check_manual(manual, dossier: dict) -> dict:
         if pid and dossier["constraints"]["ddl_present"] and not by[pid[0]]["is_partition"]:
             remind("access_rules.partition.column", f"{by[pid[0]]['name']} 不是 DDL 声明的分区列")
 
+    # ── 每列的角色（粒度不设角色，由 row.grain_fields 声明）──
+    roles = {}
+    for key, val in _obj(_obj(manual.get("catalog")).get("roles")).items():
+        fid = str(key or "").strip().upper()
+        fid = fid if fid in by else fid.lower()
+        if fid not in by:
+            remind("catalog.roles", f"字段 {key!r} 不存在（列的编号见 `--stage fields`）")
+            continue
+        r = normalize_role(val)
+        if r not in ROLES:
+            remind("catalog.roles", f"{by[fid]['name']} 的角色 {val!r} 不在 {ROLE_WORDS} 里，按属性探索")
+        roles[fid] = r if r in ROLES else "attribute"
+
+    def role_of(fid: str) -> str:
+        return roles.get(fid) or (by.get(fid) or {}).get("role") or "attribute"
+
     # ── 列目录（按族）+ 列要全 ──
     place, group_ids, group_fields = {}, set(), {}
     for n, g in enumerate(_items(manual, "catalog.groups")):
@@ -357,14 +446,16 @@ def check_manual(manual, dossier: dict) -> dict:
         group_ids.add(gid)
         if not str(g.get("name") or "").strip():
             remind(w + ".name", "族的业务名没写")
-        if g.get("role") not in ROLES:
-            remind(w + ".role", f"role {g.get('role')!r} 不在建议值 {ROLES} 里，按原样显示")
-        if g.get("role") != "technical" and not str(g.get("meaning") or "").strip():
-            remind(w + ".meaning", "没写这一族的含义")
-        members = ids_ok(g.get("fields"), w + ".fields")
+        if not str(g.get("meaning") or "").strip() and any(role_of(i) != "audit" for i in
+                                                           (_list(g.get("fields")) if isinstance(g.get("fields"), list) else [])):
+            remind(w + ".meaning", "没写这一族的含义")          # 技术列成族的可以不写
+        members = ids_ok(g.get("fields"), w + ".fields", by)
         group_fields[gid] = members
         if not members:
             remind(w + ".fields", "族的成员列是空的")
+        elif _looks_sliced_by_order(by, dossier, members):
+            remind(w, "这一族的成员列编号连续、名字和注释却没有共同点——像按列顺序切的；"
+                      "按业务概念归（同一个概念的码值 + 名称、同一个主题的属性）")
         for i in members:
             place.setdefault(i, []).append(gid)
         if not _strs(g.get("evidence")):
@@ -530,24 +621,51 @@ def materialize(manual: dict, dossier: dict) -> dict:
     """说明书的全量结构化内容：模型写的部分 + 工具补的逐列明细、提醒与数据检查。"""
     manual = manual if isinstance(manual, dict) else {}
     groups = _items(manual, "catalog.groups")
-    group_of = {i: g for g in groups for i in _list(g.get("fields")) if isinstance(i, str)}
+    templates = {t["id"]: t for t in dossier.get("templates") or []}
+    by_id = {f["id"]: f for f in dossier["fields"]}
+
+    def member_ids(g) -> list:
+        out = []
+        for i in _list(g.get("fields")):
+            if isinstance(i, str) and i.strip().upper() in templates:
+                out += [x for x in templates[i.strip().upper()]["member_ids"] if x not in out]
+            elif isinstance(i, str):
+                key = i.strip()
+                fid = key.upper() if key.upper() in by_id else key
+                if fid in by_id and fid not in out:
+                    out.append(fid)
+        return out
+
+    group_of = {i: g for g in groups for i in member_ids(g)}
+    by = set(by_id)
+    raw_roles = _obj(_obj(manual.get("catalog")).get("roles"))
+    roles, shown = {}, {}
+    for f in dossier["fields"]:
+        raw = raw_roles.get(f["id"]) if f["id"] in raw_roles else raw_roles.get(f["name"])
+        r = normalize_role(raw)
+        roles[f["id"]] = r if r in ROLES else (f.get("role") if f.get("role") in ROLES else "attribute")   # 探索按这个
+        shown[f["id"]] = ROLE_LABELS.get(roles[f["id"]], roles[f["id"]]) if not (raw and r not in ROLES) else str(raw)
+    for g in groups:                                   # 族的角色由成员列推：成员里最多的那种
+        rs = [roles[i] for i in member_ids(g)]
+        g["role"] = max(sorted(set(rs), key=ROLE_ORDER.get), key=rs.count) if rs else ""
     de = dossier.get("data_evidence") or {}
     de_fields = de.get("fields") or {}
-    by = {f["id"] for f in dossier["fields"]}
     columns = []
     for f in dossier["fields"]:
         g = group_of.get(f["id"]) or {}
         fe = de_fields.get(f["id"]) or {}
         columns.append({
             "id": f["id"], "name": f["name"], "comment": f["comment"], "type": f["type"],
-            "group": g.get("id", ""), "group_name": g.get("name", ""), "role": g.get("role", ""),
+            "group": g.get("id", ""), "group_name": g.get("name", ""), "role": roles[f["id"]], "role_shown": shown[f["id"]],
+            "role_initial": f.get("role", ""), "role_basis": f.get("role_basis", ""),
             "lineage_kind": f["lineage_kind"], "defined_at": f["defined_at"],
             "transform_type": f["transform_type"],
             "origin": [{"table": p["table"], "field": p["field"]} for p in f["physical_sources"]],
             "expressions": f["expressions_by_step"],
             "nullable": f["nullable"], "is_pk": f["is_pk"], "is_unique": f["is_unique"],
             "is_partition": f["is_partition"], "is_distribute": f["is_distribute"],
-            "data": {k: fe[k] for k in ("notnull", "distinct", "min", "max", "null_rate") if k in fe},
+            "data": {k: fe[k] for k in ("shape", "notnull", "distinct", "min", "max", "len_min", "len_avg", "len_max",
+                                        "blank", "zero", "neg", "null_rate") if k in fe},
         })
     checks = [{"id": c["id"], "kind": c.get("check_kind", ""),
                "fields": [_name(dossier, i) for i in c.get("fields") or []],
@@ -555,7 +673,7 @@ def materialize(manual: dict, dossier: dict) -> dict:
               for c in de.get("checks") or []]
     result = check_manual(manual, dossier)
     out = dict(manual)
-    out["catalog"] = {"groups": groups, "columns": columns}
+    out["catalog"] = {"groups": groups, "columns": columns, "roles": shown}
     uk = _obj(manual.get("row")).get("unique_key")
     out["grain"] = {"fields": [_name(dossier, i) for i in _list(_obj(manual.get("row")).get("grain_fields")) if i in by],
                     "holds": result["grain"]["holds"], "check_id": result["grain"]["check_id"],
@@ -674,20 +792,21 @@ def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
     L += ["## 列目录", "### 按族",
           "| 族 | 业务名 | 同义说法 | 含义 | 角色 | 列数 | 变化轴 | 单位 | 空值含义 | 确认程度 |",
           "|---|---|---|---|---|---|---|---|---|---|"]
-    order = {r: n for n, r in enumerate(ROLES)}
-    for g in sorted(groups, key=lambda x: order.get(x.get("role"), 99)):
+    for g in sorted(groups, key=lambda x: ROLE_ORDER.get(x.get("role"), 99)):
             L.append(f"| {g.get('id', '')} | {_cell(g.get('name'))} | {_cell('、'.join(map(str, _list(g.get('aliases')))))} | "
                      f"{_cell(g.get('meaning'))} | {ROLE_LABELS.get(g.get('role'), g.get('role') or '—')} | "
                      f"{len(_list(g.get('fields')))} | {_cell(g.get('axis') or '—')} | {_cell(g.get('unit') or '—')} | "
                      f"{_cell(g.get('nullable_meaning') or '—')} | {_c(g, cmap)} |")
     if not groups:
         L.append("| — | 还没有归族 | | | | 0 | | | | |")
-    L += ["", "### 逐列明细", "| 编号 | 列名 | 中文名 | 类型 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |",
-          "|---|---|---|---|---|---|---|---|---|"]
+    L += ["", "### 逐列明细", "| 编号 | 列名 | 中文名 | 类型 | 角色 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
     for col in full["catalog"]["columns"]:
         origin = ", ".join(f"{p['table'].split('.')[-1]}.{p['field']}" for p in col["origin"]) or "常量/变量"
-        data = ", ".join(f"{k}={_n(v)}" for k, v in col["data"].items())
+        data = ", ".join(f"{SHAPE_LABELS.get(v, v) if k == 'shape' else k}={_n(v)}" for k, v in col["data"].items() if k != "shape")
+        data = (SHAPE_LABELS.get(col["data"].get("shape"), "") + "｜" if col["data"].get("shape") else "") + data
         L.append(f"| {col['id']} | {col['name']} | {_cell(col['comment'])} | {col['type'] or '—'} | "
+                 f"{col['role_shown'] or '—'} | "
                  f"{col['group'] or '—'} | {LINEAGE_LABELS.get(col['lineage_kind'], col['lineage_kind'])} | "
                  f"{_cell(origin)} | "
                  f"{'可空' if col['nullable'] is True else '非空' if col['nullable'] is False else '未知'} | "

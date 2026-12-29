@@ -235,7 +235,11 @@ class TestFieldListing:
         rows = ov.filter_columns(dossier, usage="join")
         md = ov.render_columns(rows, total=len(dossier["fields"]), expressions=True, dossier=dossier)
         assert "# 字段清单（筛出 2 列，共 132 列）" in md
-        assert "| F001 | cust_id | 客户ID | VARCHAR(64) | 全链路直取 | — | ods_acct_balance_di | 主布 | 关联2 分组1 | 标识 |" in md
+        assert ("| F001 | cust_id | 客户ID | VARCHAR(64) | 关系（候选粒度键里的标识列（指向这张表的主语）） |"
+                " 全链路直取 | — | ods_acct_balance_di | 主布 | 关联2 分组1 |") in md
+        with_shape = ov.render_columns(dossier["fields"][:3], dossier={**dossier, "data_evidence": {
+            "fields": {"F001": {"shape": "id"}}}})
+        assert " 形态（数据） |" in with_shape and "| 标识 | 全链路直取 |" in with_shape and "| 未知 | 有加工 |" in with_shape
         assert "## 表达式（引擎整理好的原文；怎么理解由你判断）" in md
         truncated = ov.render_columns(dossier["fields"], limit=5)
         assert "另有 127 列未列出" in truncated
@@ -246,7 +250,7 @@ class TestFieldListing:
         assert "- 族怎么归、这一组叫什么，由你判断" in tpl
         fld = ov.inspect_dossier(dossier, field="F123")
         assert fld.startswith("# 字段 F123：bal_rank_in_region") and "PARTITION BY" in fld
-        assert "- 列名线索（仅供参考）：无｜表达式模板相同的组：无" in fld
+        assert "- 角色（线索，由你改）：度量——聚合/透视/窗口加工出来的数｜名字同干：bal_rank_in_region｜表达式模板相同的组：无" in fld
         by_name = ov.inspect_dossier(dossier, field="cust_lvl")
         assert "- 全链路：有加工｜加工类型：pivot｜加工发生在 step_2" in by_name
         assert "- 表达式（step_2）：`CASE WHEN SUM(" in by_name

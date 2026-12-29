@@ -45,7 +45,7 @@
         "name": "键",
         "aliases": [],
         "meaning": "客户编号，唯一确定一行",
-        "role": "identity",
+        "role": "relation",
         "fields": [
           "F001"
         ],
@@ -64,7 +64,7 @@
         "name": "客户基本信息",
         "aliases": [],
         "meaning": "客户自身的名称与类型（P 个人 / C 企业）；归客户对象所有，本表就是它的主表",
-        "role": "descriptive",
+        "role": "dimension",
         "fields": [
           "F002",
           "F003"
@@ -83,7 +83,7 @@
         "name": "归属信息",
         "aliases": [],
         "meaning": "客户所属的区域与客户经理",
-        "role": "descriptive",
+        "role": "relation",
         "fields": [
           "F004",
           "F005"
@@ -102,7 +102,7 @@
         "name": "技术列",
         "aliases": [],
         "meaning": "加工留痕，不进业务语义",
-        "role": "technical",
+        "role": "audit",
         "fields": [
           "F006"
         ],
@@ -123,7 +123,10 @@
         "type": "VARCHAR(64)",
         "group": "P01",
         "group_name": "键",
-        "role": "identity",
+        "role": "relation",
+        "role_shown": "关系",
+        "role_initial": "relation",
+        "role_basis": "候选粒度键里的标识列（指向这张表的主语）",
         "lineage_kind": "pass_through",
         "defined_at": "",
         "transform_type": "direct",
@@ -150,7 +153,10 @@
         "type": "VARCHAR(128)",
         "group": "P02",
         "group_name": "客户基本信息",
-        "role": "descriptive",
+        "role": "attribute",
+        "role_shown": "属性",
+        "role_initial": "attribute",
+        "role_basis": "其余的列",
         "lineage_kind": "pass_through",
         "defined_at": "",
         "transform_type": "direct",
@@ -177,7 +183,10 @@
         "type": "VARCHAR(8)",
         "group": "P02",
         "group_name": "客户基本信息",
-        "role": "descriptive",
+        "role": "dimension",
+        "role_shown": "维度",
+        "role_initial": "dimension",
+        "role_basis": "列名像分类",
         "lineage_kind": "pass_through",
         "defined_at": "",
         "transform_type": "direct",
@@ -204,7 +213,10 @@
         "type": "VARCHAR(16)",
         "group": "P03",
         "group_name": "归属信息",
-        "role": "descriptive",
+        "role": "relation",
+        "role_shown": "关系",
+        "role_initial": "relation",
+        "role_basis": "列名以 id/no/code 结尾",
         "lineage_kind": "pass_through",
         "defined_at": "",
         "transform_type": "direct",
@@ -231,7 +243,10 @@
         "type": "VARCHAR(32)",
         "group": "P03",
         "group_name": "归属信息",
-        "role": "descriptive",
+        "role": "relation",
+        "role_shown": "关系",
+        "role_initial": "relation",
+        "role_basis": "列名以 id/no/code 结尾",
         "lineage_kind": "pass_through",
         "defined_at": "",
         "transform_type": "direct",
@@ -258,7 +273,10 @@
         "type": "TIMESTAMP",
         "group": "P04",
         "group_name": "技术列",
-        "role": "technical",
+        "role": "audit",
+        "role_shown": "审计",
+        "role_initial": "audit",
+        "role_basis": "常量/变量列，列名像审计列",
         "lineage_kind": "constant",
         "defined_at": "step_1",
         "transform_type": "value",
@@ -273,7 +291,15 @@
         "is_distribute": false,
         "data": {}
       }
-    ]
+    ],
+    "roles": {
+      "F001": "关系",
+      "F002": "属性",
+      "F003": "维度",
+      "F004": "关系",
+      "F005": "关系",
+      "F006": "审计"
+    }
   },
   "grain": {
     "fields": [

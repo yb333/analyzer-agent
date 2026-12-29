@@ -86,6 +86,8 @@ class TestSpecIsTheSingleSource:
         for path, kind, req, _ in om.SPEC:
             assert f"| `{path}` |" in doc, path                       # 文档里有
             assert not _missing(sk, path), path                       # 骨架里有（可为空）
+        roles = sk["catalog"].pop("roles")                                   # 每列一个角色：键是字段编号，整个算一片叶子
+        assert len(roles) == 132 and set(roles.values()) <= set(ov.ROLE_LABELS.values())
         flat = sorted(_paths(sk))
         assert flat == sorted(p for p, k, _r, _d in om.SPEC if k != "obj")   # 骨架里没有 SPEC 之外的叶子
         (tmp := EXPECTED / "schema.md").read_text(encoding="utf-8")
@@ -97,8 +99,15 @@ class TestSpecIsTheSingleSource:
         assert sorted(n["where"] for n in result["gaps"]) == [
             "catalog.groups", "row.grain_fields", "row.kind", "row.one_sentence", "row.subject"]   # 没归族只报一次
         unassigned = _at(result, "gaps", "catalog.groups")[0]
-        assert unassigned.startswith("132 列没有归进任何族：F001 cust_id、") and "F132 del_flag" in unassigned
-        assert result["reminders"] == [] and result["status"] == "draft"
+        assert unassigned.startswith("120 列没有归进任何族：F006 cert_no、") and "F128 data_date" in unassigned
+        assert result["status"] == "draft"
+        # 骨架预填的只有技术列一族和名字同干的两个簇（业务名、含义留给你写）：其余 120 列由你归
+        sk = om.manual_skeleton(dossier)
+        assert [(g["id"], g["name"], len(g["fields"])) for g in sk["catalog"]["groups"]] == [
+            ("P01", "技术列", 4), ("P02", "", 5), ("P03", "", 3)]
+        assert "名字同干 cust" in sk["catalog"]["groups"][1]["evidence"][0]
+        assert [n["where"] for n in result["reminders"]] == [
+            "catalog.groups[1].name", "catalog.groups[1].meaning", "catalog.groups[2].name", "catalog.groups[2].meaning"]
 
     def test_never_raises_on_junk(self, dossier):
         junk = [{"schema_version": 2, "row": "不是对象", "catalog": {"groups": "不是数组"},
@@ -185,16 +194,18 @@ class TestShapeAndVocabulary:
     def test_off_list_words_are_only_reminders_and_rendered_as_is(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["row"]["kind"] = "快照表"
-        m["catalog"]["groups"][0]["role"] = "维度"
+        m["catalog"]["roles"][_fid(dossier, "cust_id")] = "主键"          # 角色写了建议之外的词：提醒，照原样显示
         m["catalog"]["groups"][1]["confirmation"] = "probably"
         m["metrics"]["measures"][0]["additive"] = {"time": "maybe"}
         result = om.check_manual(m, dossier)
         assert "不在建议值" in _at(result, "reminders", "row.kind")[0]
-        assert "不在建议值" in _at(result, "reminders", "catalog.groups[0].role")[0]
+        note = _at(result, "reminders", "catalog.roles")[0]
+        assert note == "cust_id 的角色 '主键' 不在 关系 relation / 维度 dimension / 标签 label / 度量 measure / 属性 attribute / 审计 audit 里，按属性探索"
         assert "probably" in _at(result, "reminders", "catalog.groups[1]")[0]
         assert len(result["gaps"]) == 0
         md = om.render_manual(m, dossier)
-        assert "**快照表**" in md and "| 维度 |" in md and "| probably |" in md and "time：maybe" in md
+        assert "**快照表**" in md and "| 主键 | P01 |" in md and "| probably |" in md and "time：maybe" in md
+        assert "| P01 | 键与数据日期 |  | 客户 + 数据日期唯一确定一行 | 关系 |" in md   # 族的角色由成员列推
 
     def test_measure_and_enum_housekeeping(self, dossier, manual):
         m = copy.deepcopy(manual)
@@ -399,7 +410,9 @@ class TestRenderAndFormat:
         cols = full["catalog"]["columns"]
         assert len(cols) == 132 and [c["id"] for c in cols] == [f["id"] for f in checked["fields"]]
         c = next(x for x in cols if x["name"] == "contact_phone")
-        assert (c["group"], c["role"], c["lineage_kind"], c["data"]["null_rate"]) == ("P15", "descriptive", "derived", 0.09)
+        assert (c["group"], c["role"], c["lineage_kind"], c["data"]["null_rate"]) == ("P15", "attribute", "derived", 0.09)
+        assert (c["role_shown"], c["role_initial"]) == ("属性", "attribute") and c["data"]["shape"] == "id"   # 定长短串、够散：像标识
+        assert full["catalog"]["roles"][_fid(checked, "cert_no")] == "属性"      # 参考说明书改过的一处角色（初始值是关系）
         assert full["status"] == "verified" and full["rows"] == 400 and full["notes"] == {"gaps": [], "reminders": []}
         assert full["data_checks"][0] == {"id": "C001", "kind": "唯一性", "fields": ["cust_id", "data_date"],
                                           "purpose": "每个客户每个日期一行吗（粒度）", "claim": "key_cnt = row_cnt",

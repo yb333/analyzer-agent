@@ -174,7 +174,10 @@ def stage_fields(args) -> None:
     dossier = _open(args)
     rows = ov.filter_columns(dossier, from_table=args.from_table, transform=args.transform,
                              lineage=args.lineage, type_kind=args.type_kind, usage=args.usage,
-                             hint=args.hint, search=args.search, template=args.template)
+                             hint=args.hint, search=args.search, template=args.template,
+                             role=args.role, shape=args.shape)
+    if args.order == "role" and not args.template:            # 默认按 角色 → 同干 排：照着写族就不会按列顺序切
+        rows = ov.sort_by_role(rows)
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=1 if len(rows) <= 40 else None))
         return
@@ -442,6 +445,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--type", dest="type_kind", default="", help="fields：按类型族筛（number/string/char1/date/datetime…）")
     p.add_argument("--usage", default="", help="fields：只看有某种用法的列（join/where/group_by）")
     p.add_argument("--hint", default="", help="fields：按列名形态线索筛（identity/measure/category/flag/time/technical）")
+    p.add_argument("--role", default="", help="fields：按角色筛（关系/维度/标签/度量/属性/审计，中英文都行）")
+    p.add_argument("--shape", default="", help="fields：按数据形态筛（enum 枚举/id 标识/text 文本/measure 度量/time 时间/constant 常量/all_null 恒空）")
+    p.add_argument("--order", default="role", choices=("role", "id"), help="fields：列的顺序——role 角色→同干（默认）| id 按列的先后")
     p.add_argument("--expressions", action="store_true", help="fields：每列附上表达式原文")
     p.add_argument("--limit", type=int, default=400, help="fields/search：最多列出多少列")
     p.add_argument("--json", action="store_true", help="fields：输出原始记录（JSON）")

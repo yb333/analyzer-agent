@@ -48,7 +48,102 @@ _TIME_SUFFIXES = {"date", "time", "dt", "day", "mon", "month", "yr", "year", "cy
 
 _ROLE_HINT_LABEL = {"identity": "标识", "measure": "度量", "category": "分类", "flag": "标志",
                     "time": "时间", "descriptive": "描述", "technical": "技术", "": ""}
+SHAPE_LABELS = {"all_null": "恒空", "constant": "常量", "enum": "枚举", "id": "标识", "text": "文本",
+                "measure": "度量", "time": "时间", "other": "其他", "": "未知"}   # 与 ontology_checks.SHAPE_LABELS 同词表
+
+
+def _fmt_n(v) -> str:
+    return "—" if v is None else (str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
 _IDENTITY_BASE_LABELS = {"pk": "DDL 主键", "unique": "DDL 唯一键", "group_by": "GROUP BY 分组列"}
+
+# ── 字段的角色：每列一个，工具按线索给初始值，模型改 ──
+#   粒度不设角色：哪几列在粒度键里，由说明书的 row.grain_fields 声明
+ROLES = ("relation", "dimension", "label", "measure", "attribute", "audit")
+ROLE_LABELS = {"relation": "关系", "dimension": "维度", "label": "标签", "measure": "度量",
+               "attribute": "属性", "audit": "审计"}
+ROLE_DOC = {"relation": "指向谁：值是另一个对象的标识——出现在关联条件里、名字像 xxx_id",
+            "dimension": "属于哪一类：取值有限、有码表，用来分组筛选（时间列也算）",
+            "label": "加工规则打上的判定结果：名字像 is_/flag_/ind，值是 Y/N、0/1 这类——不管是谁加工的，带过来也算",
+            "measure": "可以加总的数：聚合 / 透视 / 窗口加工出来的，或名字像金额数量",
+            "attribute": "主体自身的描述内容：名称、地址、日期、备注——不是指向谁、不是分类、不是多少",
+            "audit": "加工过程留下的技术字段：常量 / 批次变量、列名像审计列"}
+ROLE_ORDER = {"relation": 0, "dimension": 1, "label": 2, "measure": 3, "attribute": 4, "audit": 5}   # 阅读顺序：先键和关系
+_ROLE_ALIASES = {v: k for k, v in ROLE_LABELS.items()}
+
+
+def normalize_role(value) -> str:
+    """角色的写法归一：中英文都认，认不出来的原样留着（按属性探索）。"""
+    v = str(value or "").strip().lower()
+    return _ROLE_ALIASES.get(v, v)
+
+
+def initial_role(f: dict, sk: dict, top_ids: set) -> tuple:
+    """一列的初始角色和它的线索（都是草稿里的事实，不是判断）。"""
+    fid, hint = f["id"], f.get("role_hint") or ""
+    if fid in set(sk.get("technical_field_ids") or []):
+        return "audit", "常量/变量列，列名像审计列"
+    if hint == "technical":
+        return "audit", "列名像审计列"
+    if hint == "flag":
+        return "label", "列名像标志（is_/has_/flag_/ind）"
+    if fid in set(sk.get("measure_field_ids") or []) and f.get("type_kind") == "number":
+        # MAX(名称) 这种"取一个值"的聚合不是度量：聚合出来还得是数值才算
+        return "measure", ("聚合/透视/窗口加工出来的数" if f.get("transform_type") in ("aggregate", "pivot", "window")
+                           else "数值列，列名像度量")
+    if fid in top_ids:
+        if f.get("type_kind") in ("date", "datetime"):
+            return "dimension", "候选粒度键里的时间列"
+        return "relation", "候选粒度键里的标识列（指向这张表的主语）"
+    if fid in set(sk.get("reference_field_ids") or []):
+        return "relation", "出现在加工的关联条件里"
+    if hint == "identity":
+        return "relation", "列名以 id/no/code 结尾"
+    if hint in ("category", "time"):
+        return "dimension", ("列名像分类" if hint == "category" else "日期时间列")
+    if hint == "measure":
+        return "measure", "列名像度量"
+    return "attribute", "其余的列"
+
+
+# 同干：名字去掉时间窗 token、再去掉尾部的"侧面"后缀（id/name/type/lvl…）后相同——cust_type_code 和 cust_type_name 同干
+_SIDE_TOKENS = {"id", "no", "code", "cd", "key", "uid", "gid", "name", "nm", "shrtname", "desc", "type", "typ", "lvl",
+                "level", "status", "stat", "cls", "class", "flag", "ind"}
+
+
+def name_stem(name: str) -> str:
+    toks = [t for t in _tokens(name) if t not in _WINDOW_TOKENS]
+    while len(toks) > 1 and toks[-1] in _SIDE_TOKENS:
+        toks.pop()
+    return "_".join(toks)
+
+
+def same_stem_clusters(fields: list) -> list:
+    """名字同干的簇（2 到 12 列）：骨架只预填这一种族，其余由模型归。带时间窗的列（各指标 × 各口径）不参与。"""
+    by = {}
+    for f in fields:
+        if any(t in _WINDOW_TOKENS for t in _tokens(f["name"])):
+            continue
+        by.setdefault(f.get("stem") or name_stem(f["name"]), []).append(f)
+    return [v for _, v in sorted(by.items(), key=lambda kv: min(x["id"] for x in kv[1])) if 2 <= len(v) <= 12]
+
+
+def sort_by_role(fields: list) -> list:
+    """阅读顺序：角色（关系 → 维度 → 标签 → 度量 → 属性 → 审计）→ 同干 → 编号。不按列的先后。"""
+    return sorted(fields, key=lambda f: (ROLE_ORDER.get(f.get("role") or "", 9), f.get("stem") or "", f["id"]))
+
+
+def role_lines(dossier: dict) -> list:
+    """概要里「角色」那几行：每种角色有哪些列、线索是什么。"""
+    fields = dossier["fields"]
+    by = {}
+    for f in fields:
+        by.setdefault(f.get("role") or "", []).append(f)
+    L = []
+    for r in ROLES:
+        if by.get(r):
+            L.append(f"- {ROLE_LABELS[r]} {len(by[r])}（{ROLE_DOC[r]}）：" + ", ".join(f["name"] for f in by[r][:40])
+                     + (" …" if len(by[r]) > 40 else ""))
+    return L
 LINEAGE_LABELS = {"pass_through": "全链路直取", "derived": "有加工", "constant": "常量/变量",
                   "unknown": "未找到"}
 
@@ -413,6 +508,11 @@ def build_dossier(draft: dict, asset_name: str = "") -> dict:
     }
     dossier["templates"] = _build_templates(fields)
     dossier["skeleton"] = _build_skeleton(dossier, join_key_names)
+    cands = dossier["skeleton"]["identity_candidates"]
+    top_ids = set(cands[0]["ids"]) if cands else set()
+    for f in fields:                                  # 每列的初始角色和同干：都是事实，模型会改
+        f["role"], f["role_basis"] = initial_role(f, dossier["skeleton"], top_ids)
+        f["stem"] = name_stem(f["name"])
     return dossier
 
 
@@ -655,9 +755,13 @@ def render_dossier(dossier: dict, max_lines: int = _SUMMARY_MAX_LINES) -> str:
         L.append(f"- 称主键/唯一的质量规则 {d['rule_number']} {d['rule_name']}：`{d['sql']}`（是哪几列由你读）")
     for sid in sk.get("merge_steps") or []:
         L.append(f"- {sid} 是 MERGE 写入：ON 条件在该步 SQL 原文里（`--stage inspect --step {sid}`）")
-    rh = _count_by(fields, lambda f: f["role_hint"] or "无")
-    L.append("- 列名形态线索：" + " · ".join(
-        f"{_ROLE_HINT_LABEL.get(k, k)} {v}" for k, v in sorted(rh.items(), key=lambda kv: -kv[1])))
+    L += role_lines(dossier)
+    clusters = same_stem_clusters(fields)
+    if clusters:
+        L.append("- 名字同干的列（骨架里已预填成族，业务名和含义留给你写）：" + "；".join(
+            f"{c[0]['stem']} → {', '.join(x['name'] for x in c)}" for c in clusters))
+    L.append("- 归族按业务概念归（同一个概念的码值 + 名称、同一个主题的一组属性），**不要按列顺序切**；"
+             "族的角色不用写，由成员列的角色推出来")
     L.append("")
     L.append("## 数据检查")
     de = dossier.get("data_evidence") or {}
@@ -688,10 +792,12 @@ def _truncate(lines: list, max_lines: int) -> str:
 
 def filter_columns(dossier: dict, from_table: str = "", transform: str = "", lineage: str = "",
                    type_kind: str = "", usage: str = "", hint: str = "", search: str = "",
-                   template: str = "") -> list:
+                   template: str = "", role: str = "", shape: str = "") -> list:
     """按条件筛列（都是对事实的筛选，不含判断）。条件之间是与的关系。"""
     fr, tr, lk, tk, us, ht, kw = (str(x or "").strip().lower() for x in
                                   (from_table, transform, lineage, type_kind, usage, hint, search))
+    rl, sp = normalize_role(role), str(shape or "").strip().lower()
+    shapes = (dossier.get("data_evidence") or {}).get("fields") or {}
     members = set(find_template(dossier, template)["member_ids"]) if template else None
     out = []
     for f in dossier["fields"]:
@@ -709,6 +815,10 @@ def filter_columns(dossier: dict, from_table: str = "", transform: str = "", lin
             continue
         if ht and (f["role_hint"] or "none") != ht:
             continue
+        if rl and normalize_role(f.get("role")) != rl:
+            continue
+        if sp and ((shapes.get(f["id"]) or {}).get("shape") or "none") != sp:
+            continue
         if kw and not (kw in f["name"] or kw in f["comment"].lower()
                        or any(kw in e.lower() for e in f["expressions_by_step"].values())):
             continue
@@ -722,8 +832,11 @@ def render_columns(columns: list, total: int = None, expressions: bool = False, 
     total = len(columns) if total is None else total
     L = [f"# 字段清单（筛出 {len(columns)} 列" + (f"，共 {total} 列" if total != len(columns) else "") + "）"]
     if columns:
-        L += ["| 编号 | 列名 | 中文名 | 类型 | 全链路 | 定义步骤 | 来源表 | 键 | 使用 | 列名线索 |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+        shapes = ((dossier or {}).get("data_evidence") or {}).get("fields") or {}
+        has_shape = any((shapes.get(f["id"]) or {}).get("shape") for f in columns[:limit])
+        L += ["| 编号 | 列名 | 中文名 | 类型 | 角色（线索） |" + (" 形态（数据） |" if has_shape else "")
+              + " 全链路 | 定义步骤 | 来源表 | 键 | 使用 |",
+              "|---|---|---|---|---|" + ("---|" if has_shape else "") + "---|---|---|---|---|"]
         for f in columns[:limit]:
             keys = "".join(x for x, ok in (("主", f["is_pk"]), ("唯", f["is_unique"]),
                                            ("分", f["is_partition"]), ("布", f["is_distribute"])) if ok) or "—"
@@ -732,11 +845,17 @@ def render_columns(columns: list, total: int = None, expressions: bool = False, 
             src = ", ".join(t.split(".")[-1] for t in f["origin_tables"]) or "常量/变量"
             if f.get("encryption"):
                 src += f"（加密 {f['encryption']}）"
+            shape = (shapes.get(f["id"]) or {}).get("shape") or ""
             L.append(f"| {f['id']} | {f['name']} | {f['comment']} | {f['type'] or '—'} | "
-                     f"{LINEAGE_LABELS.get(f['lineage_kind'], f['lineage_kind'])} | {f['defined_at'] or '—'} | "
-                     f"{src} | {keys} | {use} | {_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '—'} |")
+                     f"{ROLE_LABELS.get(f.get('role') or '', f.get('role') or '—')}"
+                     + (f"（{f['role_basis']}）" if f.get("role_basis") else "") + " | "
+                     + (f"{SHAPE_LABELS.get(shape, shape) or '—'} | " if has_shape else "")
+                     + f"{LINEAGE_LABELS.get(f['lineage_kind'], f['lineage_kind'])} | "
+                     f"{f['defined_at'] or '—'} | "
+                     f"{src} | {keys} | {use} |")
         if len(columns) > limit:
-            L.append(f"| … | 另有 {len(columns) - limit} 列未列出，请缩小筛选条件 | | | | | | | | | |")
+            L.append(f"| … | 另有 {len(columns) - limit} 列未列出，请缩小筛选条件 | | | | |" + (" |" if has_shape else "")
+                     + " | | | | | |")
     if expressions and columns[:limit]:
         L += ["", "## 表达式（引擎整理好的原文；怎么理解由你判断）"]
         for f in columns[:limit]:
@@ -808,8 +927,15 @@ def inspect_dossier(dossier: dict, template: str = "", field: str = "", step: st
              f"- 写入步骤：{', '.join(f['producing_steps'])}",
              f"- 物理来源：{', '.join(p['table'] + '.' + p['field'] for p in f['physical_sources']) or '无（常量/变量）'}",
              f"- 使用：关联 {f['usage']['join']} / 过滤 {f['usage']['where']} / 分组 {f['usage']['group_by']}",
-             f"- 列名线索（仅供参考）：{_ROLE_HINT_LABEL.get(f['role_hint'], f['role_hint']) or '无'}"
-             f"｜表达式模板相同的组：{', '.join(tpl_ids) or '无'}"]
+             f"- 角色（线索，由你改）：{ROLE_LABELS.get(f.get('role') or '', f.get('role') or '—')}"
+             + (f"——{f['role_basis']}" if f.get("role_basis") else "")
+             + f"｜名字同干：{f.get('stem') or '—'}｜表达式模板相同的组：{', '.join(tpl_ids) or '无'}"]
+        fe = ((dossier.get("data_evidence") or {}).get("fields") or {}).get(f["id"]) or {}
+        if fe:
+            rate = fe.get("null_rate")
+            L.append(f"- 形态（数据）：{SHAPE_LABELS.get(fe.get('shape') or '', fe.get('shape') or '未知')}"
+                     f"｜非空 {_fmt_n(fe.get('notnull'))}｜去重 {_fmt_n(fe.get('distinct'))}｜空值率 "
+                     + (f"{rate:.1%}" if rate is not None else "—"))
         for sid, expr in f["expressions_by_step"].items():
             L.append(f"- 表达式（{sid}）：`{expr}`")
         if f["lineage"]:
@@ -823,9 +949,11 @@ def inspect_dossier(dossier: dict, template: str = "", field: str = "", step: st
                 or (r.get("right") or {}).get("column") == f["name"]]
         if rels:
             L.append("- 出现在这些关联条件里：" + "；".join(rels))
-        de = (dossier.get("data_evidence") or {}).get("fields", {}).get(f["id"])
+        ev = dossier.get("data_evidence") or {}
+        facts = {k: (ev.get("facts") or {}).get(k, {}).get(f["id"]) for k in ("freq", "quant") if (ev.get("facts") or {}).get(k)}
+        de = {"fields": (ev.get("fields") or {}).get(f["id"]), **facts} if ev else None
         if de:
-            L.append(f"- 数据证据（画像/取值）：{json.dumps(de, ensure_ascii=False)}")
+            L.append("- 数据证据（画像/取值）：" + json.dumps(de, ensure_ascii=False))
         return "\n".join(L) + "\n"
     if search:
         hits = filter_columns(dossier, search=search)

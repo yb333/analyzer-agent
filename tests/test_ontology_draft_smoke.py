@@ -78,13 +78,22 @@ def test_draft_round_trip_and_consumable_on_every_case(xlsx):
     assert f"筛出 {len(d['fields'])} 列" in listing
     for f in d["fields"]:                                   # 每一列都能单独探查
         assert ov.inspect_dossier(d, field=f["id"]).startswith(f"# 字段 {f['id']}：")
-    result = om.check_manual(om.manual_skeleton(d), d)   # 空骨架：缺口只在核心项和「列没归族」，照样能渲染
-    assert result["status"] == "draft" and result["reminders"] == []
-    assert {g["where"] for g in result["gaps"]} == {
+    sk = om.manual_skeleton(d)
+    result = om.check_manual(sk, d)                      # 骨架：缺口只在核心项和「列没归族」，照样能渲染
+    prefilled = {i for g in sk["catalog"]["groups"] for i in g["fields"]}
+    assert len(sk["catalog"]["roles"]) == len(d["fields"])                    # 每列都预填了一个角色
+    assert result["status"] == "draft"
+    assert all(r["where"].startswith("catalog.groups[") and r["where"].endswith((".name", ".meaning"))
+               for r in result["reminders"]), result["reminders"]           # 只提醒预填簇的业务名、含义
+    assert {g["where"] for g in result["gaps"]} <= {
         "row.one_sentence", "row.subject", "row.kind", "row.grain_fields", "catalog.groups"}
-    assert next(g["message"] for g in result["gaps"] if g["where"] == "catalog.groups").startswith(
-        f"{len(d['fields'])} 列没有归进任何族：")
-    assert f"## 一句话" in om.render_manual(om.manual_skeleton(d), d)
+    assert "row.grain_fields" in {g["where"] for g in result["gaps"]}
+    unassigned = [g for g in result["gaps"] if g["where"] == "catalog.groups"]
+    if len(prefilled) < len(d["fields"]):                 # 预填的簇没覆盖全部列时，剩下的列报一次缺口
+        assert unassigned[0]["message"].startswith(f"{len(d['fields']) - len(prefilled)} 列没有归进任何族：")
+    else:
+        assert not unassigned
+    assert f"## 一句话" in om.render_manual(sk, d)
     script = ovc.build_profile_script(d)
     ovc.ensure_readonly(script)
     ovc.render_script_sql(script)
