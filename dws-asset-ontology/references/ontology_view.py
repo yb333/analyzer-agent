@@ -216,11 +216,11 @@ def naming_role_hint(name: str) -> str:
         return "flag"
     if toks[-1] in _TIME_SUFFIXES:
         return "time"
-    if toks[-1] in {"id", "no", "code", "key", "sn", "seq", "num"}:
+    if toks[-1] in {"id", "no", "key", "sn", "seq", "num"}:
         return "identity"
     if toks[-1] in {"type", "lvl", "level", "cls", "class", "cat", "category", "status", "stat",
-                    "grade", "src", "source", "scope", "kind", "mode", "channel"}:
-        return "category"
+                    "grade", "src", "source", "scope", "kind", "mode", "channel", "code", "cd"}:
+        return "category"                     # xxx_code 多是分类编码（维度），不是指向谁的标识
     if toks[-1] in _MEASURE_WORDS:
         return "measure"
     if toks[-1] in {"name", "desc", "memo", "remark", "title", "addr", "address", "text", "label",

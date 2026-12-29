@@ -128,6 +128,7 @@
     <section class="page" id="p-catalog"></section>
     <section class="page" id="p-metrics"></section>
     <section class="page" id="p-facts"></section>
+    <section class="page" id="p-profile"></section>
     <section class="page" id="p-checks"></section>
     <section class="page" id="p-issues"></section>
   </main>
@@ -158,6 +159,8 @@ const ROLE = {relation: '关系', dimension: '维度', label: '标签', measure:
 const ROLE_CLS = {relation: 't-navy', dimension: 't-violet', label: 't-amber', measure: 't-blue', attribute: 't-teal', audit: 't-gray',
   identity: 't-navy', category: 't-violet', flag: 't-amber', time: 't-teal', technical: 't-gray', descriptive: 't-teal'};
 const ROLE_ORDER = ['relation', 'dimension', 'label', 'measure', 'attribute', 'audit'];
+const PROFILE = obj(M.profile);
+const SHAPE = {all_null: '恒空', constant: '常量', enum: '枚举', id: '标识', text: '文本', measure: '度量', time: '时间', other: '其他'};
 const roleText = (r) => ROLE[r] || String(r || '');
 const roleCls = (r) => ROLE_CLS[r] || 't-gray';
 const KIND = {object: '对象当前态', event: '事件', observation: '观测', unknown: '未定（证据不足）'};
@@ -180,7 +183,7 @@ const kv = (k, v) => `<div class="kv"><span>${esc(k)}</span><div>${v}</div></div
 const TABS = [
   ['overview', '概览'], ['row', '一行是什么'], ['rules', '取数规则'], ['catalog', '列目录', GROUPS.length],
   ['metrics', '度量口径', MEASURES.length + ENUMS.length + RULES.length], ['facts', '加工事实'],
-  ['checks', '数据验证', CHECKS.length], ['issues', '矛盾与提醒', CONFLICTS.length + GAPS.length + REMINDERS.length]];
+  ['profile', '数据画像', arr(PROFILE.surprises).length + arr(PROFILE.questions).length], ['checks', '数据验证', CHECKS.length], ['issues', '矛盾与提醒', CONFLICTS.length + GAPS.length + REMINDERS.length]];
 function goTab(name, anchor) {
   document.querySelectorAll('section.page').forEach((s) => s.classList.toggle('on', s.id === 'p-' + name));
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
@@ -289,6 +292,7 @@ function colRow(c) {
   if (d.null_rate != null) bits.push(`空值 ${(d.null_rate * 100).toFixed(1)}%`);
   if (d.min != null || d.max != null) bits.push(`${d.min == null ? '' : d.min} ~ ${d.max == null ? '' : d.max}`);
   const exprs = Object.entries(obj(c.expressions)).filter(([, v]) => v);
+  const shape = d.shape ? badge(SHAPE[d.shape] || d.shape, 't-gray') : '';
   const flags = (c.is_pk ? '<span class="flag pk">PK</span>' : '') + (c.is_unique ? '<span class="flag uq">唯一</span>' : '')
     + (c.is_partition ? '<span class="flag pt">分区</span>' : '') + (c.is_distribute ? '<span class="flag db">分布</span>' : '');
   const nullable = c.nullable === true ? '可空' : c.nullable === false ? '非空' : '未知';
@@ -296,7 +300,8 @@ function colRow(c) {
     <td>${esc(c.comment)}</td><td class="mute small nw">${esc(c.type || '—')}</td>
     <td class="nw">${badge(LINEAGE[c.lineage_kind] || c.lineage_kind || '—', LINEAGE_CLS[c.lineage_kind] || 't-gray')}${c.transform_type && c.transform_type !== 'direct' ? ` <span class="mute small">${esc(c.transform_type)}</span>` : ''}</td>
     <td class="mute small mono">${esc(origin)}</td><td class="mute small nw">${nullable}</td>
-    <td class="small mute nw">${bits.join('<br>') || '—'}</td>
+    <td class="small nw">${badge(roleText(c.role_shown || c.role), roleCls(c.role))}${c.role_shown && c.role_initial && ROLE[c.role_initial] && c.role_shown !== ROLE[c.role_initial] ? ` <span class="mute small" title="工具的初始角色">原 ${esc(ROLE[c.role_initial])}</span>` : ''}</td>
+    <td class="small nw">${shape}${shape ? ' ' : ''}${esc(c.data_text || bits.join('<br>') || '—')}</td>
     <td>${exprs.length ? `<details class="expr"><summary>表达式</summary>${exprs.map(([s, v]) => `<pre><b>${esc(s)}</b>\n${esc(v)}</pre>`).join('')}</details>` : '<span class="mute small">—</span>'}</td></tr>`;
 }
 function groupCard(g) {
@@ -307,14 +312,14 @@ function groupCard(g) {
       <span style="margin-left:auto">${confTag(g)}</span></div>
     <div class="small">${esc(g.meaning || '')}${g.nullable_meaning ? `　<span class="mute">空值含义：</span>${esc(g.nullable_meaning)}` : ''}</div>
     <div class="small mute" style="margin:2px 0 8px">依据：${arr(g.evidence).map(withLinks).join('；') || '没有写依据'}</div>
-    <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>画像</th><th>表达式</th></tr></thead>
+    <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>角色</th><th>画像</th><th>表达式</th></tr></thead>
     <tbody>${cols.map(colRow).join('')}</tbody></table></div>`;
 }
 function renderCatalog() {
   const sorted = [...GROUPS].sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role));   // 关系 → 维度 → 标签 → 度量 → 属性 → 审计
   const loose = COLS.filter((c) => !c.group);
   const looseCard = loose.length ? `<div class="card group" style="border-color:var(--amber-line)"><div class="group-h"><b style="color:var(--amber)">未归族的列</b><span class="mute small">${loose.length} 列——这是缺口</span></div>
-    <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>画像</th><th>表达式</th></tr></thead><tbody>${loose.map(colRow).join('')}</tbody></table></div>` : '';
+    <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th><th>可空</th><th>角色</th><th>画像</th><th>表达式</th></tr></thead><tbody>${loose.map(colRow).join('')}</tbody></table></div>` : '';
   const pt = COLS.filter((c) => c.lineage_kind === 'pass_through').length, dv = COLS.filter((c) => c.lineage_kind === 'derived').length;
   $('p-catalog').innerHTML = `
     <div class="small mute" style="margin:2px 0 12px">共 ${COLS.length} 列：全链路直取 ${pt}（含义是借来的，看上游）、有加工 ${dv}（含义在本资产定义）。点「表达式」看每一步的 SQL 片段。</div>
@@ -338,6 +343,35 @@ function renderMetrics() {
   $('p-metrics').innerHTML = `<div class="card"><h2>度量 <span class="hint">怎么算、能不能加总</span></h2>${mt}</div>
     <div class="card"><h2>枚举 <span class="hint">实际取值</span></h2>${et}</div>
     <div class="card"><h2>分类规则</h2>${rt}</div>`;
+}
+
+// ── 数据画像（工具算的事实：意外清单、留给你的问题、键分析、依赖与联动）──
+function renderProfile() {
+  const P = PROFILE;
+  if (!P) { $('p-profile').innerHTML = '<div class="card mute">还没有记画像：行数、各列的取值与分布都还不知道。</div>'; return; }
+  const ss = arr(P.surprises), qs = arr(P.questions);
+  const key = obj(P.key);
+  const keyCard = key.fields ? `<div class="card"><h2>粒度键分析 <span class="hint">候选：${esc(arr(key.names).join(', '))}</span></h2>
+      <div class="kv"><span>范围内</span><div>${key.unique === true ? badge('唯一', 't-green') : key.unique === false ? badge('不唯一', 't-red') : badge('判不了', 't-gray')} <span class="mute small mono">去重 ${esc(key.key_cnt == null ? '—' : key.key_cnt)}</span></div></div>
+      ${arr(key.add).length && key.unique === false ? kv('加上这一列就唯一', esc(arr(key.add).join(', '))) : ''}
+      ${obj(key.per_partition).ok != null ? kv('按分区看', obj(key.per_partition).ok ? '每个分区里都唯一' : `有 ${esc(obj(key.per_partition).bad.length)} 个分区不唯一`) : ''}</div>` : '';
+  const maps = arr(P.maps).map((m) => `<div class="conflict"><div><b class="mono">${esc(m.a_name)}</b> → <b class="mono">${esc(m.b_name)}</b> ${badge(m.fd_ab && m.fd_ba ? '一对一' : m.fd_ab ? '码值→名称 一对一' : '不是一对一', m.fd_ab && m.fd_ba ? 't-green' : 't-amber')}</div>
+      <div class="chips" style="margin-top:6px">${arr(m.rows).slice(0, 16).map((r) => `<span class="chip"><span class="mono">${esc(r.code)}</span>=${esc(r.label)} <span class="mute">${num(r.n)}</span></span>`).join('')}${arr(m.rows).length > 16 ? '<span class="mute small">…</span>' : ''}</div>
+      ${arr(m.violations).length ? `<div class="small" style="color:var(--amber)">${arr(m.violations).slice(0, 4).map((v) => `码值 <b class="mono">${esc(v.code)}</b> 对应 ${arr(v.labels).map((x) => `<b>${esc(x)}</b>`).join(' / ')}`).join('；')}</div>` : ''}</div>`).join('');
+  const fd = arr(P.fd).filter((x) => arr(x.bs).length);
+  const groups = {};
+  qs.forEach((q) => { const r = q.role || 'attribute'; (groups[r] = groups[r] || []).push(q); });
+  const pending = (P.statements_total || 0) - (P.statements_done || 0);
+  $('p-profile').innerHTML = `
+    <div class="small mute" style="margin:2px 0 12px">画像语句 ${esc(P.statements_done || 0)} / ${esc(P.statements_total || 0)} 条已记${pending > 0 ? `，还有 ${pending} 条没探到` : ''}${arr(P.missing).length ? `，第一轮缺 ${arr(P.missing).length} 个指标` : ''}。事实由工具算，解释由模型写在说明书里。</div>
+    ${keyCard}
+    <div class="card"><h2>意外清单 <span class="hint">工具算得出、现有逻辑解释不了的；每条要么有解释，要么进了矛盾</span></h2>
+      ${ss.length ? ss.map((s) => `<div class="conflict"><div>${esc(s.text)}</div><div class="small mute mono">${arr(s.fields).map(nameOf).filter(Boolean).join(', ')}</div></div>`).join('') : '<div class="mute">没有发现意外</div>'}</div>
+    <div class="card"><h2>留给分析师的问题 <span class="hint">按角色套出来的问句</span></h2>
+      ${Object.keys(groups).length ? ROLE_ORDER.filter((r) => groups[r]).map((r) => `<h3>${esc(roleText(r))}</h3><ul class="notes">${groups[r].map((q) => `<li>${esc(q.text)}</li>`).join('')}</ul>`).join('') : '<div class="mute">没有待答的问题</div>'}</div>
+    <div class="card"><h2>码值与名称的对应</h2>${maps || '<div class="mute">没有同干的码值 / 名称列</div>'}</div>
+    <div class="card"><h2>函数依赖 <span class="hint">左列的每个取值只对应右列的一个值</span></h2>
+      ${fd.length ? fd.map((x) => `<div class="small" style="padding:3px 0"><b class="mono">${esc(x.a)}</b> → ${arr(x.bs).map((b) => `<span class="chip mono">${esc(b)}</span>`).join('')}</div>`).join('') : '<div class="mute">没有发现</div>'}</div>`;
 }
 
 // ── 加工事实（这张表自己的情况）──
@@ -399,7 +433,7 @@ document.addEventListener('click', (e) => {
   const ck = e.target.closest('[data-check]'); if (ck) return goTab('checks', `tr[data-check="${ck.dataset.check}"]`);
   const fc = e.target.closest('[data-group]'); if (fc) return goTab('catalog', `[data-group-card="${fc.dataset.group}"]`);
 });
-renderNav(); renderHead(); renderOverview(); renderRow(); renderRules(); renderCatalog(); renderMetrics(); renderFacts(); renderChecks(); renderIssues();
+renderNav(); renderHead(); renderOverview(); renderRow(); renderRules(); renderCatalog(); renderMetrics(); renderFacts(); renderProfile(); renderChecks(); renderIssues();
 goTab(TABS.some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : 'overview');
 </script>
 </body>

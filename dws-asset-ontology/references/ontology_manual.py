@@ -38,8 +38,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from ontology_checks import (CLAIM_DOC, SHAPE_LABELS, actual_values, check_map, cited_ids, field_flags,
-                             grain_status)
+from ontology_checks import (CLAIM_DOC, SHAPE_LABELS, actual_values, check_map, cited_ids, field_flags, field_summary,
+                             grain_status, questions, surprises)
 from ontology_view import (LINEAGE_LABELS, ROLES, ROLE_DOC, ROLE_LABELS, ROLE_ORDER, name_stem,
                             normalize_role, relation_text, same_stem_clusters)
 
@@ -666,6 +666,7 @@ def materialize(manual: dict, dossier: dict) -> dict:
             "is_partition": f["is_partition"], "is_distribute": f["is_distribute"],
             "data": {k: fe[k] for k in ("shape", "notnull", "distinct", "min", "max", "len_min", "len_avg", "len_max",
                                         "blank", "zero", "neg", "null_rate") if k in fe},
+            "data_text": field_summary(de, dossier, f["id"]) if fe.get("shape") else "",
         })
     checks = [{"id": c["id"], "kind": c.get("check_kind", ""),
                "fields": [_name(dossier, i) for i in c.get("fields") or []],
@@ -684,6 +685,16 @@ def materialize(manual: dict, dossier: dict) -> dict:
     out["notes"] = {"gaps": result["gaps"], "reminders": result["reminders"]}
     out["rows"] = de.get("rows")
     out["data_checks"] = checks
+    facts = de.get("facts") or {}
+    prof = de.get("profile") or {}
+    out["profile"] = ({
+        "statements_done": prof.get("statements_done", 0), "statements_total": prof.get("statements_total", 0),
+        "missing": prof.get("missing") or [],
+        "surprises": surprises(dossier, manual), "questions": questions(dossier, manual),
+        "key": {**facts.get("key", {}), "names": [_name(dossier, i) for i in (facts.get("key") or {}).get("fields") or []]},
+        "maps": [{**m, "a_name": _name(dossier, m["a"]), "b_name": _name(dossier, m["b"])} for m in facts.get("map", {}).values()],
+        "fd": [{"a": _name(dossier, a), "bs": [_name(dossier, b) for b, r in others.items() if r["holds"]]} for a, others in facts.get("fd", {}).items()],
+    } if de.get("rows") else None)
     out["facts"] = asset_facts(dossier)
     return out
 

@@ -144,7 +144,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": true,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 60,
+          "distinct": 60,
+          "len_min": 5,
+          "len_avg": 5,
+          "len_max": 5,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 60｜长度 5–5"
       },
       {
         "id": "F002",
@@ -174,7 +184,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 60,
+          "distinct": 60,
+          "len_min": 6,
+          "len_avg": 6,
+          "len_max": 6,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 60｜长度 6–6"
       },
       {
         "id": "F003",
@@ -204,7 +224,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 60,
+          "distinct": 2,
+          "len_min": 1,
+          "len_avg": 1,
+          "len_max": 1,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 2 个值：C 35（58.3%）、P 25（41.7%）"
       },
       {
         "id": "F004",
@@ -234,7 +264,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 60,
+          "distinct": 7,
+          "len_min": 3,
+          "len_avg": 3,
+          "len_max": 3,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 7 个值：R01 9（15.0%）、R02 9（15.0%）、R03 9（15.0%）、R04 9（15.0%）、R00 8（13.3%）、R05 8（13.3%）、R06 8（13.3%）"
       },
       {
         "id": "F005",
@@ -264,7 +304,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 60,
+          "distinct": 8,
+          "len_min": 3,
+          "len_avg": 3,
+          "len_max": 3,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 8 个值：M02 8（13.3%）、M03 8（13.3%）、M04 8（13.3%）、M05 8（13.3%）、M01 7（11.7%）、M06 7（11.7%）、M07 7（11.7%）、M08 7（11.7%）"
       },
       {
         "id": "F006",
@@ -289,7 +339,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 60,
+          "distinct": 1,
+          "min": "2026-12-18 02:30:00",
+          "max": "2026-12-18 02:30:00",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18 02:30:00｜非空 60"
       }
     ],
     "roles": {
@@ -316,8 +374,18 @@
     "gaps": [],
     "reminders": []
   },
-  "rows": null,
+  "rows": 60,
   "data_checks": [
+    {
+      "id": "C002",
+      "kind": "唯一性",
+      "fields": [
+        "cust_id"
+      ],
+      "purpose": "粒度键（cust_id）唯一吗——工具按说明书声明起草",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    },
     {
       "id": "C001",
       "kind": "唯一性",
@@ -329,6 +397,74 @@
       "holds": true
     }
   ],
+  "profile": {
+    "statements_done": 9,
+    "statements_total": 9,
+    "missing": [],
+    "surprises": [
+      {
+        "text": "cust_type 的取值 C（35 行）、P（25 行） 在表达式原文和注释里找不到",
+        "fields": [
+          "F003"
+        ],
+        "role": "dimension"
+      }
+    ],
+    "questions": [
+      {
+        "role": "dimension",
+        "text": "cust_type 的值 C、P 在表达式和注释里都没有——什么意思？（码表、注释、问业务；查清了写进 metrics.enums）",
+        "fields": [
+          "F003"
+        ]
+      },
+      {
+        "role": "relation",
+        "text": "region_id 指向哪个对象？平均每个被指向对象 8.6 行；只有几个不同的值——它指向的对象很少，还是它其实是分类？",
+        "fields": [
+          "F004"
+        ]
+      },
+      {
+        "role": "relation",
+        "text": "manager_id 指向哪个对象？平均每个被指向对象 7.5 行；只有几个不同的值——它指向的对象很少，还是它其实是分类？",
+        "fields": [
+          "F005"
+        ]
+      }
+    ],
+    "key": {
+      "fields": [
+        "F001"
+      ],
+      "key_cnt": 60.0,
+      "unique": true,
+      "add": [
+        "F002",
+        "F003",
+        "F004",
+        "F005"
+      ],
+      "names": [
+        "cust_id"
+      ]
+    },
+    "maps": [],
+    "fd": [
+      {
+        "a": "cust_type",
+        "bs": []
+      },
+      {
+        "a": "region_id",
+        "bs": []
+      },
+      {
+        "a": "manager_id",
+        "bs": []
+      }
+    ]
+  },
   "facts": {
     "target_table": "dws.dim_customer",
     "table_comment": "客户维表",

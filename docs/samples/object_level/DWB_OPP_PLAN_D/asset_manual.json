@@ -263,7 +263,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": true,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 180,
+          "distinct": 180,
+          "len_min": 6,
+          "len_avg": 6,
+          "len_max": 6,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 180｜长度 6–6"
       },
       {
         "id": "F002",
@@ -293,7 +303,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 180,
+          "distinct": 92,
+          "len_min": 7,
+          "len_avg": 7,
+          "len_max": 7,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 92｜长度 7–7"
       },
       {
         "id": "F003",
@@ -323,7 +343,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 180,
+          "distinct": 92,
+          "len_min": 13,
+          "len_avg": 13,
+          "len_max": 13,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 92｜长度 13–13"
       },
       {
         "id": "F004",
@@ -353,7 +383,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 180,
+          "distinct": 48,
+          "len_min": 5,
+          "len_avg": 5,
+          "len_max": 5,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 48 个值：C0029 13（7.2%）、C0028 12（6.7%）、C0037 7（3.9%）、C0042 7（3.9%）、C0056 7（3.9%）、C0001 6（3.3%）、C0024 6（3.3%）、C0034 6（3.3%） …共 48 个值"
       },
       {
         "id": "F005",
@@ -383,7 +423,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 180,
+          "distinct": 180,
+          "len_min": 6,
+          "len_avg": 6,
+          "len_max": 6,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 180｜长度 6–6"
       },
       {
         "id": "F006",
@@ -413,7 +463,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "measure",
+          "notnull": 180,
+          "distinct": 72,
+          "min": 10000,
+          "max": 800000,
+          "zero": 0,
+          "neg": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "度量：去重 72｜最小 10,000｜最大 800,000｜负数 0｜零值 0｜P50 410000｜P99 800000｜均值 422,444.44"
       },
       {
         "id": "F007",
@@ -443,7 +503,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 180,
+          "distinct": 3,
+          "len_min": 2,
+          "len_avg": 2.7,
+          "len_max": 3,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 3 个值：已提交 64（35.6%）、已确认 60（33.3%）、草稿 56（31.1%）"
       },
       {
         "id": "F008",
@@ -473,7 +543,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 180,
+          "distinct": 3,
+          "min": 1,
+          "max": 3,
+          "zero": 0,
+          "neg": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 3 个值：1 60（33.3%）、2 60（33.3%）、3 60（33.3%）"
       },
       {
         "id": "F009",
@@ -503,7 +583,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "time",
+          "notnull": 180,
+          "distinct": 3,
+          "min": "2027-01-01",
+          "max": "2027-03-01",
+          "null_rate": 0.0
+        },
+        "data_text": "时间：2027-01-01 ~ 2027-03-01｜去重 3｜未来 180"
       },
       {
         "id": "F010",
@@ -528,7 +616,15 @@
         "is_unique": false,
         "is_partition": true,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 180,
+          "distinct": 1,
+          "min": "2026-12-18",
+          "max": "2026-12-18",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18｜非空 180"
       },
       {
         "id": "F011",
@@ -553,7 +649,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 180,
+          "distinct": 1,
+          "min": "2026-12-18 02:30:00",
+          "max": "2026-12-18 02:30:00",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18 02:30:00｜非空 180"
       }
     ],
     "roles": {
@@ -586,8 +690,19 @@
     "gaps": [],
     "reminders": []
   },
-  "rows": null,
+  "rows": 180,
   "data_checks": [
+    {
+      "id": "C002",
+      "kind": "唯一性",
+      "fields": [
+        "plan_id",
+        "data_date"
+      ],
+      "purpose": "粒度键（plan_id, data_date）唯一吗——工具按说明书声明起草",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    },
     {
       "id": "C001",
       "kind": "唯一性",
@@ -600,6 +715,81 @@
       "holds": true
     }
   ],
+  "profile": {
+    "statements_done": 12,
+    "statements_total": 12,
+    "missing": [],
+    "surprises": [
+      {
+        "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
+        "fields": [],
+        "role": ""
+      }
+    ],
+    "questions": [
+      {
+        "role": "relation",
+        "text": "opp_id 指向哪个对象？平均每个被指向对象 2.0 行",
+        "fields": [
+          "F002"
+        ]
+      },
+      {
+        "role": "relation",
+        "text": "cust_id 指向哪个对象？平均每个被指向对象 3.8 行；只有几个不同的值——它指向的对象很少，还是它其实是分类？",
+        "fields": [
+          "F004"
+        ]
+      },
+      {
+        "role": "dimension",
+        "text": "eff_date 有 180 行是未来的日期——对这一列正常吗（预计日期本来就在未来）？",
+        "fields": [
+          "F009"
+        ]
+      }
+    ],
+    "key": {
+      "fields": [
+        "F010",
+        "F001"
+      ],
+      "key_cnt": 180.0,
+      "unique": true,
+      "drop": {
+        "F010": true,
+        "F001": false
+      },
+      "add": [
+        "F002",
+        "F003",
+        "F004",
+        "F005",
+        "F007",
+        "F008"
+      ],
+      "per_partition": {
+        "ok": true,
+        "bad": [],
+        "parts": 1
+      },
+      "names": [
+        "data_date",
+        "plan_id"
+      ]
+    },
+    "maps": [],
+    "fd": [
+      {
+        "a": "plan_status_name",
+        "bs": []
+      },
+      {
+        "a": "plan_ver",
+        "bs": []
+      }
+    ]
+  },
   "facts": {
     "target_table": "dws.dwb_opp_plan_d",
     "table_comment": "机会点方案日表",

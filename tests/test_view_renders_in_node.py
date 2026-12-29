@@ -112,4 +112,4 @@ def test_asset_manual_view_renders_every_page(opp_assets):
     name, (d, m, _r) = next(iter(opp_assets.items()))
     out = _run(oam.render_html(oam.materialize(m, d)))
     assert out["bad"] == [] and all(v > 20 for v in out["pages"].values()), out
-    assert len(out["pages"]) == 8
+    assert len(out["pages"]) == 9 and "p-profile" in out["pages"]          # 概览 / 一行 / 取数 / 列目录 / 度量 / 加工事实 / 数据画像 / 验证 / 矛盾

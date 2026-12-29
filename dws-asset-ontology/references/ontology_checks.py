@@ -1710,7 +1710,7 @@ def surprises(dossier: dict, manual: dict = None) -> list:
     by = {f["id"]: f for f in dossier.get("fields") or []}
     out = []
 
-    def add(text, fids, role=""):
+    def add(text, fids=(), role=""):
         out.append({"text": text, "fields": list(fids), "role": role})
 
     for f, hint in role_shape_mismatches(dossier, strong_only=True):
@@ -1756,9 +1756,6 @@ def surprises(dossier: dict, manual: dict = None) -> list:
         add(f"{by.get(fa, {}).get('name')} 和 {by.get(fb, {}).get('name')} 从不同时有值（互斥；同时为空 {n} 行）", [fa, fb])
     for fa, fb, n in facts.get("co_null", []):
         add(f"{by.get(fa, {}).get('name')} 和 {by.get(fb, {}).get('name')} 要么都有值要么都为空（同进同出；同时为空 {n} 行）", [fa, fb])
-    for fid, t in facts.get("time", {}).items():
-        if t.get("future"):
-            add(f"{by.get(fid, {}).get('name')} 有 {t['future']} 行是未来的日期", [fid])
     k = facts.get("key") or {}
     if k:
         names = ", ".join(by.get(i, {}).get("name", i) for i in k.get("fields") or [])
@@ -1842,6 +1839,8 @@ def questions(dossier: dict, manual: dict = None, limit: int = 80) -> list:
                             + ("；只有几个不同的值——它指向的对象很少，还是它其实是分类？" if fe.get("shape") == "enum" else ""), [fid])
         if role == "dimension" and fe.get("distinct") and de.get("rows") and fe["distinct"] >= 0.9 * de["rows"]:
             add("dimension", f"{name} 当维度看，却几乎每行一个值——它是不是其实是标识（关系）？", [fid])
+        if (facts.get("time", {}).get(fid) or {}).get("future"):
+            add(role, f"{name} 有 {facts['time'][fid]['future']} 行是未来的日期——对这一列正常吗（预计日期本来就在未来）？", [fid])
     for key, m in facts.get("map", {}).items():
         if m["violations"]:
             add("dimension", f"{by.get(m['a'], {}).get('name')} → {by.get(m['b'], {}).get('name')} 的对应不是一对一（"

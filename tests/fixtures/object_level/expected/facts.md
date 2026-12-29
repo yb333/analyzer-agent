@@ -17,7 +17,7 @@
 ### DIM_CUSTOMER
 - 一句话：这是关于「客户」的当前态表：每个客户一行，记录其名称、类型、所属区域与客户经理。
 - 主体：客户｜类型：对象当前态｜粒度键：cust_id（在粒度键里 = 这个组合在表里唯一）
-- 目标表：`dws.dim_customer`｜写入：增量｜分区列：无｜DDL 主键：cust_id｜行数：未取到
+- 目标表：`dws.dim_customer`｜写入：增量｜分区列：无｜DDL 主键：cust_id｜行数：60
 - 时间口径：当前态（MERGE 按客户号合并，不留历史）｜更新频率：每日
 - 计数注意：一行一个客户；按客户计数直接 COUNT(*)
 - 族：P01 键（关系：cust_id）；P02 客户基本信息（维度：cust_name, cust_type）；P03 归属信息（关系：region_id, manager_id）；P04 技术列（审计：etl_time）
@@ -26,17 +26,17 @@
 ### DWB_OPP_APPROVAL_D
 - 一句话：这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转化出的机会点编号。
 - 主体：机会点审批单｜类型：观测｜粒度键：apply_no, data_date（在粒度键里 = 这个组合在表里唯一）
-- 目标表：`dws.dwb_opp_approval_d`｜写入：分区全量｜分区列：data_date｜DDL 主键：apply_no, data_date｜行数：未取到
+- 目标表：`dws.dwb_opp_approval_d`｜写入：分区全量｜分区列：data_date｜DDL 主键：apply_no, data_date｜行数：100
 - 时间口径：按日快照；每日重写当天分区｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是一张审批单；审批中、驳回的单子没有转化出机会点（opp_id 为空）
-- 族：P01 键与数据日期（关系：apply_no, data_date）；P02 申请内容（关系：cust_id, prod_code, apply_date）；P03 申请金额（度量：apply_amt）；P04 审批结果（维度：approve_status, approve_status_name, approve_date, approve_user）；P05 回写的机会点编号（关系：opp_id）；P06 技术列（审计：etl_time）
+- 族：P01 键与数据日期（关系：apply_no, data_date）；P02 申请内容（维度：cust_id, prod_code, apply_date）；P03 申请金额（度量：apply_amt）；P04 审批结果（维度：approve_status, approve_status_name, approve_date, approve_user）；P05 回写的机会点编号（关系：opp_id）；P06 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_apply`
 
 ### DWB_OPP_FCST_M
 - 一句话：这是关于「机会点预测」的日度快照表：每个机会点在每个预测月份、每个数据日期一行，记录预测的金额与数量。
 - 主体：机会点预测｜类型：观测｜粒度键：opp_id, fcst_month, data_date（在粒度键里 = 这个组合在表里唯一）
-- 目标表：`dws.dwb_opp_fcst_m`｜写入：分区全量｜分区列：data_date｜DDL 主键：data_date, fcst_month, opp_id｜行数：未取到
+- 目标表：`dws.dwb_opp_fcst_m`｜写入：分区全量｜分区列：data_date｜DDL 主键：data_date, fcst_month, opp_id｜行数：663
 - 时间口径：按日快照；每日重写当天分区。每一行是对未来某个月的预测｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是机会点 × 预测月份；一个机会点有 6 行。按机会点汇总要先按机会点收拢；有 3 行挂不到机会点（见对象说明书）
@@ -46,17 +46,17 @@
 ### DWB_OPP_INFO_D
 - 一句话：这是关于「机会点」的日度快照表：每个机会点在每个数据日期一行，记录它的名称、客户、产品、金额、阶段和状态。
 - 主体：机会点｜类型：观测｜粒度键：opp_id, data_date（在粒度键里 = 这个组合在表里唯一）
-- 目标表：`dws.dwb_opp_info_d`｜写入：分区全量｜分区列：data_date｜DDL 主键：data_date, opp_id｜行数：未取到
+- 目标表：`dws.dwb_opp_info_d`｜写入：分区全量｜分区列：data_date｜DDL 主键：data_date, opp_id｜行数：120
 - 时间口径：按日快照；每日重写当天分区（data_date 由批次变量 P_CYCLE_ID 生成）｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是机会点 × 日；数机会点个数要限定一个数据日期；按客户汇总金额前先确认客户号取的是本表的（方案表里的客户号是副本，见对象说明书）
-- 族：P01 键与数据日期（关系：opp_id, data_date）；P02 基本信息（关系：opp_name, prod_code, expect_date, stage_code）；P03 阶段与状态（属性：stage_name, status_name）；P04 机会点金额（度量：opp_amt）；P05 关联对象（关系：cust_id, manager_id, apply_no）；P06 客户名称副本（属性：cust_name）；P07 技术列（审计：etl_time）
+- 族：P01 键与数据日期（关系：opp_id, data_date）；P02 基本信息（维度：opp_name, prod_code, expect_date, stage_code）；P03 阶段与状态（属性：stage_name, status_name）；P04 机会点金额（度量：opp_amt）；P05 关联对象（关系：cust_id, manager_id, apply_no）；P06 客户名称副本（属性：cust_name）；P07 技术列（审计：etl_time）
 - 来源表：`ods.ods_cust_info`、`ods.ods_opp_info`
 
 ### DWB_OPP_PLAN_D
 - 一句话：这是关于「机会点方案」的日度快照表：每个机会点方案在每个数据日期一行，记录它属于哪个机会点、方案名称、金额与状态。
 - 主体：机会点方案｜类型：观测｜粒度键：plan_id, data_date（在粒度键里 = 这个组合在表里唯一）
-- 目标表：`dws.dwb_opp_plan_d`｜写入：分区全量｜分区列：data_date｜DDL 主键：data_date, plan_id｜行数：未取到
+- 目标表：`dws.dwb_opp_plan_d`｜写入：分区全量｜分区列：data_date｜DDL 主键：data_date, plan_id｜行数：180
 - 时间口径：按日快照；每日重写当天分区｜更新频率：每日
 - 必带条件：`data_date = '<数据日期>'`（按日分区，取数必须限定数据日期）
 - 计数注意：一行是一个方案；一个机会点可以有多个方案，按机会点汇总金额时不能直接带本表（会按方案数重复）
@@ -134,8 +134,8 @@
 
 | 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
 |---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F003 | P02 | 关系 | 否 | 全链路直取 | ods.ods_opp_apply.prod_code | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F005 | P02 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.prod_code | dws.dwb_opp_info_d |
+| DWB_OPP_APPROVAL_D | F003 | P02 | 维度 | 否 | 全链路直取 | ods.ods_opp_apply.prod_code | dws.dwb_opp_approval_d |
+| DWB_OPP_INFO_D | F005 | P02 | 维度 | 否 | 全链路直取 | ods.ods_opp_info.prod_code | dws.dwb_opp_info_d |
 
 ## 同源列（列名不同，物理来源相同）
 

@@ -128,7 +128,7 @@
         "name": "申请内容",
         "aliases": [],
         "meaning": "申请的是哪个客户、哪个产品、多少钱、什么时候提的",
-        "role": "relation",
+        "role": "dimension",
         "fields": [
           "F002",
           "F003",
@@ -244,7 +244,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": true,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 100,
+          "distinct": 100,
+          "len_min": 9,
+          "len_avg": 9,
+          "len_max": 9,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "标识：去重 100｜长度 9–9"
       },
       {
         "id": "F002",
@@ -274,7 +284,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 100,
+          "distinct": 50,
+          "len_min": 5,
+          "len_avg": 5,
+          "len_max": 5,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 50 个值：C0052 6（6.0%）、C0005 4（4.0%）、C0011 4（4.0%）、C0029 4（4.0%）、C0031 4（4.0%）、C0032 4（4.0%）、C0045 4（4.0%）、C0010 3（3.0%） …共 50 个值"
       },
       {
         "id": "F003",
@@ -283,10 +303,10 @@
         "type": "VARCHAR(8)",
         "group": "P02",
         "group_name": "申请内容",
-        "role": "relation",
-        "role_shown": "关系",
-        "role_initial": "relation",
-        "role_basis": "列名以 id/no/code 结尾",
+        "role": "dimension",
+        "role_shown": "维度",
+        "role_initial": "dimension",
+        "role_basis": "列名像分类",
         "lineage_kind": "pass_through",
         "defined_at": "",
         "transform_type": "direct",
@@ -304,7 +324,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 100,
+          "distinct": 5,
+          "len_min": 2,
+          "len_avg": 2.8,
+          "len_max": 3,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 5 个值：DEP 23（23.0%）、INS 22（22.0%）、FND 21（21.0%）、WM 20（20.0%）、LOA 14（14.0%）"
       },
       {
         "id": "F004",
@@ -334,7 +364,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "measure",
+          "notnull": 100,
+          "distinct": 75,
+          "min": 20000,
+          "max": 2000000,
+          "zero": 0,
+          "neg": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "度量：去重 75｜最小 20,000｜最大 2,000,000｜负数 0｜零值 0｜P50 1020000｜P99 2000000｜均值 1035900"
       },
       {
         "id": "F005",
@@ -364,7 +404,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "time",
+          "notnull": 100,
+          "distinct": 28,
+          "min": "2026-09-01",
+          "max": "2026-12-28",
+          "null_rate": 0.0
+        },
+        "data_text": "时间：2026-09-01 ~ 2026-12-28｜去重 28｜未来 0"
       },
       {
         "id": "F006",
@@ -394,7 +442,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 100,
+          "distinct": 3,
+          "len_min": 1,
+          "len_avg": 1,
+          "len_max": 1,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 3 个值：1 55（55.0%）、0 25（25.0%）、2 20（20.0%）"
       },
       {
         "id": "F007",
@@ -424,7 +482,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 100,
+          "distinct": 3,
+          "len_min": 2,
+          "len_avg": 2.3,
+          "len_max": 3,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 3 个值：通过 55（55.0%）、审批中 25（25.0%）、驳回 20（20.0%）"
       },
       {
         "id": "F008",
@@ -454,7 +522,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "time",
+          "notnull": 75,
+          "distinct": 27,
+          "min": "2026-10-01",
+          "max": "2026-12-27",
+          "null_rate": 0.25
+        },
+        "data_text": "时间：2026-10-01 ~ 2026-12-27｜去重 27｜未来 0｜空值 25.0%"
       },
       {
         "id": "F009",
@@ -484,7 +560,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "id",
+          "notnull": 55,
+          "distinct": 55,
+          "len_min": 7,
+          "len_avg": 7,
+          "len_max": 7,
+          "blank": 0,
+          "null_rate": 0.45
+        },
+        "data_text": "标识：去重 55｜长度 7–7｜空值 45.0%"
       },
       {
         "id": "F010",
@@ -514,7 +600,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 100,
+          "distinct": 5,
+          "len_min": 3,
+          "len_avg": 3,
+          "len_max": 3,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 5 个值：U01 20（20.0%）、U02 20（20.0%）、U03 20（20.0%）、U04 20（20.0%）、U05 20（20.0%）"
       },
       {
         "id": "F011",
@@ -539,7 +635,15 @@
         "is_unique": false,
         "is_partition": true,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 100,
+          "distinct": 1,
+          "min": "2026-12-18",
+          "max": "2026-12-18",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18｜非空 100"
       },
       {
         "id": "F012",
@@ -564,13 +668,21 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 100,
+          "distinct": 1,
+          "min": "2026-12-18 02:30:00",
+          "max": "2026-12-18 02:30:00",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18 02:30:00｜非空 100"
       }
     ],
     "roles": {
       "F001": "关系",
       "F002": "关系",
-      "F003": "关系",
+      "F003": "维度",
       "F004": "度量",
       "F005": "维度",
       "F006": "维度",
@@ -598,8 +710,19 @@
     "gaps": [],
     "reminders": []
   },
-  "rows": null,
+  "rows": 100,
   "data_checks": [
+    {
+      "id": "C002",
+      "kind": "唯一性",
+      "fields": [
+        "apply_no",
+        "data_date"
+      ],
+      "purpose": "粒度键（apply_no, data_date）唯一吗——工具按说明书声明起草",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    },
     {
       "id": "C001",
       "kind": "唯一性",
@@ -612,6 +735,181 @@
       "holds": true
     }
   ],
+  "profile": {
+    "statements_done": 18,
+    "statements_total": 18,
+    "missing": [],
+    "surprises": [
+      {
+        "text": "prod_code 的取值 DEP（23 行）、INS（22 行）、FND（21 行）、WM（20 行）、LOA（14 行） 在表达式原文和注释里找不到",
+        "fields": [
+          "F003"
+        ],
+        "role": "dimension"
+      },
+      {
+        "text": "approve_status 的取值 1（55 行）、0（25 行）、2（20 行） 在表达式原文和注释里找不到",
+        "fields": [
+          "F006"
+        ],
+        "role": "dimension"
+      },
+      {
+        "text": "approve_date 的空值取决于 approve_status（各取值下非空率 0% ~ 100%）：approve_status=1 时 100% 有值（55 行）；approve_status=2 时 100% 有值（20 行）；approve_status=0 时 100% 为空（25 行）",
+        "fields": [
+          "F006",
+          "F008"
+        ],
+        "role": ""
+      },
+      {
+        "text": "opp_id 的空值取决于 approve_status（各取值下非空率 0% ~ 100%）：approve_status=1 时 100% 有值（55 行）；approve_status=0 时 100% 为空（25 行）；approve_status=2 时 100% 为空（20 行）",
+        "fields": [
+          "F006",
+          "F009"
+        ],
+        "role": ""
+      },
+      {
+        "text": "approve_date 的空值取决于 approve_status_name（各取值下非空率 0% ~ 100%）：approve_status_name=通过 时 100% 有值（55 行）；approve_status_name=驳回 时 100% 有值（20 行）；approve_status_name=审批中 时 100% 为空（25 行）",
+        "fields": [
+          "F007",
+          "F008"
+        ],
+        "role": ""
+      },
+      {
+        "text": "opp_id 的空值取决于 approve_status_name（各取值下非空率 0% ~ 100%）：approve_status_name=通过 时 100% 有值（55 行）；approve_status_name=审批中 时 100% 为空（25 行）；approve_status_name=驳回 时 100% 为空（20 行）",
+        "fields": [
+          "F007",
+          "F009"
+        ],
+        "role": ""
+      },
+      {
+        "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
+        "fields": [],
+        "role": ""
+      }
+    ],
+    "questions": [
+      {
+        "role": "dimension",
+        "text": "prod_code 的值 DEP、INS、FND、WM 在表达式和注释里都没有——什么意思？（码表、注释、问业务；查清了写进 metrics.enums）",
+        "fields": [
+          "F003"
+        ]
+      },
+      {
+        "role": "dimension",
+        "text": "approve_status 的值 1、0、2 在表达式和注释里都没有——什么意思？（码表、注释、问业务；查清了写进 metrics.enums）",
+        "fields": [
+          "F006"
+        ]
+      },
+      {
+        "role": "relation",
+        "text": "cust_id 指向哪个对象？平均每个被指向对象 2.0 行；只有几个不同的值——它指向的对象很少，还是它其实是分类？",
+        "fields": [
+          "F002"
+        ]
+      },
+      {
+        "role": "relation",
+        "text": "opp_id 的空值率 45%，取决于 approve_status：=0 时 100% 为空；=2 时 100% 为空——把空值含义写进族里（不适用 / 没采集）",
+        "fields": [
+          "F009",
+          "F006"
+        ]
+      },
+      {
+        "role": "relation",
+        "text": "opp_id 指向哪个对象？平均每个被指向对象 1.8 行；空值率 45%——没建立关系的行是什么情况？",
+        "fields": [
+          "F009"
+        ]
+      }
+    ],
+    "key": {
+      "fields": [
+        "F001",
+        "F011"
+      ],
+      "key_cnt": 100.0,
+      "unique": true,
+      "drop": {
+        "F001": false,
+        "F011": true
+      },
+      "add": [
+        "F002",
+        "F003",
+        "F006",
+        "F007",
+        "F009",
+        "F010"
+      ],
+      "per_partition": {
+        "ok": true,
+        "bad": [],
+        "parts": 1
+      },
+      "names": [
+        "apply_no",
+        "data_date"
+      ]
+    },
+    "maps": [
+      {
+        "a": "F006",
+        "b": "F007",
+        "rows": [
+          {
+            "code": 1,
+            "label": "通过",
+            "n": 55
+          },
+          {
+            "code": 0,
+            "label": "审批中",
+            "n": 25
+          },
+          {
+            "code": 2,
+            "label": "驳回",
+            "n": 20
+          }
+        ],
+        "fd_ab": true,
+        "fd_ba": true,
+        "violations": [],
+        "a_name": "approve_status",
+        "b_name": "approve_status_name"
+      }
+    ],
+    "fd": [
+      {
+        "a": "prod_code",
+        "bs": []
+      },
+      {
+        "a": "approve_status",
+        "bs": [
+          "approve_status_name"
+        ]
+      },
+      {
+        "a": "approve_status_name",
+        "bs": [
+          "approve_status"
+        ]
+      },
+      {
+        "a": "approve_user",
+        "bs": []
+      }
+    ]
+  },
   "facts": {
     "target_table": "dws.dwb_opp_approval_d",
     "table_comment": "机会点审批表",

@@ -200,7 +200,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": true,
-        "data": {}
+        "data": {
+          "shape": "text",
+          "notnull": 663,
+          "distinct": 113,
+          "len_min": 7,
+          "len_avg": 7,
+          "len_max": 7,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "文本：长度 7–7（均 7）｜去重 113"
       },
       {
         "id": "F002",
@@ -230,7 +240,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "enum",
+          "notnull": 663,
+          "distinct": 6,
+          "len_min": 6,
+          "len_avg": 6,
+          "len_max": 6,
+          "blank": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "枚举 6 个值：202701 113（17.0%）、202702 110（16.6%）、202703 110（16.6%）、202704 110（16.6%）、202705 110（16.6%）、202706 110（16.6%）"
       },
       {
         "id": "F003",
@@ -260,7 +280,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "measure",
+          "notnull": 663,
+          "distinct": 50,
+          "min": 1000,
+          "max": 50000,
+          "zero": 0,
+          "neg": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "度量：去重 50｜最小 1,000｜最大 50,000｜负数 0｜零值 0｜P50 24000｜P99 50000｜均值 24,874.81"
       },
       {
         "id": "F004",
@@ -290,7 +320,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "measure",
+          "notnull": 663,
+          "distinct": 20,
+          "min": 1,
+          "max": 20,
+          "zero": 0,
+          "neg": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "度量：去重 20｜最小 1｜最大 20｜负数 0｜零值 0｜P50 10｜P99 20｜均值 10.42"
       },
       {
         "id": "F005",
@@ -320,7 +360,17 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "measure",
+          "notnull": 663,
+          "distinct": 2,
+          "min": 1,
+          "max": 2,
+          "zero": 0,
+          "neg": 0,
+          "null_rate": 0.0
+        },
+        "data_text": "度量：去重 2｜最小 1｜最大 2｜负数 0｜零值 0｜P50 1｜P99 2｜均值 1.5"
       },
       {
         "id": "F006",
@@ -350,7 +400,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "time",
+          "notnull": 663,
+          "distinct": 7,
+          "min": "2026-12-01",
+          "max": "2026-12-07",
+          "null_rate": 0.0
+        },
+        "data_text": "时间：2026-12-01 ~ 2026-12-07｜去重 7｜未来 0"
       },
       {
         "id": "F007",
@@ -375,7 +433,15 @@
         "is_unique": false,
         "is_partition": true,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 663,
+          "distinct": 1,
+          "min": "2026-12-18",
+          "max": "2026-12-18",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18｜非空 663"
       },
       {
         "id": "F008",
@@ -400,7 +466,15 @@
         "is_unique": false,
         "is_partition": false,
         "is_distribute": false,
-        "data": {}
+        "data": {
+          "shape": "constant",
+          "notnull": 663,
+          "distinct": 1,
+          "min": "2026-12-18 02:30:00",
+          "max": "2026-12-18 02:30:00",
+          "null_rate": 0.0
+        },
+        "data_text": "常量：2026-12-18 02:30:00｜非空 663"
       }
     ],
     "roles": {
@@ -431,8 +505,20 @@
     "gaps": [],
     "reminders": []
   },
-  "rows": null,
+  "rows": 663,
   "data_checks": [
+    {
+      "id": "C002",
+      "kind": "唯一性",
+      "fields": [
+        "opp_id",
+        "fcst_month",
+        "data_date"
+      ],
+      "purpose": "粒度键（opp_id, fcst_month, data_date）唯一吗——工具按说明书声明起草",
+      "claim": "key_cnt = row_cnt",
+      "holds": true
+    },
     {
       "id": "C001",
       "kind": "唯一性",
@@ -446,6 +532,36 @@
       "holds": true
     }
   ],
+  "profile": {
+    "statements_done": 9,
+    "statements_total": 9,
+    "missing": [],
+    "surprises": [],
+    "questions": [],
+    "key": {
+      "fields": [
+        "F002",
+        "F001"
+      ],
+      "key_cnt": 663.0,
+      "unique": true,
+      "drop": {
+        "F002": false,
+        "F001": false
+      },
+      "per_partition": {
+        "ok": true,
+        "bad": [],
+        "parts": 1
+      },
+      "names": [
+        "fcst_month",
+        "opp_id"
+      ]
+    },
+    "maps": [],
+    "fd": []
+  },
   "facts": {
     "target_table": "dws.dwb_opp_fcst_m",
     "table_comment": "机会点预测月表",

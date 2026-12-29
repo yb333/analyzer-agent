@@ -42,7 +42,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_manual as oam  # noqa: E402
 import ontology_view as oav  # noqa: E402
 from _opp_build import ASSETS  # noqa: E402
-from _opp_sim import DATE, make_db, run_sql  # noqa: E402
+from _opp_sim import DATE, make_db, run_sql, to_csv  # noqa: E402
 from _reference_manuals import asset_manual  # noqa: E402
 from _reference_model import MODEL_CHECKS, reference_model  # noqa: E402
 
@@ -76,6 +76,17 @@ def build_assets(con):
         ovc.judge(d, [e])
         assert d["data_evidence"]["checks"][0]["holds"] is True, name
         m = asset_manual(name, d)
+        # 画像走真实流程：逐条执行、按语句编号记、记完再按事实出下一批（和资产级技能的 log-profile 一样）
+        entries, seen = [e], set()
+        for _ in range(5):
+            d["profile_script"] = ovc.build_profile_script(d, manual=m)
+            fresh = [s for s in d["profile_script"]["statements"] if s["id"] not in seen]
+            if not fresh:
+                break
+            for s in fresh:
+                seen.add(s["id"])
+                entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(to_csv(run_sql(con, s["sql"]))), s["fingerprint"]))
+            ovc.judge(d, entries)
         r = oam.check_manual(m, d)
         assert r["status"] == "verified" and not r["gaps"] and not r["reminders"], (name, r)
         out[name] = (d, m, r)

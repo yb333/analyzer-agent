@@ -204,8 +204,9 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 - **模型当分析师**：读概要，按来源表 / 全链路 / 用法筛着看列，自己判断怎么归族、每列是什么角色、
   一行是什么，从头写说明书的结构化内容 `manual.json`（五个要素：一行是什么、取数规则、列目录按族、
   度量口径、矛盾）。概要里"表达式模板相同的列"只是一条事实，角色、行类型只是线索。
-- **数据验证必做，由模型决定查什么**：先跑工具起草的基础画像（行数、各列非空数/去重数，纯统计，
-  `--stage log-profile` 记下）；再把自己的疑问写成 SQL、用库访问能力（内网是 dbkit）执行，
+- **数据验证必做，由模型决定查什么**：先跑工具起草的两轮画像（第一轮行数与各列的存在性、分布，记下后按列的 角色 × 形态
+  出第二轮：频次表、码值↔名称、函数依赖与条件非空、分位、互斥、键分析；读画像报告里的意外清单和留给你的问题）；
+  再把自己的疑问写成 SQL、用库访问能力（内网是 dbkit）执行，
   每次检查写一句能判真假的主张（如 `key_cnt = row_cnt`），`--stage log --claim` 记一笔，工具按结果算真假并留证。
 - **只守两条底线，其余只提醒**：列要全（没归族的列是缺口）；查没查数据要如实（"已验证"要求粒度键
   恰好被一笔成立的检查验证过）。说明书随时能出，缺口和提醒写在抬头；没有待确认清单——只有矛盾才提醒。
@@ -214,7 +215,7 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 
 ```
 python dws-pipeline-analyzer/run.py analyze --input 制品目录 --output ./output/      # 逆向技能：落知识草稿，打印「输出目录」
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 空骨架 + 基础画像脚本（并打印下一步）
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 骨架（角色初始值、同干簇）+ 画像第一轮（并打印下一步）
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage log --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --purpose "…" --sql "…" --result-file r.txt
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.md / .json / .html（与 asset_report.html 同级）
 ```
