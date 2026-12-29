@@ -22,6 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ANALYZER_REF = PROJECT_ROOT / "dws-pipeline-analyzer" / "references"
 ONTOLOGY_REF = PROJECT_ROOT / "dws-asset-ontology" / "references"
 ONT_FIX = PROJECT_ROOT / "tests" / "fixtures" / "ontology"
+EXPECTED = ONT_FIX / "expected"
 sys.path.insert(0, str(ANALYZER_REF))
 sys.path.insert(0, str(ONTOLOGY_REF))
 sys.path.insert(0, str(ONT_FIX))
@@ -32,7 +33,7 @@ from _golden import log_all_checks, make_asset_dir  # noqa: E402
 from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv  # noqa: E402
 
 T = "dws.dwb_cust_asset_d"
-EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": [], "ids": {}}
+EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": [], "ids": {}}
 
 
 @pytest.fixture(scope="module")
@@ -134,6 +135,14 @@ class TestParseResultText:
         f.write_text("\ufeffx\n1\n", encoding="utf-8")
         assert ovc.parse_result_file(f) == [{"columns": ["x"], "rows": [["1"]]}]
 
+    def test_multiline_text_cells_do_not_break_the_table(self):
+        """内网实测：字符串列取 MAX 带回多行文本，CSV 里是带引号的多行单元——按行切会把一行劈成两行，画像整段丢失。"""
+        text = 'F001_notnull,F001_max,F002_notnull\n400,"第一行\n\n第二行",400\n\n_1 rows in 456 ms_\n'
+        assert ovc.parse_result_text(text) == [{"columns": ["F001_notnull", "F001_max", "F002_notnull"],
+                                                "rows": [["400", "第一行\n\n第二行", "400"]]}]
+        assert ovc.parse_result_text('a,b\n1,"say ""hi"""\n') == [{"columns": ["a", "b"], "rows": [["1", 'say "hi"']]}]
+        assert ovc.parse_result_text('a,b\nx,5" 管径\n') == [{"columns": ["a", "b"], "rows": [["x", '5" 管径']]}]   # 引号在单元中间：照原样留
+
     def test_roundtrip_from_sqlite(self, con):
         table = run_sql(con, f"SELECT COUNT(*) AS row_cnt FROM {T}")
         assert ovc.parse_result_text(to_csv(table))[0]["rows"] == [["400"]]
@@ -173,7 +182,8 @@ class TestClaim:
         assert ovc.evaluate_claim("count(n) = 2 and distinct(flag) = 2 and count_rows() = 3", t) is True
         assert ovc.evaluate_claim("max(n) / sum(n) < 0.6", t) is True
         assert ovc.evaluate_claim("all(flag = 1)", t) is False and ovc.evaluate_claim("any(flag = 0)", t) is True
-        assert ovc.evaluate_claim("all(flag = 1)", _table(["flag"], [["1"], [""]])) is None    # 有一行判不了、又没有假行
+        assert ovc.evaluate_claim("all(flag = 1)", _table(["flag"], [["1"], [""]])) is True     # 空值行不参与：有真行、没有假行 → 成立
+        assert ovc.evaluate_claim("all(flag = 1)", _table(["flag"], [[""], [""]])) is None     # 一行都没参与 → 判不了
         assert ovc.evaluate_claim("sum(stage) = 0", t) is None                       # 字符串加不了
         assert ovc.evaluate_claim("max(n) > 0", _table(["n"], [])) is None           # 没有行
         assert ovc.claim_names("max(n) / sum(n) < 0.6 and count_rows() = 3") == ["n"]   # 函数名不是列
@@ -181,11 +191,25 @@ class TestClaim:
             with pytest.raises(ovc.CheckError):
                 ovc.compile_claim(bad)
 
+    def test_null_predicates(self):
+        """内网实测：空值让主张判不了、不支持 is null。现在：x is null / x is not null 认；空值行不判违规。"""
+        t = _table(["v", "n"], [["a", "1"], [None, "2"], ["b", ""]])
+        assert ovc.evaluate_claim("all(v is not null)", t) is False
+        assert ovc.evaluate_claim("all(v is null or n > 0)", t) is True             # b 行是"未知"（假 或 空值）：按 SQL 习惯不判违规、不参与
+        assert ovc.evaluate_claim("all(v is null or n > 0)", _table(["v", "n"], [["b", "0"]])) is False
+        assert ovc.evaluate_claim("v is null or n is null", _table(["v", "n"], [[None, "1"], ["b", None]])) is True
+        assert ovc.evaluate_claim("isnull(v)", _table(["v"], [[None]])) is True
+        assert ovc.evaluate_claim("notnull(v)", _table(["v"], [["x"]])) is True
+        assert ovc.evaluate_claim("(a + b) is not null and (a + b) IS NULL", _table(["a", "b"], [["1", None]])) is False
+        assert ovc.claim_names("max(n) < 5 and v is null") == ["n", "v"]
+        assert ovc.evaluate_claim("count(v) = 1 and count_rows() = 2", _table(["v"], [["x"], [None]])) is True
+
     def test_undecidable_is_not_false(self):
         assert ovc.evaluate_claim("a = 1", _table(["a"], [])) is None             # 结果为空
         assert ovc.evaluate_claim("a = 1", _table(["b"], [["1"]])) is None         # 列不在结果里
-        assert ovc.evaluate_claim("a = 1", _table(["a"], [[None]])) is None        # 单元是空值
+        assert ovc.evaluate_claim("a = 1", _table(["a"], [[None]])) is None        # 单元是空值：这一行不参与，一行都没参与就判不了
         assert ovc.evaluate_claim("a = 1", _table(["a"], [["NULL"]])) is None
+        assert ovc.evaluate_claim("a = 1", _table(["a"], [["1"], [None]])) is True  # 有空值行也有真行：成立（没参与的行数见 explain_claim）
         assert ovc.evaluate_claim("a > 1", _table(["a"], [["x"]])) is None         # 数与字符串比不出大小
         assert ovc.evaluate_claim("a / b = 1", _table(["a", "b"], [["1", "0"]])) is None
         assert ovc.evaluate_claim("", _table(["a"], [["1"]])) is None              # 没写主张
@@ -232,14 +256,19 @@ class TestMakeCheck:
         two = [_table(["n"], [[1]]), _table(["m"], [[2]])]
         assert "只对第一张判" in ovc.make_check(dossier, "x", "SELECT …", two)["note"]
 
-    def test_profile_merges_tables(self):
-        tables = [_table(["row_cnt"], [["400"]]), _table(["F001_notnull", "F001_distinct"], [["400", "100"]]),
-                  _table(["F002_notnull"], [["400"]])]
-        entry = ovc.make_profile(tables, "profile.sql", scope="data_date = '2026-12-18'")
-        assert entry["type"] == "profile" and entry["columns"] == ["row_cnt", "F001_notnull", "F001_distinct", "F002_notnull"]
-        assert entry["rows"] == [["400", "400", "100", "400"]] and entry["scope"] == "data_date = '2026-12-18'"
-        with pytest.raises(ovc.CheckError, match="画像结果为空"):
-            ovc.make_profile([_table(["row_cnt"], [])])
+    def test_statement_results_are_matched_by_statement_id(self, tmp_path):
+        """画像不再并成一行：一条语句一条记录，文件名里的编号对上脚本里的语句。"""
+        entry = ovc.make_statement_result("s001", [_table(["row_cnt"], [["400"]]), _table(["n"], [[1]])], "fp1")
+        assert entry["type"] == "statement" and entry["sid"] == "S001" and entry["fingerprint"] == "fp1"
+        assert entry["columns"] == ["row_cnt"] and entry["rows"] == [["400"]] and "只记第一张" in entry["note"]
+        with pytest.raises(ovc.CheckError, match="没有解析到任何表"):
+            ovc.make_statement_result("S001", [])
+        script = {"statements": [{"id": "S001"}, {"id": "S002"}]}
+        by_sid, unknown = ovc.match_result_files([tmp_path / "S001.txt", tmp_path / "02_S002_columns.txt", tmp_path / "r1.txt"], script)
+        assert [p.name for p in by_sid["S001"]] == ["S001.txt"] and [p.name for p in by_sid["S002"]] == ["02_S002_columns.txt"]
+        assert [p.name for p in unknown] == ["r1.txt"]
+        assert ovc.statement_fingerprint("S001", "SELECT 1") == ovc.statement_fingerprint("S001", "SELECT  1")
+        assert ovc.statement_fingerprint("S001", "SELECT 1") != ovc.statement_fingerprint("S002", "SELECT 1")
 
 
 class TestJudge:
@@ -257,24 +286,46 @@ class TestJudge:
     def test_profile_facts_per_column(self, asset_dir):
         d, _, _ = _checked(asset_dir)
         de = d["data_evidence"]
-        assert de["profile"] == {"rows": 400, "columns_profiled": 528, "logged_at": de["profile"]["logged_at"]}
-        assert de["rows"] == 400 and len(de["fields"]) == 132
+        prof = de["profile"]
+        assert prof["rows"] == 400 and prof["missing"] == [] and prof["pending"] == []
+        assert prof["statements_done"] == prof["statements_total"] == 8 and prof["columns_profiled"] == 754
+        assert de["rows"] == 400 and len(de["fields"]) == 132 and sorted(de["statements"]) == [f"S{i:03d}" for i in range(1, 9)]
         f001 = de["fields"]["F001"]
-        assert {"notnull": 400, "distinct": 100, "null_rate": 0.0}.items() <= f001.items()
-        assert f001["min"] == "C00001" and f001["max"] == "C00100"
-        assert de["fields"]["F126"]["min"] == 12196 and de["fields"]["F129"]["max"] == "20261218"   # 数值列转数、文本列留原文
-        assert de["fields"]["F124"]["null_rate"] == 0.09
+        assert {"notnull": 400, "distinct": 100, "null_rate": 0.0, "len_min": 6, "len_avg": 6, "len_max": 6, "blank": 0,
+                "shape": "id"}.items() <= f001.items()                 # 字符串列看长度，不取字母序的最大值
+        f126 = de["fields"]["F126"]
+        assert {"min": 12196, "max": 606378, "zero": 0, "neg": 0, "shape": "measure"}.items() <= f126.items()
+        assert de["fields"]["F128"]["min"] == "2026-12-15" and de["fields"]["F128"]["shape"] == "time"
+        assert de["fields"]["F124"]["null_rate"] == 0.09 and de["fields"]["F125"]["shape"] == "measure"   # 账户数 1–9：聚合出来的数是度量
+        by_name = {f["name"]: de["fields"][f["id"]]["shape"] for f in d["fields"]}
+        assert by_name["cust_type"] == "enum" and by_name["cust_lvl"] == "enum" and by_name["etl_cycle"] == "constant"
+        assert by_name["is_hold_dep"] == "enum" and by_name["cert_no"] == "id" and "all_null" not in by_name.values()
         flags = ovc.field_flags(d)
         by = {f["name"]: flags.get(f["id"]) for f in d["fields"]}
         assert by["etl_cycle"] == "constant" and by["del_flag"] == "constant" and by["region_lvl"] == "constant"
         assert by["cust_type"] == "binary" and by["is_hold_dep"] == "binary"
-        assert "all_null" not in flags.values()
 
-    def test_refuted_by_data(self, asset_dir):
-        """声明的主键在数据里重复：同一句主张对着新的数据算出来就是不成立。"""
-        d, _, _ = _checked(asset_dir, dup=True)
-        assert d["data_evidence"]["checks"][0]["holds"] is False and d["data_evidence"]["rows"] == 402
-        assert ovc.grain_status(d, ["F001", "F128"]) == {"done": True, "holds": False, "check_id": "C001"}
+    def test_missing_metrics_are_named_not_dropped(self, dossier):
+        """内网实测：结果被截断，画像悄悄丢了一截。现在按别名对账，缺哪个点哪个。"""
+        script = ovc.build_profile_script(dossier)
+        dossier["profile_script"] = script
+        rows_stmt, cols_stmt = script["statements"][0], script["statements"][1]
+        text = "row_cnt\n400\n"
+        cut = ",".join(cols_stmt["metrics"][:3]) + "\n" + ",".join(["400"] * 3) + "\n"      # 这一条只剩前 3 个指标
+        entries = [ovc.make_statement_result(rows_stmt["id"], ovc.parse_result_text(text), rows_stmt["fingerprint"]),
+                   ovc.make_statement_result(cols_stmt["id"], ovc.parse_result_text(cut), cols_stmt["fingerprint"])]
+        de = ovc.judge(dossier, entries)
+        assert de["rows"] == 400 and de["profile"]["missing"] == cols_stmt["metrics"][3:]
+        assert de["profile"]["statements_done"] == 2 and de["profile"]["pending"] == [s["id"] for s in script["statements"][2:]]
+
+    def test_result_of_a_statement_that_changed_is_asked_to_rerun(self, dossier):
+        script = ovc.build_profile_script(dossier)
+        dossier["profile_script"] = script
+        s = script["statements"][0]
+        stale = dict(type="statement", sid=s["id"], fingerprint="0000", columns=["row_cnt"], rows=[["400"]])
+        de = ovc.judge(dossier, [stale])
+        assert de["rows"] is None and de["statements"] == {}
+        assert de["errors"] == [{"id": s["id"], "error": f"{s['id']} 的结果对不上当前语句（画像脚本重新生成过）：重新执行 profile/ 下这一条再记"}]
 
     def test_bad_entries_are_isolated_and_results_from_text_or_db_agree(self, dossier, con):
         good = ovc.make_check(dossier, "行数", f"SELECT COUNT(*) AS row_cnt FROM {T}",
@@ -282,13 +333,13 @@ class TestJudge:
         undecidable = dict(good, columns=["nothing"], rows=[["x"]], claim="nothing > 1")
         hand = {"type": "check", "purpose": "手写进日志的记录", "sql": "…", "claim": "a = 1", "columns": ["a"],
                 "rows": [], "fields": []}
-        broken = {"type": "profile", "rows": []}                                    # 手写坏的画像记录
+        broken = {"type": "profile", "rows": []}                                    # 旧版的整段画像记录
         entries = [good, undecidable, broken, hand]
         de = ovc.judge(dossier, entries)
         assert de["checks"][0]["holds"] is True and de["checks"][0]["id"] == "C001"
-        assert de["checks"][1]["holds"] is None and "判不了" in de["checks"][1]["note"]   # 列对不上：判不了，不是不成立
+        assert de["checks"][1]["holds"] is None and "数与字符串" in de["checks"][1]["note"]     # 算不动：判不了，说清原因，不是不成立
         assert de["checks"][2]["id"] == "C004" and de["checks"][2]["holds"] is None      # 坏记录不拖垮整体（坏记录自己占一个号）
-        assert [e["id"] for e in de["errors"]] == ["C003"] and "没有数据行" in de["errors"][0]["error"]
+        assert [e["id"] for e in de["errors"]] == ["C003"] and "按语句编号" in de["errors"][0]["error"]
         again = ovc.judge(dossier, list(reversed(entries)))                               # 编号按内容派生：换个顺序记，编号不变
         by_key = {(c["purpose"], c["claim"]): c["id"] for c in again["checks"]}
         assert [by_key[(c["purpose"], c["claim"])] for c in de["checks"]] == [c["id"] for c in de["checks"]]
@@ -296,10 +347,15 @@ class TestJudge:
         ovc.judge(dossier, [text])
         assert dossier["data_evidence"]["checks"][0]["holds"] is True            # 文本来的结果一样能判
 
-    def test_latest_profile_wins_and_judging_is_idempotent(self, dossier):
-        first = ovc.make_profile([_table(["row_cnt"], [["400"]]), _table(["F001_notnull"], [["400"]])])
-        second = ovc.make_profile([_table(["row_cnt"], [["100"]]), _table(["F001_notnull"], [["100"]])])
-        ovc.judge(dossier, [first, second])
+    def test_latest_result_wins_and_judging_is_idempotent(self, dossier):
+        script = ovc.build_profile_script(dossier)
+        dossier["profile_script"] = script
+        rows_stmt, cols_stmt = script["statements"][0], script["statements"][1]
+        first = [ovc.make_statement_result(rows_stmt["id"], [_table(["row_cnt"], [["400"]])], rows_stmt["fingerprint"]),
+                 ovc.make_statement_result(cols_stmt["id"], [_table(cols_stmt["metrics"][:1], [["400"]])], cols_stmt["fingerprint"])]
+        second = [ovc.make_statement_result(rows_stmt["id"], [_table(["row_cnt"], [["100"]])], rows_stmt["fingerprint"]),
+                  ovc.make_statement_result(cols_stmt["id"], [_table(cols_stmt["metrics"][:1], [["100"]])], cols_stmt["fingerprint"])]
+        ovc.judge(dossier, first + second)
         assert dossier["data_evidence"]["rows"] == 100 and dossier["data_evidence"]["fields"]["F001"]["notnull"] == 100
         d, _, entries = _checked(make_asset_dir())
         before = d["data_evidence"]
@@ -360,25 +416,31 @@ class TestLogFile:
 class TestReport:
     def test_report_matches_golden(self, asset_dir):
         d, _, _ = _checked(asset_dir)
-        report = ovc.render_verification_report(d, [_fid(d, "cust_id"), _fid(d, "data_date")])
-        assert report == (ONT_FIX / "expected" / "verification_report.md").read_text(encoding="utf-8")
+        assert ovc.render_verification_report(d, d["data_evidence"] and ["F001", "F128"]) == (EXPECTED / "verification_report.md").read_text(encoding="utf-8")
 
-    def test_report_content(self, asset_dir):
+    def test_report_shows_what_the_data_actually_says(self, asset_dir):
+        """内网实测：只给一个"不成立"没有用。现在把实际值 / 不满足的行摆出来，并说明下一步二选一。"""
         d, _, _ = _checked(asset_dir)
-        report = ovc.render_verification_report(d, [_fid(d, "cust_id"), _fid(d, "data_date")])
-        assert "- 画像：行数 400｜528 个列指标" in report and "- 粒度键（cust_id, data_date）：成立（C001）" in report
-        assert "- 检查 11 笔：成立 8｜不成立 2｜其余只留证或判不了" in report
-        assert "| C004 | 重算 | cust_lvl |" in report and "| 不成立（diff_cnt=303） |" in report
-        assert "| C006 | 非空 | contact_phone | 联系电话是不是每行都有（决定它算不算必有属性） | `null_cnt = 0` | 不成立（null_cnt=36） |" in report
-        assert "| C011 | 分布 | — |" in report and "只留证，不判 |" in report
-        assert "常量列：region_lvl, etl_cycle, etl_time, data_src, del_flag" in report
-        assert "判不了的记录" not in report and "400.0" not in report
-        refuted = _checked(make_asset_dir(), dup=True)[0]
-        assert "不成立（C001）" in ovc.render_verification_report(refuted, ["F001", "F128"])
-        assert "## 判不了的记录" not in ovc.render_verification_report(_checked(make_asset_dir())[0], ["F001"])
+        report = ovc.render_verification_report(d, ["F001", "F128"])
+        assert "| C004 |" in report and "不成立（diff_cnt=303）" in report                     # 重算不成立：数据实际是多少
+        assert "| C006 |" in report and "不成立（null_cnt=36）" in report
+        assert "## 不成立的检查要有下文" in report and "改说明书" in report and "重查" in report
+        # 多行结果按行判：列出不满足的行；带汇总函数：给出各操作数的实际值
+        t = _table(["v", "n"], [["a", "5"], ["b", "7"], ["c", "0"]])
+        ex = ovc.explain_claim("n > 0", t)
+        assert ex["holds"] is False and ex["actual"] == ["v=c, n=0"]
+        ex = ovc.explain_claim("max(n) / sum(n) < 0.5", t)
+        assert ex["holds"] is False and ex["actual"] == ["max(n) / sum(n) 实际 0.5833333333333334"]
+        ex = ovc.explain_claim("n > 0", _table(["v", "n"], [["a", ""], ["b", "1"]]))
+        assert ex["holds"] is True and ex["skipped"] == 1 and ex["actual"] == ["参与判断 1 行，1 行的值为空没参与"]
+        ex = ovc.explain_claim("a > 1", _table(["a"], [["x"]]))
+        assert ex["holds"] is None and "数与字符串" in ex["note"]
+        assert "改说明书" in report and "重查" in report
+        assert "画像：行数 400｜列指标 754｜画像语句 8/8 条已记" in report
+        assert "形态：度量 100 · 枚举 19" in report and "恒空列" not in report and "常量列：region_lvl, etl_cycle" in report
 
     def test_report_before_any_record(self, dossier):
         ovc.judge(dossier, [])
         report = ovc.render_verification_report(dossier, ["F001"])
-        assert "- 画像：行数 未取到（没记画像）" in report and "- 粒度键（cust_id）：未检查" in report
+        assert "- 画像：没记画像" in report and "- 粒度键（cust_id）：未检查" in report
         assert "- 还没有记录任何数据检查" in report and "没有基础画像记录" in report

@@ -28,7 +28,7 @@ sys.path.insert(0, str(ONT_FIX))
 import ontology_view as ov  # noqa: E402
 from _golden import make_asset_dir  # noqa: E402
 
-EMPTY_EVIDENCE = {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
+EMPTY_EVIDENCE = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "statements": {}, "errors": []}
 
 
 @pytest.fixture(scope="module")

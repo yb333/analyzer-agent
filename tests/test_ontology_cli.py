@@ -138,15 +138,28 @@ def _log(asset_dir, con, check, tmp, claim=None, fields=None, kind=None, purpose
     return _ont(asset_dir, *args)
 
 
+def _run_profile(asset_dir, con, work, tmp):
+    """像模型一样跑画像：profile/ 下每条语句一个文件，逐个在假库上执行，结果按编号存进 profile/results/，再 log-profile。
+    记下后工具可能按事实又出下一批语句：循环到没有待跑的为止。"""
+    for _ in range(6):
+        files = sorted((work / "profile").glob("*.sql"))
+        for f in files:
+            sid = re.search(r"(S\d{3})", f.name).group(1)
+            res = work / "profile" / "results" / f"{sid}.txt"
+            if not res.exists():
+                res.write_text(to_csv(run_sql(con, f.read_text(encoding="utf-8"))), encoding="utf-8")
+        before = len(files)
+        r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results"))
+        assert r.returncode == 0, r.stderr + r.stdout
+        if len(list((work / "profile").glob("*.sql"))) == before and "还没记结果的画像语句" not in r.stdout:
+            return r
+    raise AssertionError("画像语句一直出不完")
+
+
 def _run_investigation(out, con, tmp):
-    """模型的调查：先跑基础画像并记账，再按自己的疑问逐条检查（带主张）并记账。"""
+    """模型的调查：先跑画像并记账，再按自己的疑问逐条检查（带主张）并记账。"""
     asset_dir, work = _asset_dir(out), _work(out)
-    tables = run_sql_text(con, _read(work / "profile.sql"))
-    blocks = "\n".join(to_csv(tables[k]) + "\n" for k in sorted(tables))
-    res = tmp / "profile.txt"
-    res.write_text(blocks, encoding="utf-8")
-    r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(res))
-    assert r.returncode == 0, r.stderr + r.stdout
+    _run_profile(asset_dir, con, work, tmp)
     for c in MODEL_CHECKS:
         r = _log(asset_dir, con, c, tmp)
         assert r.returncode == 0, r.stderr + r.stdout
@@ -175,7 +188,7 @@ class TestOntologyStages:
         asset_dir, work = _asset_dir(out), _work(out)
         r = _ont(asset_dir)
         assert r.returncode == 0, r.stderr
-        for label in ("summary:", "manual_skeleton:", "profile（基础画像，数据验证的第一步）:"):
+        for label in ("summary:", "manual_skeleton:", "profile（画像第一轮）:"):
             assert label in r.stdout, label
         assert _read(work / "summary.md") == _read(EXPECTED / "summary.md")
         assert _norm_sql(_read(work / "profile.sql")) == _norm_sql(_read(EXPECTED / "profile.sql"))
@@ -185,7 +198,7 @@ class TestOntologyStages:
         assert "dbkit" in _read(work / "profile.sql") and "GROUP BY" not in _read(work / "profile.sql")
         nxt = r.stdout.split("下一步：")[1]
         assert "--stage check" in nxt and "log-profile" in nxt and "dbkit" in nxt and str(work / "manual.json") in nxt
-        assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile", "profile.sql", "summary.md"]
+        assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile", "profile.sql", "profile_script.json", "summary.md"]
         one = sorted((work / "profile").glob("*.sql"))
         assert one and all(f.read_text(encoding="utf-8").upper().startswith("SELECT") for f in one)   # 每条语句一个文件，第一行就是 SELECT
         assert (work / "profile" / "results").is_dir()
@@ -272,7 +285,7 @@ class TestFullFlow:
         assert draft.read_bytes() == before
         de = json.loads(_read(_work(out) / "data_evidence.json"))
         assert de["rows"] == 400 and len(de["checks"]) == 11 and de["checks"][3]["holds"] is False
-        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 12
+        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 19   # 8 条画像语句 + 11 笔检查
         assert _read(_work(out) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
 
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir), with_data=True))
@@ -321,7 +334,9 @@ class TestFullFlow:
         r = _ont(asset_dir, "--stage", "log", "--purpose", "x", "--sql", good)
         assert r.returncode == 2 and "缺结果" in r.stderr
         r = _ont(asset_dir, "--stage", "log-profile", "--result", "row_cnt\n400")
-        assert r.returncode == 0 and "画像已记录：行数 400｜0 个列指标" in r.stdout
+        assert r.returncode == 2 and "--statement" in r.stderr                        # 内联结果要说明是哪条语句的
+        r = _ont(asset_dir, "--stage", "log-profile", "--statement", "S001", "--result", "row_cnt\n400")
+        assert r.returncode == 0 and "画像已记录：本次 1 条｜行数 400｜列指标 0" in r.stdout
         assert not (_work(out) / "data_log.jsonl").exists() is False            # 不合约的记录不落盘
         assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 1
 

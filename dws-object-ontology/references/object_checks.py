@@ -29,7 +29,6 @@ from pathlib import Path
 
 # ═══════════════════════════════════════════════════════════════
 # 【与资产级同源】以下区间原样拷贝自 ontology_checks.py，不要在这里单方面修改
-# ═══════════════════════════════════════════════════════════════
 
 class CheckError(ValueError):
     """检查记录不合形（缺目的/SQL/结果、字段不存在、主张写法认不出）。调用方打印后 exit 2。"""
@@ -48,15 +47,78 @@ def ensure_readonly(script: dict) -> None:
             raise ValueError(f"语句 {s['id']} 不是只读查询，拒绝输出")
 
 
-def _split_row(line: str) -> list:
-    """一行结果 → 各列：制表符分隔 > 竖线分隔（带不带两侧的竖线都认）> CSV。"""
-    s = line.strip().lstrip("\ufeff")
-    if "\t" in s:
-        return [c.strip() for c in s.split("\t")]
-    if "|" in s:
-        return [c.strip() for c in s.strip("|").split("|")]
-    return [c.strip() for c in next(csv.reader(io.StringIO(s)))]
+def _is_rule(line: str) -> bool:
+    """表格边框行：+----+----+、|---|---:|、---+---、Markdown 的分隔行。"""
+    return bool(_RULE_RE.match(line) or (re.fullmatch(r"\s*\|?[\s:\-|]+\|?\s*", line) and "-" in line))
 
+
+def _detect_delimiter(text: str) -> str:
+    """按第一条正文行认分隔符（跳过边框和脚注）：制表符 > 竖线 > 逗号。整个文件按这一种读。"""
+    for line in str(text or "").replace("\r\n", "\n").split("\n"):
+        if line.strip() and not _is_rule(line) and not _NOISE_RE.match(line):
+            return "\t" if "\t" in line else ("|" if "|" in line else ",")
+    return ","
+
+
+def _records(text: str, d: str) -> list:
+    """结果文本 → 一条条记录，每条是各列的单元（空行是空记录 []，分表要用）。
+
+    引号里的换行不算行尾——带多行文本的结果（如 MAX(备注)）照样一条记录是一行。引号只在单元开头才算引号
+    （`5" 管径` 这种落在单元中间的照原样留）；成对的 `""` 是一个引号。单元两端的空白去掉；竖线表两侧的空栏去掉。
+    """
+    text = str(text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    recs, cells, buf = [], [], []
+    quoted, at_start, i, n = False, True, 0, len(text)
+
+    def end_cell():
+        cells.append("".join(buf).strip())
+        del buf[:]
+
+    def end_record():
+        end_cell()
+        if d == "|":                                   # | a | b | 两侧的空栏
+            if cells and not cells[0]:
+                cells.pop(0)
+            if cells and not cells[-1]:
+                cells.pop()
+        recs.append(list(cells))
+        del cells[:]
+
+    while i < n:
+        ch = text[i]
+        if quoted:
+            if ch == '"':
+                if text.startswith('""', i):
+                    buf.append('"')
+                    i += 2
+                    continue
+                quoted = False
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and at_start:
+            quoted = True
+        elif ch == "\n":
+            end_record()
+            at_start = True
+            i += 1
+            continue
+        elif ch == d:
+            end_cell()
+            at_start = True
+            i += 1
+            continue
+        else:
+            buf.append(ch)
+            at_start = ch.isspace()
+            i += 1
+            continue
+        at_start = False
+        i += 1
+    if buf or cells or (text and not text.endswith("\n")):
+        end_record()
+    return recs
 
 
 def parse_result_text(text: str) -> list:
@@ -64,35 +126,32 @@ def parse_result_text(text: str) -> list:
 
     自动丢掉的：BOM、库客户端的脚注与状态行、表格边框行——它们不会被当成一张表或一行数据。
     """
+    d = _detect_delimiter(text)
     tables, block = [], []
-    for raw in str(text or "").lstrip("\ufeff").splitlines():
-        if not raw.strip():
+    for rec in _records(text, d):
+        if not rec or not "".join(rec).strip():
             if block:
                 tables.append(block)
                 block = []
             continue
-        if _RULE_RE.match(raw) or _NOISE_RE.match(raw) or (re.fullmatch(r"\s*\|?[\s:\-|]+\|?\s*", raw) and "-" in raw):
+        if _is_rule(d.join(rec)) or _NOISE_RE.match(d.join(rec)):
             continue                               # Markdown 表格的分隔行（|---|---:|）与各种脚注、边框：跳过，不分表
-        block.append(raw)
+        block.append(rec)
     if block:
         tables.append(block)
-    out = []
-    for lines in tables:
-        rows = [_split_row(l) for l in lines]
-        header, body = rows[0], rows[1:]
-        out.append({"columns": [c.strip().lstrip("\ufeff") for c in header], "rows": body})
-    return out
+    return [{"columns": [c.lstrip("\ufeff") for c in rows[0]], "rows": rows[1:]} for rows in tables]
+
 
 # 不属于结果的行：库客户端的脚注与状态行（dbkit 的 `_1 rows in 456 ms_`、psql 的 `(3 rows)`、`Time: …`）。剥掉 Markdown 的斜体记号后再认
 _NOISE_RE = re.compile(r"^\s*[_*]*\s*(\(?\d+\s+rows?\b.*|\d+\s+rows?\s+affected.*|\(?time:\s.*|duration:\s.*)\s*[_*]*\s*$",
                        re.IGNORECASE)
-_RULE_RE = re.compile(r"^\s*[+|]*[-+|=]{3,}[+|]*\s*$")                  # 表格边框：+----+----+、|---|---:|、---+---
 
+
+_RULE_RE = re.compile(r"^\s*[+|]*[-+|=]{3,}[+|]*\s*$")                  # 表格边框：+----+----+、|---|---:|、---+---
 
 
 def parse_result_file(path) -> list:
     return parse_result_text(Path(path).read_text(encoding="utf-8-sig", errors="replace"))
-
 
 
 _ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.Compare,
@@ -100,8 +159,11 @@ _ALLOWED = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, a
             ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn,
             ast.Constant, ast.Name, ast.Load, ast.Tuple, ast.List, ast.Call)
 
+
 _AGG_FNS = ("max", "min", "sum", "count", "distinct", "count_rows", "all", "any")   # 多行结果上能用的函数
 
+
+_ROW_FNS = ("is_null", "not_null", "isnull", "notnull")                              # 逐行的判空函数（x is null 也认）
 
 
 _BINOPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
@@ -113,9 +175,8 @@ _CMPOPS = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast
            ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}
 
 
-_CLAIM_WORDS = ("只能写列名、数字、字符串、比较、and/or/not、加减乘除、括号、in，"
+_CLAIM_WORDS = ("只能写列名、数字、字符串、比较、and/or/not、加减乘除、括号、in、is null / is not null，"
                 "以及多行结果上的 max(列) / min(列) / sum(列) / count(列) / distinct(列) / count_rows() / all(…) / any(…)")
-
 
 
 _Missing = object()
@@ -139,28 +200,63 @@ def _cell(v):
     return int(n) if n is not None and n.is_integer() and re.fullmatch(r"-?\d+", s) else (n if n is not None else s)
 
 
+def _is_word(ch: str) -> bool:
+    return ch.isalnum() or ch == "_" or ord(ch) > 127
+
+
 def _normalize_claim(text: str) -> str:
-    """迁就 SQL 的习惯写法：单独的 = 当相等，<> 当不等（引号里的内容不动）。"""
+    """迁就 SQL 的习惯写法：单独的 = 当相等，<> 当不等，`x is null` / `x is not null` 当判空函数（引号里的内容不动）。"""
     out, quote = [], ""
-    i = 0
-    while i < len(text):
+    i, atom, parens = 0, 0, []        # atom：out 里当前操作数的起点（is null 要找它前面的那个操作数）；parens：括号起点
+    n = len(text)
+    while i < n:
         ch = text[i]
         if quote:
             out.append(ch)
             if ch == quote:
                 quote = ""
-        elif ch in ("'", '"'):
+            i += 1
+            continue
+        if ch in ("'", '"'):
             quote = ch
             out.append(ch)
-        elif text.startswith("<>", i):
-            out.append("!=")
             i += 1
-        elif ch == "=" and not (out and out[-1] in "=!<>" ) and not text.startswith("==", i):
-            out.append("==")
-        else:
+            continue
+        if ch == "(":
+            parens.append(len(out))
             out.append(ch)
+            i += 1
+            continue
+        if ch == ")":
+            atom = parens.pop() if parens else max(len(out) - 1, 0)
+            out.append(ch)
+            i += 1
+            continue
+        if text.startswith("<>", i):
+            out.append("!=")
+            i += 2
+            continue
+        if ch == "=" and not (out and out[-1] in "=!<>") and not text.startswith("==", i):
+            out.append("==")
+            i += 1
+            continue
+        if ch in "iI" and text[i:i + 2].upper() == "IS" and i + 2 < n and text[i + 2].isspace():
+            m = re.match(r"\s*(NOT\s+)?NULL\b", text[i + 2:], re.IGNORECASE)
+            if m:
+                operand = "".join(out[atom:]).strip()
+                out[atom:] = ["not_null" if m.group(1) else "is_null", "(", operand, ")"]
+                i += 2 + m.end()
+                continue
+        if _is_word(ch) and not (out and _is_word(out[-1])):
+            atom = len(out)                             # 新的操作数从这里开始
+        out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _fn_name(node: ast.Call) -> str:
+    """调用的是什么函数（只认直接写名字的调用）。isnull / notnull 是 is null 的函数写法。"""
+    return node.func.id.lower() if isinstance(node.func, ast.Name) else ""
 
 
 def compile_claim(claim: str):
@@ -174,15 +270,18 @@ def compile_claim(claim: str):
         raise CheckError(f"主张写法认不出：{claim!r}（{e.msg}）") from None
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            fn = node.func.id.lower() if isinstance(node.func, ast.Name) else ""
+            fn = _fn_name(node)
+            if fn in _ROW_FNS:
+                if node.keywords or len(node.args) != 1:
+                    raise CheckError(f"主张 {claim!r} 里的 {fn}() 里只能放一列")
+                continue
             if fn not in _AGG_FNS or node.keywords or len(node.args) != (0 if fn == "count_rows" else 1):
                 raise CheckError(f"主张 {claim!r} 里的函数只能写 max(列) / min(列) / sum(列) / count(列) / distinct(列) / "
-                                 "count_rows() / all(…) / any(…)")
+                                 "count_rows() / all(…) / any(…)，判空写 列 is null / 列 is not null")
             continue
         if not isinstance(node, _ALLOWED):
             raise CheckError(f"主张 {claim!r} {_CLAIM_WORDS}")
     return tree.body
-
 
 
 def claim_names(claim: str) -> list:
@@ -193,11 +292,19 @@ def claim_names(claim: str) -> list:
     return sorted({n.id for n in ast.walk(node) if isinstance(n, ast.Name) and id(n) not in calls})
 
 
-
 class _Undecidable(Exception):
-    """主张里用到的值取不到（列不在结果里、单元是空值）：这一行判不了。"""
+    """这一行用到的值是空值：算不出真假——不判违规，报告里写明有几行没参与判断。"""
+
+
+class _UnknownName(KeyError):
+    """主张里用到的列不在结果里：判不了。"""
+
+
 def _agg(node: ast.Call, rows: list):
-    """多行结果上的汇总：max / min / sum / count / distinct 对一列（或逐行的表达式）算，count_rows 数行数，all / any 逐行判。"""
+    """多行结果上的汇总：max / min / sum / count / distinct 对一列（或逐行的表达式）算，count_rows 数行数，all / any 逐行判。
+
+    空值一律不参与（和 SQL 一样）；一行都没参与就判不了。
+    """
     fn = node.func.id.lower()
     if fn == "count_rows":
         return len(rows)
@@ -208,10 +315,10 @@ def _agg(node: ast.Call, rows: list):
             try:
                 verdicts.append(_eval(arg, env, rows) is True)
             except _Undecidable:
-                verdicts.append(None)
+                continue                       # 这一行用到的值是空：不参与
         if fn == "all":
-            return False if False in verdicts else (None if None in verdicts else True)
-        return True if True in verdicts else (None if None in verdicts else False)
+            return False if False in verdicts else (True if verdicts else None)
+        return True if True in verdicts else (False if verdicts else None)
     vals = []
     for env in rows:
         try:
@@ -229,13 +336,14 @@ def _agg(node: ast.Call, rows: list):
     return {"max": max, "min": min, "sum": sum}[fn](vals)
 
 
-
 def _eval(node, env, rows=None):
     if isinstance(node, ast.Constant):
         return node.value
     if isinstance(node, ast.Name):
         v = env.get(node.id.lower(), _Missing)
-        if v is _Missing or v is None:
+        if v is _Missing:
+            raise _UnknownName(node.id)
+        if v is None:
             raise _Undecidable(node.id)
         return v
     if isinstance(node, (ast.Tuple, ast.List)):
@@ -249,6 +357,16 @@ def _eval(node, env, rows=None):
     if isinstance(node, ast.BinOp):
         return _BINOPS[type(node.op)](_eval(node.left, env, rows), _eval(node.right, env, rows))
     if isinstance(node, ast.Call):
+        fn = _fn_name(node)
+        if fn in _ROW_FNS:                               # 判空：空值不是"算不动"，正是它要判的东西
+            arg = node.args[0]
+            try:                                    # 算式里有空值，算式本身就是空（和 SQL 一样）：这正是判空要判的东西
+                v = env.get(arg.id.lower(), _Missing) if isinstance(arg, ast.Name) else _eval(arg, env, rows)
+            except _Undecidable:
+                v = None
+            if v is _Missing:
+                raise _UnknownName(getattr(arg, "id", "?"))
+            return (v is None) if fn in ("is_null", "isnull") else (v is not None)
         return _agg(node, rows or [env])
     left = _eval(node.left, env, rows)
     for op, right_node in zip(node.ops, node.comparators):
@@ -260,10 +378,11 @@ def _eval(node, env, rows=None):
     return True
 
 
-
 def evaluate_claim(claim: str, table: dict):
     """主张对着一张表算：不写函数就是逐行都成立才算 True（有一行为假 → False）；写了 max() / all() 这类函数就按整张表算。判不了 → None。
 
+    某一行用到的值是空：这一行算不出真假，不判违规（想连空值一起判写 列 is null；没参与的行数由 explain_claim 说）；
+    所有行都没参与 → None。
     判不了：没有主张、结果没有数据行、主张里的列不在结果里、数与字符串相比较之类算不动的。
     """
     node = compile_claim(claim)
@@ -272,17 +391,21 @@ def evaluate_claim(claim: str, table: dict):
     if node is None or not rows:
         return None
     envs = [{c: _cell(v) for c, v in zip(cols, r)} for r in rows]
+    judged = 0
     try:
         for env in envs:
-            res = _eval(node, env, envs)
-            if res is None:                      # all(…) 这类汇总里有一行判不了、又没有假行
+            try:
+                res = _eval(node, env, envs)
+            except _Undecidable:
+                continue
+            if res is None:                      # all(…) 这类汇总里一行都没参与
                 return None
             if res is not True:
                 return False
-        return True
-    except (_Undecidable, TypeError, ZeroDivisionError, KeyError):
+            judged += 1
+        return True if judged else None
+    except (_UnknownName, TypeError, ZeroDivisionError, KeyError):
         return None
-
 
 
 def _now() -> str:

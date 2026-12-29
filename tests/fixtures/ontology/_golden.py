@@ -39,7 +39,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_manual as om  # noqa: E402
 import ontology_view as ov  # noqa: E402
 from _reference_manual import reference_manual  # noqa: E402
-from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, run_sql_text  # noqa: E402
+from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, run_sql_text, to_csv  # noqa: E402
 
 ASSET_DIRNAME = "DWB_CUST_ASSET_D"
 
@@ -64,12 +64,24 @@ def build_dossier(asset_dir: Path) -> dict:
     return ov.load_dossier(asset_dir)
 
 
+def run_profile(dossier: dict, con, script: dict = None) -> list:
+    """像模型一样跑画像：逐条执行画像脚本里的语句，结果经 CSV 文本再解析（和内网走的路一样），按语句编号记下。
+
+    返回记录条目列表；数据证据随之回填（dossier["profile_script"] 挂上当前脚本）。
+    """
+    script = script or ovc.build_profile_script(dossier)
+    dossier["profile_script"] = script
+    entries = []
+    for s in script["statements"]:
+        text = to_csv(run_sql(con, s["sql"]))
+        entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(text), s["fingerprint"]))
+    ovc.judge(dossier, entries)
+    return entries
+
+
 def log_all_checks(dossier: dict, con) -> list:
-    """像模型一样：先跑基础画像并记账，再把自己的检查逐笔记账；返回记录条目列表（数据证据随之回填）。"""
-    script = ovc.build_profile_script(dossier)
-    sql = ovc.render_script_sql(script)
-    tables = run_sql_text(con, sql)
-    entries = [ovc.make_profile([tables[k] for k in sorted(tables)], sql=sql)]
+    """像模型一样：先跑画像并记账，再把自己的检查逐笔记账；返回记录条目列表（数据证据随之回填）。"""
+    entries = run_profile(dossier, con)
     for c in MODEL_CHECKS:
         entries.append(ovc.make_check(dossier, c["purpose"], c["sql"], [run_sql(con, c["sql"])],
                                       fields=c["fields"], kind=c["kind"], claim=c["claim"]))

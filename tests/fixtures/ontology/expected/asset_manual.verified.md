@@ -56,15 +56,15 @@
 ### 逐列明细
 | 编号 | 列名 | 中文名 | 类型 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |
 |---|---|---|---|---|---|---|---|---|
-| F001 | cust_id | 客户ID | VARCHAR(64) | P01 | 全链路直取 | ods_acct_balance_di.cust_id | 非空 | notnull=400, distinct=100, min=C00001, max=C00100, null_rate=0 |
-| F002 | region_id | 区域编码 | VARCHAR(16) | P02 | 全链路直取 | ods_cust_info_di.region_id | 非空 | notnull=400, distinct=7, min=R00, max=R06, null_rate=0 |
-| F003 | cust_name | 客户名称 | VARCHAR(128) | P03 | 有加工 | ods_cust_info_di.cust_name | 可空 | notnull=400, distinct=100, min=客户0001, max=客户0100, null_rate=0 |
-| F004 | cust_type | 客户类型 | VARCHAR(8) | P03 | 有加工 | ods_cust_info_di.cust_type | 可空 | notnull=400, distinct=2, min=C, max=P, null_rate=0 |
-| F005 | cust_type_name | 客户类型名称 | VARCHAR(16) | P10 | 有加工 | ods_cust_info_di.cust_type | 可空 | notnull=400, distinct=2, min=个人, max=企业, null_rate=0 |
-| F006 | cert_no | 证件号码 | VARCHAR(32) | P03 | 有加工 | ods_cust_info_di.cert_no | 可空 | notnull=400, distinct=100, min=ID00000001, max=ID00000100, null_rate=0 |
-| F007 | region_name | 区域名称 | VARCHAR(128) | P02 | 全链路直取 | dim_region.region_name | 可空 | notnull=400, distinct=7, min=区域00, max=区域06, null_rate=0 |
-| F008 | region_lvl | 区域层级 | VARCHAR(8) | P02 | 全链路直取 | dim_region.region_lvl | 可空 | notnull=400, distinct=1, min=1, max=1, null_rate=0 |
-| F009 | branch_id | 归属机构编码 | VARCHAR(32) | P03 | 有加工 | ods_cust_info_di.branch_id | 可空 | notnull=400, distinct=13, min=B000, max=B012, null_rate=0 |
+| F001 | cust_id | 客户ID | VARCHAR(64) | P01 | 全链路直取 | ods_acct_balance_di.cust_id | 非空 | notnull=400, distinct=100, null_rate=0 |
+| F002 | region_id | 区域编码 | VARCHAR(16) | P02 | 全链路直取 | ods_cust_info_di.region_id | 非空 | notnull=400, distinct=7, null_rate=0 |
+| F003 | cust_name | 客户名称 | VARCHAR(128) | P03 | 有加工 | ods_cust_info_di.cust_name | 可空 | notnull=400, distinct=100, null_rate=0 |
+| F004 | cust_type | 客户类型 | VARCHAR(8) | P03 | 有加工 | ods_cust_info_di.cust_type | 可空 | notnull=400, distinct=2, null_rate=0 |
+| F005 | cust_type_name | 客户类型名称 | VARCHAR(16) | P10 | 有加工 | ods_cust_info_di.cust_type | 可空 | notnull=400, distinct=2, null_rate=0 |
+| F006 | cert_no | 证件号码 | VARCHAR(32) | P03 | 有加工 | ods_cust_info_di.cert_no | 可空 | notnull=400, distinct=100, null_rate=0 |
+| F007 | region_name | 区域名称 | VARCHAR(128) | P02 | 全链路直取 | dim_region.region_name | 可空 | notnull=400, distinct=7, null_rate=0 |
+| F008 | region_lvl | 区域层级 | VARCHAR(8) | P02 | 全链路直取 | dim_region.region_lvl | 可空 | notnull=400, distinct=1, null_rate=0 |
+| F009 | branch_id | 归属机构编码 | VARCHAR(32) | P03 | 有加工 | ods_cust_info_di.branch_id | 可空 | notnull=400, distinct=13, null_rate=0 |
 | F010 | join_date | 开户日期 | DATE | P13 | 有加工 | ods_cust_info_di.join_date | 可空 | notnull=400, distinct=100, min=2015-01-05, max=2024-12-04, null_rate=0 |
 | F011 | dep_bal_cur | 存款余额-当期 | DECIMAL(20,2) | P04 | 有加工 | ods_acct_balance_di.balance, ods_acct_balance_di.stat_cycle, ods_acct_balance_di.prod_code | 可空 | notnull=400, distinct=393, min=2049, max=101085, null_rate=0 |
 | F012 | dep_bal_m1 | 存款余额-近1月日均 | DECIMAL(20,2) | P04 | 有加工 | ods_acct_balance_di.balance, ods_acct_balance_di.stat_cycle, ods_acct_balance_di.prod_code | 可空 | notnull=400, distinct=391, min=2024, max=101089, null_rate=0 |
@@ -174,19 +174,19 @@
 | F116 | is_hold_loa_12m | 近12月是否持有贷款 | CHAR(1) | P09 | 有加工 | ods_acct_balance_di.prod_code | 可空 | notnull=400, distinct=2, min=0, max=1, null_rate=0 |
 | F117 | is_hold_ins_12m | 近12月是否持有保险 | CHAR(1) | P09 | 有加工 | ods_acct_balance_di.prod_code | 可空 | notnull=400, distinct=2, min=0, max=1, null_rate=0 |
 | F118 | is_hold_bon_12m | 近12月是否持有债券 | CHAR(1) | P09 | 有加工 | ods_acct_balance_di.prod_code | 可空 | notnull=400, distinct=2, min=0, max=1, null_rate=0 |
-| F119 | cust_lvl | 客户等级 | VARCHAR(2) | P11 | 有加工 | ods_acct_balance_di.balance, ods_acct_balance_di.stat_cycle | 可空 | notnull=400, distinct=4, min=A, max=D, null_rate=0 |
+| F119 | cust_lvl | 客户等级 | VARCHAR(2) | P11 | 有加工 | ods_acct_balance_di.balance, ods_acct_balance_di.stat_cycle | 可空 | notnull=400, distinct=4, null_rate=0 |
 | F120 | is_risk_cust | 是否风险客户 | CHAR(1) | P12 | 有加工 | ods_acct_balance_di.risk_flag | 可空 | notnull=400, distinct=2, min=N, max=Y, null_rate=0 |
 | F121 | first_txn_date | 首次交易日期 | DATE | P13 | 有加工 | ods_acct_balance_di.first_txn_date | 可空 | notnull=400, distinct=100, min=2015-01-05, max=2024-12-04, null_rate=0 |
 | F122 | last_txn_date | 最近交易日期 | DATE | P13 | 有加工 | ods_acct_balance_di.last_txn_date | 可空 | notnull=400, distinct=100, min=2015-01-05, max=2024-12-04, null_rate=0 |
 | F123 | bal_rank_in_region | 区域内余额排名 | INTEGER | P14 | 有加工 | ods_cust_info_di.region_id, ods_acct_balance_di.balance, ods_acct_balance_di.stat_cycle | 可空 | notnull=400, distinct=40, min=1, max=40, null_rate=0 |
-| F124 | contact_phone | 联系电话 | VARCHAR(128) | P15 | 有加工 | ods_acct_balance_di.mobile, ods_acct_balance_di.home_phone | 可空 | notnull=364, distinct=91, min=13000000001, max=13000000100, null_rate=0.09 |
+| F124 | contact_phone | 联系电话 | VARCHAR(128) | P15 | 有加工 | ods_acct_balance_di.mobile, ods_acct_balance_di.home_phone | 可空 | notnull=364, distinct=91, null_rate=0.09 |
 | F125 | acct_cnt | 账户总数 | BIGINT | P16 | 有加工 | ods_acct_balance_di.acct_id | 可空 | notnull=400, distinct=9, min=1, max=9, null_rate=0 |
 | F126 | tot_bal | 总余额 | DECIMAL(20,2) | P17 | 有加工 | ods_acct_balance_di.balance, ods_acct_balance_di.stat_cycle | 可空 | notnull=400, distinct=397, min=12196, max=606378, null_rate=0 |
 | F127 | overdue_loa_bal | 逾期30天以上贷款余额 | DECIMAL(20,2) | P18 | 有加工 | ods_acct_balance_di.balance, ods_acct_balance_di.prod_code, ods_acct_balance_di.overdue_days | 可空 | notnull=400, distinct=398, min=2007, max=101077, null_rate=0 |
 | F128 | data_date | 数据日期 | DATE | P01 | 常量/变量 | 常量/变量 | 非空 | notnull=400, distinct=4, min=2026-12-15, max=2026-12-18, null_rate=0 |
-| F129 | etl_cycle | 加工批次 | VARCHAR(16) | P19 | 常量/变量 | 常量/变量 | 可空 | notnull=400, distinct=1, min=20261218, max=20261218, null_rate=0 |
+| F129 | etl_cycle | 加工批次 | VARCHAR(16) | P19 | 常量/变量 | 常量/变量 | 可空 | notnull=400, distinct=1, null_rate=0 |
 | F130 | etl_time | 加工时间 | TIMESTAMP | P19 | 常量/变量 | 常量/变量 | 可空 | notnull=400, distinct=1, min=2026-12-18 02:30:00, max=2026-12-18 02:30:00, null_rate=0 |
-| F131 | data_src | 数据来源系统 | VARCHAR(32) | P19 | 常量/变量 | 常量/变量 | 可空 | notnull=400, distinct=1, min=DWS_EDW, max=DWS_EDW, null_rate=0 |
+| F131 | data_src | 数据来源系统 | VARCHAR(32) | P19 | 常量/变量 | 常量/变量 | 可空 | notnull=400, distinct=1, null_rate=0 |
 | F132 | del_flag | 删除标志 | CHAR(1) | P19 | 常量/变量 | 常量/变量 | 可空 | notnull=400, distinct=1, min=0, max=0, null_rate=0 |
 
 ## 度量口径

@@ -122,14 +122,16 @@ def _read_text(inline: str, paths, what: str) -> str:
 
 # ── 准备与看证据 ──
 
-def _write_profile(dossier: dict, work: Path, dialect: str, scope: str) -> Path:
-    script = ovc.build_profile_script(dossier, dialect, scope)
-    ovc.ensure_readonly(script)
-    sql_path = work / "profile.sql"
-    sql_path.write_text(ovc.render_script_sql(script), encoding="utf-8")
+def _write_profile(dossier: dict, work: Path, dialect: str, scope: str, manual: dict = None) -> dict:
+    """按当前的事实重新生成画像脚本：第一轮一定有；第一轮记下了，按形态出第二轮；说明书有了，出标准检查。
+    早先的语句和编号不变，新出的排在后面；profile/ 下每条语句一个文件。"""
+    script = ovc.build_profile_script(dossier, dialect, scope, manual=manual)
+    (work / "profile_script.json").write_text(json.dumps(script, ensure_ascii=False, indent=1), encoding="utf-8")
+    (work / "profile.sql").write_text(ovc.render_script_sql(script), encoding="utf-8")
     ovc.write_script_files(script, work / "profile")            # 每条语句一个文件：给只认单条语句的库访问工具直接执行
     (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
-    return sql_path
+    dossier["profile_script"] = script
+    return script
 
 
 def _n(v) -> str:
@@ -149,10 +151,10 @@ def stage_prepare(args) -> None:
     summary = work / "summary.md"
     summary.write_text(ov.render_dossier(dossier), encoding="utf-8")
     sk_path = om.save_manual(om.manual_skeleton(dossier), work / "manual_skeleton.json")
-    sql_path = _write_profile(dossier, work, args.dialect, args.scope)
+    script = _write_profile(dossier, work, args.dialect, args.scope)
     print(f"summary: {summary}")
     print(f"manual_skeleton: {sk_path}")
-    print(f"profile（基础画像，数据验证的第一步）: {work / 'profile'}（每条语句一个文件；profile.sql 只是给人看的清单）")
+    print(f"profile（画像第一轮）: {work / 'profile'}（每条语句一个文件；profile.sql 只是给人看的清单）")
     print()
     print(ov.render_dossier(dossier), end="")
     _next("读上面的概要；要看细：`--stage fields`（筛列）、`--stage inspect --field F012`（单列）、"
@@ -212,35 +214,117 @@ def _grain_line(dossier: dict, grain: list) -> str:
 
 
 _AFTER_DATA = ("读检查报告：成立的检查，在说明书对应信息的 evidence 里写它的编号（如 C003），"
-               "confirmation 改成 data；不成立的，回头改说明书或把矛盾写进 conflicts",
+               "confirmation 改成 data；不成立的，要有下文（见下）",
                "改完 `--stage check`，最后 `--stage render`")
 
 
+def _after_refuted(c: dict, names: str) -> tuple:
+    """不成立不是结论，是待办：数据实际是什么已经摆在上面，下一步二选一。"""
+    return (f"C{c['id'][1:]} 不成立——数据实际：{'；'.join(c.get('actual') or [])}。二选一：",
+            "① 数据就是这样 → 改说明书（改粒度键 row.grain_fields / 改取值 / 改口径）或写进 conflicts，"
+            "并在那条信息的 evidence 里写上 " + c["id"],
+            "② 主张或 SQL 写错了 → 改了用 `--stage log` 重查，重查成立后在 evidence 里写「" + c["id"] + " 当时主张写错，Cxxx 重查成立」",
+            "没有下文的不成立检查，`--stage check` 会报缺口")
+
+
+def _result_files(paths) -> list:
+    files = []
+    for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
+        p = Path(p)
+        if not p.exists():
+            print(f"错误: 结果文件不存在 {p}", file=sys.stderr)
+            sys.exit(2)
+        files += sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".txt", ".result", ".csv")) if p.is_dir() else [p]
+    return files
+
+
 def stage_log_profile(args) -> None:
+    """把 profile/results/ 下的结果按语句编号记下：文件名里的编号（S001）对上画像脚本里的语句。"""
     dossier = _open(args)
     work = _work(args.asset_dir)
-    result = _read_text(args.result, args.result_file, "结果")
-    if not result.strip():
-        print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，"
-              "--result-file 带上这个目录", file=sys.stderr)
+    script = dossier.get("profile_script") or {}
+    if not script.get("statements"):
+        script = _write_profile(dossier, work, args.dialect, args.scope)
+    entries = []
+    if args.result.strip():
+        sid = (args.statement or "").strip().upper()
+        if sid not in {s["id"] for s in script["statements"]}:
+            print(f"错误: --statement 要写画像脚本里的语句编号（如 S001）", file=sys.stderr)
+            sys.exit(2)
+        entries.append(ovc.make_statement_result(sid, ovc.parse_result_text(args.result),
+                                                 next(s["fingerprint"] for s in script["statements"] if s["id"] == sid)))
+    else:
+        files = _result_files(args.result_file)
+        if not files:
+            print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 逐个执行 profile/ 下的文件，结果按编号存成 profile/results/S001.txt，"
+                  "--result-file 带上这个目录", file=sys.stderr)
+            sys.exit(2)
+        by_sid, unknown = ovc.match_result_files(files, script)
+        for f in unknown:
+            print(f"  [跳过] {f.name}：文件名里没有画像语句的编号（如 S001）", file=sys.stderr)
+        for s in script["statements"]:
+            if s["id"] not in by_sid:
+                continue
+            fp = ovc.parse_result_file(by_sid[s["id"]][-1])           # 同一个编号有几个文件：按文件名顺序取最后一个
+            try:
+                entries.append(ovc.make_statement_result(s["id"], fp, s["fingerprint"]))
+            except ovc.CheckError as e:
+                print(f"  [跳过] {by_sid[s['id']][-1].name}：{e}", file=sys.stderr)
+    if not entries:
+        print("错误: 没有可记的结果（results/ 下还没有文件，或文件名里没有语句编号）", file=sys.stderr)
         sys.exit(2)
-    sql = _read_text("", args.sql_file, "SQL") if args.sql_file else \
-        (work / "profile.sql").read_text(encoding="utf-8") if (work / "profile.sql").exists() else ""
-    try:
-        entry = ovc.make_profile(ovc.parse_result_text(result), sql, args.scope)
-    except ovc.CheckError as e:
-        print(f"错误: {e}", file=sys.stderr)
-        sys.exit(2)
-    ovc.append_log(work / "data_log.jsonl", entry)
+    for e in entries:
+        ovc.append_log(work / "data_log.jsonl", e)
     grain = _grain_ids(args, args.asset_dir)
     _judge(dossier, work, grain)
     de = dossier["data_evidence"]
     if not de.get("profile"):
         print("错误: 这一笔画像记录判不了：" + (de.get("errors") or [{}])[-1].get("error", ""), file=sys.stderr)
         sys.exit(2)
-    print(f"画像已记录：行数 {_n(de['rows'])}｜{de['profile']['columns_profiled']} 个列指标")
+    prof = de["profile"]
+    print(f"画像已记录：本次 {len(entries)} 条｜行数 {_n(de['rows'])}｜列指标 {prof['columns_profiled']}"
+          + (f"｜缺 {len(prof['missing'])} 个：{', '.join(prof['missing'][:10])}{'…' if len(prof['missing']) > 10 else ''}"
+             f"（结果被截断或格式不认：重跑缺指标所在的那条语句）" if prof["missing"] else "")
+          + f"｜语句 {prof['statements_done']}/{prof['statements_total']}")
+    for e in de.get("errors") or []:
+        if e["id"].startswith("S"):
+            print(f"  [要重跑] {e['id']}：{e['error']}", file=sys.stderr)
+    # 记下的结果可能撑起了后面的语句（第二轮、追查、标准检查）：按当前事实重新生成脚本
+    manual = _load_manual_if_any(args, args.asset_dir)
+    new_count = len(_write_profile(dossier, work, args.dialect, args.scope, manual)["statements"])
+    de = ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl"))    # 脚本变了（多了语句）：重判一次，进度才准
+    ov.save_data_evidence(dossier, work)
+    (work / "verification_report.md").write_text(ovc.render_verification_report(dossier, grain), encoding="utf-8")
+    pending = (de.get("profile") or {}).get("pending") or []
     print(f"检查报告: {work / 'verification_report.md'}")
-    _next(*_AFTER_DATA)
+    added = dossier["profile_script"]["statements"][len(script["statements"]):]
+    if added:
+        print(f"按已记的事实又出了 {len(added)} 条语句（{_format_list(s['id'] for s in added)}）：{work / 'profile'}")
+    _next(*_profile_next(work, pending, grain, de))
+
+
+def _load_manual_if_any(args, asset_dir) -> dict:
+    p = _manual_path(args, asset_dir)
+    try:
+        m = om.load_manual(p) if p.exists() else None
+    except json.JSONDecodeError:
+        return None
+    return m if isinstance(m, dict) else None
+
+
+def _profile_next(work: Path, pending: list, grain: list, de: dict) -> list:
+    """记完画像后下一步说什么：还有没跑的就接着跑；都跑完了就转去写说明书 / 标准检查 / 自己的检查。"""
+    if pending:
+        return [f"还没记结果的画像语句 {len(pending)} 条：用 dbkit 逐个执行 profile/ 下对应的文件（{_format_list(pending)}），"
+                f"结果按编号存成 profile/results/编号.txt，再 `--stage log-profile --result-file profile/results`",
+                "做多少记多少；不想跑的跳过，画像报告里会标出哪些没探到"]
+    return ["画像语句都记完了：读画像报告 profile_report.md（意外清单 / 留给你的问题），"
+            "写说明书：把 manual_skeleton.json 另存为 manual.json，按 `--stage schema` 填；写完 `--stage check`"]
+
+
+def _format_list(ids: list, limit: int = 12) -> str:
+    ids = list(ids)
+    return "、".join(ids[:limit]) + (f" … 共 {len(ids)} 条" if len(ids) > limit else "")
 
 
 def stage_log(args) -> None:
@@ -273,12 +357,12 @@ def stage_log(args) -> None:
     c = checks[-1]
     names = ", ".join(ov.find_column(dossier, i)["name"] for i in c["fields"] if ov.find_column(dossier, i))
     verdict = {True: "成立", False: "不成立", None: "只留证，不判" if not c["claim"] else "判不了"}[c["holds"]]
-    first = ", ".join(f"{k}={v}" for k, v in zip(c["columns"], c["rows"][0])) if c["rows"] else ""
+    actual = "；".join(c.get("actual") or [])
     print(f"已记录 {c['id']} {c['check_kind']}" + (f"（{names}）" if names else "")
-          + f" → {verdict}" + (f"（{first}）" if first else "") + (f"｜{c['note']}" if c.get("note") else ""))
+          + f" → {verdict}" + (f"（{actual}）" if actual else "") + (f"｜{c['note']}" if c.get("note") else ""))
     print(_grain_line(dossier, grain))
     print(f"检查报告: {work / 'verification_report.md'}")
-    _next(*_AFTER_DATA)
+    _next(*(_AFTER_DATA if c["holds"] is not False else _after_refuted(c, names)))
 
 
 def stage_report(args) -> None:
@@ -370,8 +454,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--claim", default="", help="log：一句能判真假的主张，如 \"key_cnt = row_cnt\"；不写只留证")
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
-    p.add_argument("--result", default="", help="log：查询结果文本（内联）")
-    p.add_argument("--result-file", action="append", help="log/log-profile：查询结果文本所在文件，可给多次，也可给目录（目录下 *.txt/*.result/*.csv 按文件名顺序读；表头一行+数据行；CSV/制表符/竖线/Markdown）")
+    p.add_argument("--result", default="", help="log / log-profile：查询结果文本（内联；log-profile 内联时要带 --statement）")
+    p.add_argument("--statement", default="", help="log-profile：内联结果对应的画像语句编号（如 S009）")
+    p.add_argument("--result-file", action="append", help="log：查询结果文本所在文件，可给多次；log-profile：结果目录 profile/results（按文件名里的语句编号认；表头一行+数据行；CSV/制表符/竖线/Markdown）")
     # manual
     p.add_argument("--manual", default="", help="check/render：说明书路径（默认 _internal/ontology/manual.json）")
     p.add_argument("--round", type=int, default=1, help="render：第几轮（写进抬头）")

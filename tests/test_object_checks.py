@@ -22,10 +22,10 @@ sys.path.insert(0, str(PROJECT_ROOT / "dws-asset-ontology" / "references"))
 import object_checks as oc  # noqa: E402
 import object_view as ov  # noqa: E402
 import ontology_checks as ovc  # noqa: E402  # 只在测试里对照，技能之间不 import
+sys.path.insert(0, str(PROJECT_ROOT / "tests" / "fixtures" / "ontology"))
+import _sync_shared  # noqa: E402
 
-SHARED = ["CheckError", "_FORBIDDEN", "ensure_readonly", "_split_row", "parse_result_text", "parse_result_file",
-          "_ALLOWED", "_BINOPS", "_CMPOPS", "_CLAIM_WORDS", "_Missing", "_num", "_cell", "_normalize_claim",
-          "compile_claim", "claim_names", "_Undecidable", "_eval", "evaluate_claim", "_now", "read_log", "append_log"]
+SHARED = _sync_shared.SHARED          # 与同步脚本同一份清单：改了资产级的同源定义，先跑 _sync_shared.py
 
 
 @pytest.fixture(scope="module")
@@ -55,6 +55,8 @@ class TestSharedWithTheAssetSkill:
         """两个技能独立安装、互不 import，主张的写法却只能有一套：同源区间逐字一致，改一处必须两边一起改。"""
         theirs, mine = _top_level_defs(ovc.__file__), _top_level_defs(oc.__file__)
         assert [mine[n] for n in SHARED] == [theirs[n] for n in SHARED]
+        assert _sync_shared.object_block(Path(oc.__file__).read_text(encoding="utf-8")) == _sync_shared.shared_block(theirs), \
+            "对象级的同源区间和资产级不一致：改了资产级就跑 python3 tests/fixtures/ontology/_sync_shared.py"
         assert "【与资产级同源】" in (PROJECT_ROOT / "dws-object-ontology" / "references" / "object_checks.py").read_text(encoding="utf-8")
 
     def test_claim_language_is_the_one_the_asset_skill_uses(self):

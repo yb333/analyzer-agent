@@ -189,7 +189,7 @@ def load_data_evidence(work_dir) -> dict:
     p = data_evidence_path(work_dir)
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
-    return {"checks": [], "profile": None, "rows": None, "fields": {}, "errors": []}
+    return {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "statements": {}, "errors": []}
 
 
 def save_data_evidence(dossier: dict, work_dir) -> Path:
@@ -219,6 +219,12 @@ def load_dossier(asset_dir, with_data: bool = True) -> dict:
     d = build_dossier(draft, asset_name=asset_dir.name)
     if with_data:
         d["data_evidence"] = load_data_evidence(work_dir_of(asset_dir))
+    script = work_dir_of(asset_dir) / "profile_script.json"          # 当前的画像脚本（语句、编号、指纹）
+    if script.exists():
+        try:
+            d["profile_script"] = json.loads(script.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            d["profile_script"] = None
     return d
 
 
