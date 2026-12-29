@@ -234,9 +234,12 @@ class TestDataHonesty:
 
     def test_status_follows_the_grain_check(self, dossier, manual, checked):
         assert om.check_manual(manual, dossier)["status"] == "draft"              # 没查数据
-        assert om.check_manual(manual, checked)["status"] == "verified"           # C001 恰好针对粒度键且成立：
+        m = reference_manual(checked, with_data=True)
+        assert om.check_manual(m, checked)["status"] == "verified"                # C001 恰好针对粒度键且成立，不成立的都有下文：
         #                                                                                   状态看检查记录，不看条目上写的是 static 还是 data
-        m = copy.deepcopy(manual)
+        m["metrics"]["measures"][0]["confirmation"] = "static"
+        assert om.check_manual(m, checked)["status"] == "verified"
+        assert om.check_manual(manual, checked)["status"] == "draft"              # 静态版没交代两笔不成立的检查：停在草稿
         m["row"]["grain_fields"] = [_fid(dossier, "cust_id")]                     # 换了粒度键：没有针对它的检查
         assert om.check_manual(m, checked)["status"] == "draft"
         refuted = _checked_refuted(ov.load_dossier(make_asset_dir(), with_data=False))
@@ -268,6 +271,36 @@ class TestDataHonesty:
         md2 = om.render_manual(m2, d2)
         assert om.check_manual(m2, d2)["status"] == "verified" and "成立（C001）" in md2 and "没有唯一键" not in md2
 
+    def test_a_refuted_check_needs_a_follow_up(self, checked):
+        """内网实测：agent 的主张和数据冲突，工具只说"不成立"，agent 就放着。现在没有下文 = 缺口，状态停在草稿。"""
+        m = reference_manual(checked, with_data=True)               # 参考说明书把 C004、C006 都引用了（矛盾 / 依据）：没有缺口
+        assert not _at(om.check_manual(m, checked), "gaps", "data_evidence")
+        m["conflicts"] = []                                          # 拿掉写进矛盾的那条，再去掉别处对 C004 的引用
+        p11 = next(g for g in m["catalog"]["groups"] if g["id"] == "P11")
+        p11["evidence"] = [e for e in p11["evidence"] if "C004" not in e]
+        m["metrics"]["rules"][0]["evidence"] = ["表达式原文"]
+        result = om.check_manual(m, checked)
+        gaps = _at(result, "gaps", "data_evidence")
+        assert len(gaps) == 1 and gaps[0].startswith("C004 不成立（数据实际：diff_cnt=303）还没有下文")
+        assert "改说明书" in gaps[0] and "重查" in gaps[0] and result["status"] == "draft"
+        p11["evidence"].append("C004 当时主张写错，C012 重查成立")   # 主张写错、重查后交代一句，也算下文
+        assert not _at(om.check_manual(m, checked), "gaps", "data_evidence")
+
+    def test_declared_enum_values_must_match_the_data(self, checked):
+        """说明书说枚举就这几个值，数据里却有别的：要么补上，要么写进矛盾——都不做是缺口。"""
+        m = reference_manual(checked, with_data=True)
+        fid = m["metrics"]["enums"][0]["field"]
+        m["metrics"]["enums"][0]["values"] = [{"value": "个人", "label": "个人"}]          # 数据里还有 企业
+        result = om.check_manual(m, checked)
+        gaps = _at(result, "gaps", "metrics.enums[0]")
+        assert len(gaps) == 1 and "['企业']" in gaps[0] and result["status"] == "draft"
+        m["conflicts"].append({"kind": "取值对不上", "text": "客户类型名称实际还有 企业", "fields": [fid], "evidence": ["C008"]})
+        assert not _at(om.check_manual(m, checked), "gaps", "metrics.enums[0]")
+        m["conflicts"][-1]["fields"] = []                                                 # 矛盾没点到这一列：不算交代
+        assert len(_at(om.check_manual(m, checked), "gaps", "metrics.enums[0]")) == 1
+        m2 = reference_manual(checked, with_data=True)              # 没探到实际取值的列不报（不知道就不断言）
+        assert not _at(om.check_manual(m2, checked), "gaps", "metrics.enums[2]")
+
     def test_conflicts_need_evidence_but_never_block(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["conflicts"] = [{"kind": "逻辑与数据不符", "text": "x", "fields": ["F001"], "evidence": ["C005"]},
@@ -285,7 +318,7 @@ class TestRemindersOnly:
         m["metrics"]["enums"][0]["values"].append({"value": "政府", "label": "政府"})
         note = _at(om.check_manual(m, dossier), "reminders", "metrics.enums[0]")[0]
         assert note.startswith("枚举取值 ['政府'] 在 cust_type_name 的表达式原文和记下的实际取值里都找不到——没有依据。"
-                               "查一次实际取值就能坐实（--stage log --kind 取值")
+                               "查一次实际取值就能坐实（画像的频次表")
         assert om.check_manual(manual, dossier)["reminders"] == []                 # 原来的取值都在表达式里
 
     def test_literal_matching_is_on_literals_not_substrings(self):

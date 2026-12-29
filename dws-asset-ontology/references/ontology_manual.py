@@ -236,6 +236,16 @@ def _literal_in(value: str, text: str) -> bool:
 # 提醒（不拦）
 # ═══════════════════════════════════════════════════════════════
 
+def _mentioned_in_conflicts(manual, fid: str, value: str) -> bool:
+    """这个取值有没有在针对这一列的矛盾里被点到（按整个词找，'C' 不算被 'CD' 点到）。"""
+    token = re.compile(r"(?<![\w.])" + re.escape(str(value)) + r"(?![\w.])")
+    for c in _items(manual, "conflicts"):
+        fields = [str(x or "").strip().upper() for x in (_list(c.get("fields")) if isinstance(c.get("fields"), list) else [])]
+        if fid in fields and token.search(str(c.get("text") or "")):
+            return True
+    return False
+
+
 def check_manual(manual, dossier: dict) -> dict:
     """对说明书做一遍检查，返回 {gaps, reminders, status, grain}。
 
@@ -391,14 +401,19 @@ def check_manual(manual, dossier: dict) -> dict:
             c in cmap and cmap[c].get("holds") in (True, False) for c in cited_ids(_strs(e.get("evidence"))))
         if not values:
             remind(w + ".values", "枚举取值是空的")
-        elif fid and not data_backed:
-            logic, actual = _logic_texts(dossier, [fid]), set(map(str, actual_values(dossier, fid)))
-            lost = [str((v or {}).get("value")) for v in values if isinstance(v, dict)
-                    and not _literal_in(str((v or {}).get("value")), logic)
-                    and str((v or {}).get("value")) not in actual]
-            if lost:
-                remind(w, f"枚举取值 {lost} 在 {by[fid]['name']} 的表达式原文和记下的实际取值里都找不到——没有依据。"
-                          "查一次实际取值就能坐实（--stage log --kind 取值 --claim \"v in (…)\"），或删掉没有依据的取值")
+        else:
+            logic, actual = _logic_texts(dossier, [fid]), [str(v) for v in actual_values(dossier, fid)]
+            declared = [str((v or {}).get("value")) for v in values if isinstance(v, dict)]
+            if fid and not data_backed:
+                lost = [v for v in declared if not _literal_in(v, logic) and v not in actual]
+                if lost:
+                    remind(w, f"枚举取值 {lost} 在 {by[fid]['name']} 的表达式原文和记下的实际取值里都找不到——没有依据。"
+                              "查一次实际取值就能坐实（画像的频次表，或 --stage log --kind 取值 --claim \"v in (…)\"），或删掉没有依据的取值")
+            if fid and actual:                                   # 探到了实际取值：数据里多出来的值要么补上、要么写进矛盾
+                extra = [v for v in actual if v not in declared and not _mentioned_in_conflicts(manual, fid, v)]
+                if extra:
+                    gap(w, f"枚举取值与数据不一致：{by[fid]['name']} 在数据里还有 {extra}，没写进 values，也没写进 conflicts"
+                           "——补上取值和含义（画像报告里有各值的行数），或把问题写进 conflicts")
         if not _strs(e.get("evidence")):
             no_evidence.append(str(e.get("name") or w))
         support(e, w)
@@ -422,6 +437,18 @@ def check_manual(manual, dossier: dict) -> dict:
     if no_evidence:
         remind("evidence", f"有 {len(no_evidence)} 条信息没写依据：{'、'.join(no_evidence[:12])}"
               + ("…" if len(no_evidence) > 12 else ""))
+
+    # ── 不成立的检查要有下文：主张和数据冲突，要么改说明书，要么写进矛盾——都要在依据里引用它 ──
+    cited_everywhere = set(cited_ids(json.dumps(manual, ensure_ascii=False)))
+    for c in cmap.values():
+        actual = "；".join(c.get("actual") or [])
+        if c.get("holds") is False and c["id"] not in cited_everywhere:
+            gap("data_evidence", f"{c['id']} 不成立（数据实际：{actual or '见检查报告'}）还没有下文：数据就是这样 → 改说明书或写进 "
+                                 f"conflicts，并在依据里引用 {c['id']}；主张或 SQL 写错了 → 改了重查，重查后在依据里写"
+                                 f"「{c['id']} 当时主张写错，Cxxx 重查成立」")
+        elif c.get("holds") is None and c.get("claim") and c["id"] not in cited_everywhere:
+            remind("data_evidence", f"{c['id']} 判不了（{c.get('note') or '见检查报告'}）——主张或 SQL 有问题就改了重查，"
+                                    f"重查后在依据里写「{c['id']} 当时写错，Cxxx 重查成立」")
 
     gs = grain_status(dossier, grain)
     if _obj(manual.get("row")).get("unique_key") is False:       # 声明没有唯一键：也要用数据证明，证明的是"确实重复"

@@ -385,10 +385,12 @@ class TestRemindersDoNotBlock:
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
         r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path)
         assert "→ 不成立（key_cnt=400, row_cnt=402）" in r.stdout and "粒度键（cust_id, data_date）：不成立（C001）" in r.stdout
+        assert "C001 不成立——数据实际：key_cnt=400, row_cnt=402。二选一" in r.stdout and "① 数据就是这样" in r.stdout
         r = _ont(asset_dir, "--stage", "check")
-        assert r.returncode == 0 and "粒度键被数据否证：回头改 row.grain_fields" in r.stdout and "状态: draft" in r.stdout
+        assert r.returncode == 0 and "C001 不成立（数据实际：key_cnt=400, row_cnt=402）还没有下文" in r.stdout
+        assert "粒度键被数据否证：回头改 row.grain_fields" in r.stdout and "状态: draft" in r.stdout
         assert _ont(asset_dir, "--stage", "render").returncode == 0
-        assert "> 状态：**草稿**（粒度键被数据否证）" in _read(_manual(out))
+        assert "> 状态：**草稿**（1 处缺口；粒度键已被检查但未成立）" in _read(_manual(out))   # 缺口 = C001 没有下文
 
     def test_skeleton_renders_with_all_columns_listed_as_gap(self, fresh):
         out, asset_dir = fresh

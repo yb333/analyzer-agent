@@ -389,7 +389,9 @@ def stage_check(args) -> None:
     print(f"状态: {result['status']}" + ("（没有缺口，粒度键已被一笔成立的检查验证）" if result["status"] == "verified"
                                    else f"（缺口 {len(result['gaps'])} 条；{_grain_line(dossier, [i for i in (manual.get('row') or {}).get('grain_fields') or []])[len('粒度键') + 3:]}）"))
     if result["gaps"]:
-        _next("按上面的「缺口」改 manual.json，再 `--stage check`")
+        _next(*([] if result["grain"]["holds"] is not False else
+               ["粒度键被数据否证：回头改 row.grain_fields（或声明 row.unique_key=false），或把矛盾写进 conflicts，并在依据里引用那笔检查"])
+             + ["按上面的「缺口」改 manual.json，再 `--stage check`"])
     elif result["grain"]["holds"] is False:
         _next("粒度键被数据否证：回头改 row.grain_fields，或把矛盾写进 conflicts", "改完 `--stage check`")
     elif result["status"] != "verified":
