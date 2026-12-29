@@ -51,39 +51,46 @@
 
 # 怎么记一笔数据检查
 
-查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
-（表头一行 + 数据行；CSV、制表符、竖线、Markdown 表格都认；dbkit 输出末尾的 `_N rows in … ms_` 脚注、BOM、
-表格边框会自动丢掉），然后记一笔：
+查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；**结果选 JSON 输出，原样存成文件**（dbkit 返回的
+{ok, data, columns, count} 整个存下来，一个文件一条语句的结果），然后记一笔：
 
-    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.txt
+    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.json
 
-- `--kind` 随手填一个词（唯一性 / 非空 / 取值 / 重算 / 分布…），只用于展示
+**先试算，再落账**（结果已经在本地，不用再扫库）：加 `--try` 只算不记，工具当场告诉你 成立 / 不成立 / 判不了、数据实际是什么、
+每列的实测摘要；看完再决定怎么写。不成立时：恒等式 → 落账并写进矛盾；探索性的猜测 → 改成阈值写法或去掉主张，再落账。
+
+两种记录，别混着写：
+    恒等式断言   验证一个恒等式——唯一性、两列一致、按定义重算：写成精确的等式或取值名单
+                key_cnt = row_cnt      diff_cnt = 0      a_name = b_name      v in ('个人', '企业')
+    实测 + 阈值  探索事实——取值有哪些、几种组合、分布：写合理范围，不猜精确值
+                distinct(v) <= 10      max(share) < 0.9      null_rate < 0.05      all(n > 0)
+
+- `--kind` 随手填一个词（唯一性 / 一致性 / 重算 / 取值 / 分布…），只用于展示
 - `--fields` 这次检查涉及哪些列（编号或列名，可省）
 - `--claim` 一句能判真假的主张：不写函数就是工具按结果逐行算、全部为真才算「成立」；不写就只留证、不判
 - 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in、is null / is not null 都认
+- 结果是多行也不用改成一行：按列汇总再比写 `max(n) < 100`、`sum(diff_cnt) = 0`、`count(v) = 4`、`distinct(v) = 3`、
+  `count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
 - 某一行的值是空：这一行算不出真假，不判违规，工具会数清有几行没参与（想连空值一起判就写 `v is null or …`）
-- 结果是多行也不用改成一行：按列汇总再比写 `max(orphan_rate) < 0.01`、`sum(diff_cnt) = 0`、`count(v) = 4`、
-  `distinct(v) = 3`、`count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
-- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」并说清原因
-- **不成立不是结论，是待办**：工具会把数据实际是什么摆出来（实际值、不满足的行）。二选一：数据就是这样 → 改说明书或写进
-  conflicts，并在依据里引用这笔的编号；主张或 SQL 写错了 → 改了重查，重查后在依据里写「C003 当时主张写错，C004 重查成立」。
-  没有下文的不成立检查，`--stage check` 报缺口
-- 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `C003`，成立或不成立都算）
+- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空、列名对不上、dbkit 报错、结果被截断（count 比返回的行数多）
+  都会记「判不了」并说清原因——截断的缩小范围重跑
+- **不成立不是结论，是待办**：工具会把数据实际是什么摆出来。恒等式不成立 → 改说明书或写进 conflicts，并在依据里引用这笔的编号；
+  SQL 写错了 → 改了重查，重查后在依据里写「C003 当时写错，C004 重查成立」。没有下文的不成立检查，`--stage check` 报缺口
 
 常见写法：
     唯一性        SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM t)) AS key_cnt,
                         (SELECT COUNT(*) FROM t) AS row_cnt            -- 两个数分别从原表算，别在同一个子查询里数两遍
-                  --claim "key_cnt = row_cnt"
+                  --claim "key_cnt = row_cnt"                        -- 恒等式
+    一致性        SELECT SUM(CASE WHEN a.x <> b.y THEN 1 ELSE 0 END) AS diff_cnt FROM t a JOIN u b ON a.k = b.k
+                  --claim "diff_cnt = 0"                             -- 恒等式
     非空          SELECT SUM(CASE WHEN col IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM t
-                  --claim "null_cnt = 0"
+                  --claim "null_cnt = 0"                             -- 恒等式
     判空          SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col        -- 分组结果里有一组是空值：明写它该不该在
                   --claim "v is null or v in ('个人', '企业')"
-    实际取值      SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col      -- 多行结果：每个取值都要在名单里
-                  --claim "v in ('个人', '企业')"
-    多行再汇总    SELECT stage_code, COUNT(*) AS n FROM t GROUP BY stage_code   -- 按列汇总：最多的一组不超过 60%
-                  --claim "max(n) / sum(n) < 0.6"
+    取值          SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col        -- 探索：写阈值，不猜名单
+                  --claim "distinct(v) <= 10 and max(n) / sum(n) < 0.9"
+    分布          SELECT stage_code, COUNT(*) AS n FROM t GROUP BY stage_code
+                  --claim "max(n) / sum(n) < 0.6"                      -- 阈值：最大的一组不超过 60%
     按定义重算    SELECT SUM(CASE WHEN ABS(a - (b + c)) > 0.01 THEN 1 ELSE 0 END) AS diff_cnt FROM t
-                  --claim "diff_cnt = 0"
-    引用完整性    SELECT COUNT(*) AS orphan_cnt FROM t LEFT JOIN dim d ON t.k = d.k WHERE d.k IS NULL
-                  --claim "orphan_cnt = 0"
+                  --claim "diff_cnt = 0"                             -- 恒等式
 

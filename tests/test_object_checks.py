@@ -173,7 +173,8 @@ class TestReportAndCited:
               "errors": [{"id": "O003", "error": "主张写法认不出"}]}
         text = oc.render_verification_report(ev, "机会点")
         for must in ("# 数据检查报告：机会点", "检查 2 笔：成立 1｜不成立 0", "| A | opp_id | 180 | 92 | 0 |",
-                     "| O001 | 引用完整性 | A、B | 能关联吗 | orphan_cnt = 0 | 成立 |", "| O002 | 基数 |  | 平均几个 |  | 只留证，不判 |",
+                     "| O001 | 引用完整性 | A、B | 能关联吗 | 恒等式 `orphan_cnt = 0` | 成立 |",
+                     "| O002 | 基数 |  | 平均几个 |  `` | 只留证，不判 |",
                      "## 判不了的记录", "- O003：主张写法认不出"):
             assert must in text, must
         empty = oc.render_verification_report({"checks": [], "profile": None, "errors": []})

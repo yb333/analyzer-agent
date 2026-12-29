@@ -40,7 +40,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_manual as om  # noqa: E402
 import ontology_view as ov  # noqa: E402
 from _reference_manual import reference_manual  # noqa: E402
-from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, run_sql_text, to_csv  # noqa: E402
+from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, run_sql_text, to_json  # noqa: E402
 
 ASSET_DIRNAME = "DWB_CUST_ASSET_D"
 
@@ -65,31 +65,40 @@ def build_dossier(asset_dir: Path) -> dict:
     return ov.load_dossier(asset_dir)
 
 
-def run_profile(dossier: dict, con, max_rounds: int = 6, manual: dict = None) -> list:
-    """像模型一样跑画像：逐条执行画像脚本里的语句，结果经 CSV 文本再解析（和内网走的路一样），按语句编号记下。
+def run_profile(dossier: dict, con, max_rounds: int = 6, manual: dict = None, asks: list = None) -> list:
+    """像模型一样跑画像：逐条执行画像脚本里的语句，结果经 dbkit 式 JSON 再解析（和内网走的路一样），按语句编号记下。
 
-    记下后工具可能按事实又出下一批语句（第二轮、追查）：循环到没有新语句为止。返回全部记录条目；数据证据随之回填
-    （dossier["profile_script"] 挂上当前脚本）。
+    记下后工具可能按事实又出下一批语句：循环到没有新语句为止；然后把模型读到报告后问的（asks，第二档）也跑掉。返回全部记录条目；
+    数据证据随之回填（dossier["profile_script"] 挂上当前脚本）。
     """
     entries, seen = [], set()
-    for _ in range(max_rounds):
-        script = ovc.build_profile_script(dossier, manual=manual)
-        dossier["profile_script"] = script
-        fresh = [s for s in script["statements"] if s["id"] not in seen]
-        if not fresh:
-            return entries
-        for s in fresh:
-            seen.add(s["id"])
-            text = to_csv(run_sql(con, s["sql"]))
-            entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(text), s["fingerprint"]))
-        ovc.judge(dossier, entries)
-    raise AssertionError("画像语句一直出不完")
+
+    def drain():
+        for _ in range(max_rounds):
+            script = ovc.build_profile_script(dossier, manual=manual)
+            dossier["profile_script"] = script
+            fresh = [s for s in script["statements"] if s["id"] not in seen]
+            if not fresh:
+                return
+            for s in fresh:
+                seen.add(s["id"])
+                text = to_json(run_sql(con, s["sql"]))          # dbkit 的 JSON 原样存盘
+                entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(text), s["fingerprint"]))
+            ovc.judge(dossier, entries)
+        raise AssertionError("画像语句一直出不完")
+
+    drain()
+    if asks:                                                   # 读报告时问到的问题：--stage ask --null-of cert_no
+        dossier["asks"] = [ovc.normalize_ask(dossier, k, [x]) for k, x in asks]
+        drain()
+    return entries
 
 
 def log_all_checks(dossier: dict, con, manual: dict = None) -> list:
     """像模型一样：写好说明书（默认用参考说明书的静态版，粒度键已声明）→ 跑画像并记账（工具按声明起草的粒度键标准检查
     也在里面）→ 把自己的检查逐笔记账；返回记录条目列表（数据证据随之回填）。"""
-    entries = run_profile(dossier, con, manual=manual if manual is not None else reference_manual(dossier))
+    entries = run_profile(dossier, con, manual=manual if manual is not None else reference_manual(dossier),
+                          asks=[("null_of", "cert_no")])      # 报告问"cert_no 的空值率 50%，跟着谁走？"——模型问了一句
     for c in MODEL_CHECKS:
         entries.append(ovc.make_check(dossier, c["purpose"], c["sql"], [run_sql(con, c["sql"])],
                                       fields=c["fields"], kind=c["kind"], claim=c["claim"]))

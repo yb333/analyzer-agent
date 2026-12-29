@@ -41,7 +41,7 @@ sys.path.insert(0, str(ONT_FIX))
 import ontology_checks as ovc  # noqa: E402
 import ontology_view as ov  # noqa: E402
 from _reference_manual import reference_manual  # noqa: E402
-from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, run_sql_text, to_csv  # noqa: E402
+from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, run_sql_text, to_json  # noqa: E402
 
 T = "dws.dwb_cust_asset_d"
 
@@ -128,8 +128,8 @@ def _log(asset_dir, con, check, tmp, claim=None, fields=None, kind=None, purpose
     """像模型一样记一笔检查：SQL 在假库上执行，结果写成文本文件，走 --stage log。"""
     sql = sql or check["sql"]
     table = table if table is not None else run_sql(con, sql)
-    res = tmp / f"result_{abs(hash(sql)) % 100000}.txt"
-    res.write_text(to_csv(table), encoding="utf-8")
+    res = tmp / f"result_{abs(hash(sql)) % 100000}.json"
+    res.write_text(to_json(table), encoding="utf-8")                  # dbkit 的 JSON 原样存盘
     args = ["--stage", "log", "--purpose", purpose or check["purpose"], "--sql", sql, "--result-file", str(res)]
     for flag, value in (("--kind", kind or check.get("kind", "")), ("--claim", claim or check.get("claim", "")),
                         ("--fields", ",".join(fields if fields is not None else check.get("fields", [])))):
@@ -138,28 +138,34 @@ def _log(asset_dir, con, check, tmp, claim=None, fields=None, kind=None, purpose
     return _ont(asset_dir, *args)
 
 
-def _run_profile(asset_dir, con, work, tmp):
-    """像模型一样跑画像：profile/ 下每条语句一个文件，逐个在假库上执行，结果按编号存进 profile/results/，再 log-profile。
-    记下后工具可能按事实又出下一批语句：循环到没有待跑的为止。"""
-    for _ in range(6):
-        files = sorted((work / "profile").glob("*.sql"))
-        for f in files:
-            sid = re.search(r"(S\d{3})", f.name).group(1)
-            res = work / "profile" / "results" / f"{sid}.txt"
-            if not res.exists():
-                res.write_text(to_csv(run_sql(con, f.read_text(encoding="utf-8"))), encoding="utf-8")
-        before = len(files)
-        r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results"))
-        assert r.returncode == 0, r.stderr + r.stdout
-        if len(list((work / "profile").glob("*.sql"))) == before and "还没记结果的画像语句" not in r.stdout:
-            return r
-    raise AssertionError("画像语句一直出不完")
+def _run_profile(asset_dir, con, work, tmp, asks=()):
+    """像模型一样跑画像：profile/ 下每条语句一个文件，逐个在假库上执行（dbkit 替身，JSON），结果按编号存进 profile/results/，
+    再 log-profile。记下后工具会按事实出下一批语句：循环到没有待跑的为止；然后像读到报告的问题那样用 --stage ask 问几句，再跑完。"""
+    for ask in (None, *asks):
+        if ask:
+            r = _ont(asset_dir, "--stage", "ask", *ask)
+            assert r.returncode == 0 and "已出题" in r.stdout, r.stderr + r.stdout
+        for _ in range(6):
+            files = sorted((work / "profile").glob("*.sql"))
+            for f in files:
+                sid = re.search(r"(S\d{3})", f.name).group(1)
+                res = work / "profile" / "results" / f"{sid}.json"
+                if not res.exists():
+                    res.write_text(to_json(run_sql(con, f.read_text(encoding="utf-8"))), encoding="utf-8")
+            before = len(files)
+            r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results"))
+            assert r.returncode == 0, r.stderr + r.stdout
+            if len(list((work / "profile").glob("*.sql"))) == before and "还没记结果的画像语句" not in r.stdout:
+                break
+        else:
+            raise AssertionError("画像语句一直出不完")
+    return r
 
 
 def _run_investigation(out, con, tmp):
     """模型的调查：先跑画像并记账，再按自己的疑问逐条检查（带主张）并记账。"""
     asset_dir, work = _asset_dir(out), _work(out)
-    _run_profile(asset_dir, con, work, tmp)
+    _run_profile(asset_dir, con, work, tmp, asks=[("--null-of", "cert_no")])     # 报告问"cert_no 的空值跟着谁走"——模型问了一句
     for c in MODEL_CHECKS:
         r = _log(asset_dir, con, c, tmp)
         assert r.returncode == 0, r.stderr + r.stdout
@@ -286,7 +292,7 @@ class TestFullFlow:
         assert draft.read_bytes() == before
         de = json.loads(_read(_work(out) / "data_evidence.json"))
         assert de["rows"] == 400 and len(de["checks"]) == 11 and de["checks"][3]["holds"] is False
-        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 55   # 44 条画像语句（含标准检查）+ 11 笔模型检查
+        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 34   # 23 条画像语句（含标准检查 1、按需出题 2）+ 11 笔模型检查
         assert _read(_work(out) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
 
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir), with_data=True))
@@ -341,6 +347,71 @@ class TestFullFlow:
         assert not (_work(out) / "data_log.jsonl").exists() is False            # 不合约的记录不落盘
         assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 1
 
+    def test_try_evaluates_without_recording(self, fresh, con, tmp_path):
+        """试算：结果在本地，当场算——不落账、不占编号；恒等式和阈值两条路给不同的下一步。"""
+        out, asset_dir = fresh
+        assert _ont(asset_dir).returncode == 0
+
+        def try_(check, claim, text=None):
+            res = tmp_path / f"{abs(hash(claim)) % 1000}.json"
+            res.write_text(text if text is not None else to_json(run_sql(con, check["sql"])), encoding="utf-8")
+            return _ont(asset_dir, "--stage", "log", "--try", "--kind", check.get("kind", ""), "--claim", claim,
+                        "--purpose", "试", "--sql", check["sql"], "--result-file", str(res))
+
+        r = try_(MODEL_CHECKS[0], "key_cnt = row_cnt")
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "试算（不落账）：成立｜恒等式" in r.stdout and "数据实际：key_cnt=400, row_cnt=400" in r.stdout
+        assert "实测摘要：" in r.stdout and "- 行数 1" in r.stdout and "key_cnt：最小 400｜最大 400" in r.stdout
+        assert "照这个写法落账" in r.stdout
+        r = try_(MODEL_CHECKS[2], "distinct(v) <= 2")                       # 探索性的猜测：阈值不成立
+        assert "试算（不落账）：不成立｜阈值" in r.stdout and "distinct(v) 实际 4" in r.stdout and "改阈值" in r.stdout
+        r = try_(MODEL_CHECKS[3], "diff_cnt = 0")                           # 恒等式不成立：真发现
+        assert "不成立｜恒等式" in r.stdout and "恒等式不成立是真发现" in r.stdout
+        r = try_(MODEL_CHECKS[2], "")                                      # 不写主张：只给实测摘要和写法建议
+        assert "试算（不落账）：只留证，不判" in r.stdout and "v：A 1（25%）、B 1（25%）" in r.stdout and "n：最小 93｜最大 109" in r.stdout
+        assert not (_work(out) / "data_log.jsonl").exists()                 # 一笔都没记
+        r = try_(MODEL_CHECKS[0], "key_cnt = row_cnt", '{"ok": false, "error": "boom"}')
+        assert r.returncode == 2 and "dbkit 报错：boom" in r.stderr
+        r = try_(MODEL_CHECKS[0], "key_cnt = row_cnt", '{"ok": true, "data": [{"n": 1}], "columns": ["n"], "count": 5}')
+        assert r.returncode == 2 and "截断" in r.stderr
+        r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path)                # 落账走 JSON 也一样
+        assert r.returncode == 0 and "已记录 C001 唯一性" in r.stdout
+
+    def test_ask_generates_statements_on_demand(self, fresh, con, tmp_path):
+        """第二档按问题出题：条件非空、两列对应——问到了才出语句，执行后报告里多出对应的小节。"""
+        out, asset_dir = fresh
+        assert _ont(asset_dir).returncode == 0
+        _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
+        work = _work(out)
+        _run_profile(asset_dir, con, work, tmp_path)
+        before = len(list((work / "profile").glob("*.sql")))
+        r = _ont(asset_dir, "--stage", "ask", "--null-of", "cert_no")
+        assert r.returncode == 0 and "已出题（第二档）" in r.stdout and "条件非空：cert_no 的空值跟着谁走" in r.stdout, r.stdout
+        new = [f for f in (work / "profile").glob("*.sql") if re.search(r"nullby", f.read_text(encoding="utf-8") + f.name)]
+        assert 0 < len(new) <= 2 and len(list((work / "profile").glob("*.sql"))) == before + len(new)
+        for f in new:
+            sid = re.search(r"(S\d{3})", f.name).group(1)
+            (work / "profile" / "results" / f"{sid}.json").write_text(to_json(run_sql(con, f.read_text(encoding="utf-8"))), encoding="utf-8")
+        r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results"))
+        assert r.returncode == 0, r.stderr + r.stdout
+        report = _read(work / "profile_report.md")
+        assert "### 条件非空（按需出题的结果）" in report and "cert_no 跟着 cust_type 走：=P 时 0% 为空（201 行）；=C 时 100% 为空（199 行）" in report
+        assert "cert_no 的空值跟着 cust_type 走" in report and "--null-of cert_no" not in report     # 问过了就不再问
+        r = _ont(asset_dir, "--stage", "ask", "--null-of", "cert_no")
+        assert "问过了" in r.stdout and len(list((work / "profile").glob("*.sql"))) == before + len(new)
+        r = _ont(asset_dir, "--stage", "ask", "--null-of", "cust_name")
+        assert r.returncode == 2 and "不是时有时无的列" in r.stderr
+        r = _ont(asset_dir, "--stage", "ask", "--pair", "cust_lvl")
+        assert r.returncode == 2 and "要给两列" in r.stderr
+        r = _ont(asset_dir, "--stage", "ask", "--pair", "cust_lvl,cust_type_name")
+        pair = [f for f in (work / "profile").glob("*.sql") if "pair" in f.name]
+        assert r.returncode == 0 and len(pair) == 1
+        sid = re.search(r"(S\d{3})", pair[0].name).group(1)
+        (work / "profile" / "results" / f"{sid}.json").write_text(to_json(run_sql(con, pair[0].read_text(encoding="utf-8"))), encoding="utf-8")
+        assert _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results")).returncode == 0
+        assert "cust_lvl → cust_type_name（不是一对一）" in _read(work / "profile_report.md")
+        assert json.loads(_read(work / "asks.json")) == [{"kind": "null_of", "fields": ["F006"]}, {"kind": "pair", "fields": ["F119", "F005"]}]
+
     def test_report_without_any_record(self, fresh):
         _, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
@@ -386,7 +457,7 @@ class TestRemindersDoNotBlock:
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
         r = _log(asset_dir, con, MODEL_CHECKS[0], tmp_path)
         assert "→ 不成立（key_cnt=400, row_cnt=402）" in r.stdout and "粒度键（cust_id, data_date）：不成立（C001）" in r.stdout
-        assert "C001 不成立——数据实际：key_cnt=400, row_cnt=402。二选一" in r.stdout and "① 数据就是这样" in r.stdout
+        assert "C001 不成立（恒等式）——数据实际：key_cnt=400, row_cnt=402。恒等式不成立是真发现" in r.stdout and "① 数据就是这样" in r.stdout
         r = _ont(asset_dir, "--stage", "check")
         assert r.returncode == 0 and "C001 不成立（数据实际：key_cnt=400, row_cnt=402）还没有下文" in r.stdout
         assert "粒度键被数据否证：回头改 row.grain_fields" in r.stdout and "状态: draft" in r.stdout

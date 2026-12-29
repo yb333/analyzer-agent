@@ -121,11 +121,50 @@ def _records(text: str, d: str) -> list:
     return recs
 
 
+def _json_tables(text: str) -> list:
+    """dbkit 的 JSON 结果 → [{columns, rows}]（可能带 error / truncated）。不是 JSON 就返回 []，让文本解析接手。
+
+    认两种形状：{ok, data: [{列: 值}, …], columns: [列名, …]}（dbkit 的外壳；columns 定列序，没有就用第一行的键）；
+    [{列: 值}, …]（没有外壳）。ok=false 记成 error；count 比 data 的行数多 = 结果被截断，记成 truncated——
+    宁可让人缩小范围重跑，也不拿半截结果当证据。
+    """
+    s = str(text or "").strip().lstrip("\ufeff")
+    if not s or s[0] not in "{[":
+        return []
+    try:
+        doc = json.loads(s)
+    except ValueError:
+        return []
+    wrapped = isinstance(doc, dict)
+    if wrapped and (doc.get("ok") is False or not isinstance(doc.get("data"), list)):
+        if doc.get("ok") is False:
+            msg = doc.get("error") or doc.get("message") or doc.get("msg") or "dbkit 返回 ok=false"
+            return [{"columns": [], "rows": [], "error": str(msg)}]
+        return []
+    data = doc["data"] if wrapped else doc
+    rows_in = [r for r in data if isinstance(r, dict)]
+    columns = [str(c) for c in doc.get("columns") or []] if wrapped and isinstance(doc.get("columns"), list) else []
+    for r in rows_in:                                   # 没给 columns：按各行出现的键补齐，先出现的在前
+        for k in r:
+            if k not in columns:
+                columns.append(str(k))
+    table = {"columns": columns, "rows": [[r.get(c) for c in columns] for r in rows_in]}
+    count = doc.get("count") if wrapped else None
+    if isinstance(count, int) and not isinstance(count, bool) and count > len(rows_in):
+        table["truncated"] = count
+    return [table]
+
+
 def parse_result_text(text: str) -> list:
-    """结果文本 → [{columns, rows}]。表头一行 + 数据行；CSV / 制表符 / 竖线 / Markdown 表格；空行分表。
+    """结果 → [{columns, rows}]。先认 JSON（dbkit 的 {ok, data, columns} 或对象数组——稳定、带类型、不怕多行文本）；
+    认不出再按文本解析：表头一行 + 数据行；CSV / 制表符 / 竖线 / Markdown 表格；空行分表。
 
     自动丢掉的：BOM、库客户端的脚注与状态行、表格边框行——它们不会被当成一张表或一行数据。
+    JSON 结果可能带两个标记：error（dbkit 报了 ok=false）、truncated（count 比返回的行数多——结果被截断）。
     """
+    tables = _json_tables(text)
+    if tables:
+        return tables
     d = _detect_delimiter(text)
     tables, block = [], []
     for rec in _records(text, d):
@@ -190,9 +229,11 @@ def _num(v):
 
 
 def _cell(v):
-    """结果单元 → 数或字符串；空与 NULL 类写法 → None。"""
-    if v is None:
-        return None
+    """结果单元 → 数 / 布尔 / 字符串；空与 NULL 类写法 → None。JSON 来的值带着类型，原样用；文本来的从字符串认。"""
+    if v is None or isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v
     s = str(v).strip()
     if s == "" or s.upper() in ("NULL", "\\N", "N/A"):
         return None
@@ -247,7 +288,16 @@ def _normalize_claim(text: str) -> str:
                 out[atom:] = ["not_null" if m.group(1) else "is_null", "(", operand, ")"]
                 i += 2 + m.end()
                 continue
-        if _is_word(ch) and not (out and _is_word(out[-1])):
+        if _is_word(ch) and not (out and _is_word(out[-1])):      # 一个词开始了
+            j = i
+            while j < n and _is_word(text[j]):
+                j += 1
+            word = text[i:j].lower()
+            if word in ("true", "false"):                 # SQL / JSON 习惯的布尔写法
+                out.append(word.capitalize())
+                atom = len(out) - 1
+                i = j
+                continue
             atom = len(out)                             # 新的操作数从这里开始
         out.append(ch)
         i += 1
@@ -408,6 +458,156 @@ def evaluate_claim(claim: str, table: dict):
         return None
 
 
+def _fmt_val(v) -> str:
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def _n2(v) -> str:
+    if v is None:
+        return "—"
+    if isinstance(v, float):
+        if v.is_integer():
+            return str(int(v))
+        return f"{v:,.2f}".rstrip("0").rstrip(".") if abs(v) < 1e15 else f"{v:.3g}"
+    return f"{v:,}" if isinstance(v, int) else str(v)
+
+
+def _unparse(node) -> str:
+    return ast.unparse(node) if hasattr(ast, "unparse") else "?"
+
+
+def _counterexamples(node, false_envs: list, envs: list, cols: list) -> list:
+    """不满足的依据：按行判的给不满足的行（最多 3 行）；带汇总函数的给各操作数的实际值。"""
+    agg = any(isinstance(n, ast.Call) and _fn_name(n) in _AGG_FNS for n in ast.walk(node))
+    lines = []
+    if agg:
+        env = false_envs[0]
+        for cmp in (n for n in ast.walk(node) if isinstance(n, ast.Compare)):
+            for operand in [cmp.left, *cmp.comparators]:
+                if isinstance(operand, ast.Constant):
+                    continue
+                try:
+                    v = _eval(operand, env, envs)
+                except (_Undecidable, _UnknownName, TypeError, ZeroDivisionError):
+                    continue
+                text = f"{_unparse(operand)} 实际 {_fmt_val(v)}"
+                if text not in lines:
+                    lines.append(text)
+            if len(lines) >= 6:
+                break
+        return lines[:6]
+    for env in false_envs[:3]:
+        lines.append(", ".join(f"{c}={_fmt_val(env[c])}" for c in cols if env.get(c) is not None) or "（这一行的值都是空）")
+    if len(false_envs) > 3:
+        lines.append(f"…共 {len(false_envs)} 行不满足")
+    return lines
+
+
+def explain_claim(claim: str, table: dict) -> dict:
+    """一笔检查的结论说清楚：holds（成立 / 不成立 / 判不了）、note（一句话原因）、actual（数据实际是什么）、
+    skipped（值为空、没参与判断的行数）。
+
+    某一行用到的值是空：算不出真假，不判违规（和 SQL 的习惯一样），但这里会数清楚有几行没参与；
+    所有行都没参与才算「判不了」。想连空值一起判，主张里写 列 is null / 列 is not null。
+    """
+    node = compile_claim(claim)
+    rows = (table or {}).get("rows") or []
+    cols = [str(c).strip().lower() for c in (table or {}).get("columns") or []]
+    out = {"holds": None, "note": "", "actual": [], "skipped": 0, "claim_type": claim_type(claim)}
+    if node is None:
+        out["note"] = "只留证，不判"
+        return out
+    if not rows:
+        out["note"] = "结果为空，判不了"
+        return out
+    envs = [{c: _cell(v) for c, v in zip(cols, r)} for r in rows]
+    judged, skipped, false_envs = 0, 0, []
+    try:
+        for env in envs:
+            try:
+                res = _eval(node, env, envs)
+            except _Undecidable:
+                skipped += 1
+                continue
+            if res is None:
+                out["note"] = "汇总里一行都没参与（用到的列全是空值），判不了"
+                return out
+            if res is not True:
+                false_envs.append(env)
+            else:
+                judged += 1
+    except _UnknownName as e:
+        out["note"] = f"主张里的列 {e.args[0]!r} 不在结果里，判不了（结果的列：{', '.join(cols)}）"
+        return out
+    except TypeError:
+        out["note"] = "数与字符串比较或相加，算不动，判不了（看 SQL 的别名和类型）"
+        return out
+    except (ZeroDivisionError, KeyError):
+        out["note"] = "除数为 0 或列名对不上，判不了"
+        return out
+    out["skipped"] = skipped
+    if false_envs:
+        out["holds"] = False
+        out["actual"] = _counterexamples(node, false_envs, envs, cols)
+    elif not judged:
+        out["note"] = f"{skipped} 行用到的值都是空，没参与判断，判不了——想判空值写 列 is null"
+    else:
+        out["holds"] = True
+        if len(envs) == 1:
+            out["actual"] = [", ".join(f"{c}={_fmt_val(envs[0][c])}" for c in cols)]
+        else:
+            out["actual"] = [f"参与判断 {judged} 行" + (f"，{skipped} 行的值为空没参与" if skipped else "")]
+    return out
+
+
+def claim_type(claim: str) -> str:
+    """主张是哪一种：identity 恒等式断言（唯一、一致、重算——写成精确的等式 / 取值名单）/ threshold 实测 + 阈值（写成范围）/ ''（只留证）。"""
+    node = compile_claim(claim)
+    if node is None:
+        return ""
+    ops = [type(op) for n in ast.walk(node) if isinstance(n, ast.Compare) for op in n.ops]
+    if any(op in (ast.Eq, ast.NotEq, ast.In, ast.NotIn) for op in ops) or not any(
+            op in (ast.Lt, ast.LtE, ast.Gt, ast.GtE) for op in ops):
+        return "identity"                           # 没有比较的（如 all(v is not null)）也算恒等式
+    return "threshold"
+
+
+CLAIM_TYPE_LABELS = {"identity": "恒等式", "threshold": "阈值", "": "只留证"}
+
+
+def summarize_table(table: dict, limit: int = 12) -> list:
+    """实测摘要（给试算用）：行数、每列的类型、去重数、空值数，数值列的范围与均值，取值少的列列出取值与占比。"""
+    rows = (table or {}).get("rows") or []
+    cols = [str(c).strip() for c in (table or {}).get("columns") or []]
+    if not rows:
+        return ["结果没有数据行（SQL 没查到东西）"]
+    out = [f"行数 {len(rows)}"]
+    for i, c in enumerate(cols[:limit]):
+        vals = [_cell(r[i]) if i < len(r) else None for r in rows]
+        nn = [v for v in vals if v is not None]
+        nums = [v for v in nn if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if len(nums) == len(nn) and nums:
+            lo, hi = min(nums), max(nums)
+            avg = sum(nums) / len(nums)
+            text = f"最小 {_n2(lo)}｜最大 {_n2(hi)}｜均值 {_n2(round(avg, 4))}｜去重 {len(set(nums))}"
+            if len(set(nums)) <= 8:
+                text += "（" + "、".join(f"{_n2(v)}×{nums.count(v)}" for v in sorted(set(nums))) + "）"
+        else:
+            distinct = sorted(set(map(str, nn)))
+            if len(distinct) <= 8 and nn:
+                text = "、".join(f"{v} {sum(1 for x in nn if str(x) == v)}（{sum(1 for x in nn if str(x) == v) / len(vals):.0%}）" for v in distinct)
+            else:
+                text = f"去重 {len(distinct)}"
+        if len(nn) < len(vals):
+            text += f"｜空值 {len(vals) - len(nn)}（{(len(vals) - len(nn)) / len(vals):.0%}）"
+        out.append(f"{c}：{text}")
+    if len(cols) > limit:
+        out.append(f"…另有 {len(cols) - limit} 列")
+    return out
+
+
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -517,7 +717,7 @@ def render_script_sql(script: dict) -> str:
     lines = ["-- 关联列画像脚本：对象级数据验证的第一步",
              f"-- 生成时间：{script['generated_at']}",
              "-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），",
-             "-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果按编号存成 profile/results/编号.txt，",
+             "-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果（dbkit 的 JSON 输出，原样存）按编号存成 profile/results/编号.json，",
              "-- 再 --stage log-profile --result-file profile/results 记下",
              ""]
     for s in script["statements"]:
@@ -609,6 +809,17 @@ def _id_factory(ids: dict, letter: str):
             ids[fp] = f"{letter}{counter[0]:03d}"
         return ids[fp]
     return get
+def _check_note(e: dict, ex: dict) -> str:
+    """记录上的备注：模型写的优先；否则判不了时说原因、成立时说有几行空值没参与。只留证的没有备注。"""
+    if e.get("note"):
+        return str(e["note"])
+    if not e.get("claim"):
+        return ""
+    if ex["holds"] is None:
+        return ex["note"]
+    return f"{ex['skipped']} 行的值为空，没参与判断" if ex["skipped"] else ""
+
+
 def judge(entries: list, known: dict = None) -> dict:
     """重算全部记录 → 证据。检查编号按内容派生（见 _id_factory；编号表 ids 跟着证据文件保存）；坏记录隔离进 errors，不影响其余。
 
@@ -636,17 +847,17 @@ def judge(entries: list, known: dict = None) -> dict:
             errors.append({"id": cid(e, "unknown"), "error": "认不出类型的记录"})
             continue
         try:
-            holds = evaluate_claim(e.get("claim", ""), {"columns": e.get("columns") or [], "rows": e.get("rows") or []}) \
-                if e.get("claim") else None
-        except CheckError as ex:
-            errors.append({"id": cid(e), "error": str(ex)})
+            ex = explain_claim(e.get("claim", ""), {"columns": e.get("columns") or [], "rows": e.get("rows") or []})
+        except CheckError as cx:
+            errors.append({"id": cid(e), "error": str(cx)})
             continue
         check_id = cid(e)
         by_fp[fingerprint(e)] = {"id": check_id, "kind": e.get("check_kind", ""), "assets": list(e.get("assets") or []),
                                  "purpose": e.get("purpose", ""), "scope": e.get("scope", ""), "sql": e.get("sql", ""),
                                  "claim": e.get("claim", ""), "columns": list(e.get("columns") or []),
-                                 "rows": list(e.get("rows") or []), "holds": holds, "note": e.get("note", ""),
-                                 "logged_at": e.get("logged_at", "")}
+                                 "rows": list(e.get("rows") or []), "holds": ex["holds"],
+                                 "note": _check_note(e, ex),
+                                 "actual": ex["actual"], "claim_type": ex["claim_type"], "logged_at": e.get("logged_at", "")}
     checks = list(by_fp.values())
     return {"checks": checks, "profile": profile, "errors": errors, "ids": ids}
 
@@ -705,14 +916,23 @@ def render_verification_report(evidence: dict, object_name: str = "") -> str:
     L += ["", "## 检查记录"]
     if checks:
         L += ["| 编号 | 类型 | 涉及的表 | 目的 | 主张 | 结论 |", "|---|---|---|---|---|---|"]
+        cell = lambda x: str(x if x is not None else "").replace("|", "｜").replace("\n", " ")  # noqa: E731
         for c in checks:
             verdict = {True: "成立", False: "不成立",
                        None: "只留证，不判" if not c["claim"] else "判不了"}[c["holds"]]
-            cell = lambda x: str(x if x is not None else "").replace("|", "｜").replace("\n", " ")  # noqa: E731
+            actual = "；".join(c.get("actual") or [])
+            shown = f"{verdict}（{actual or c.get('note') or ''}）" if (actual or c.get("note")) else verdict
             L.append(f"| {c['id']} | {cell(c['kind'])} | {cell('、'.join(c['assets']))} | {cell(c['purpose'])} | "
-                     f"{cell(c['claim'])} | {verdict} |")
+                     f"{CLAIM_TYPE_LABELS.get(c.get('claim_type') or claim_type(c['claim']), '') if c['claim'] else ''} `{cell(c['claim'])}` | {cell(shown)} |")
     else:
         L.append("- 还没有记录任何数据检查")
+    failed = [c for c in checks if c["holds"] is False]
+    if failed:
+        L += ["", "## 不成立的检查要有下文",
+              "恒等式不成立（引用完整性、基数、重算）是真发现：改模型（基数、键是否可靠）或写进 issues，在依据里引用它的编号；"
+              "阈值不成立是和预期差得远：改阈值重记（先 `--try` 试算），或照原样落账并在模型里解释。", ""]
+        L += [f"- {c['id']}（{CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')}）：`{c['claim']}`；数据实际：{'；'.join(c.get('actual') or [])}"
+              for c in failed]
     errors = (evidence or {}).get("errors") or []
     if errors:
         L += ["", "## 判不了的记录"]

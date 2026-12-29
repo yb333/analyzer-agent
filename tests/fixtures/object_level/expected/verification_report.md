@@ -33,14 +33,22 @@
 ## 检查记录
 | 编号 | 类型 | 涉及的表 | 目的 | 主张 | 结论 |
 |---|---|---|---|---|---|
-| O001 | 引用完整性 | DWB_OPP_INFO_D、DIM_CUSTOMER | 机会点.客户号 → 客户.客户号：孤立记录数 | orphan_cnt = 0 | 成立 |
-| O002 | 引用完整性 | DWB_OPP_PLAN_D、DWB_OPP_INFO_D | 方案.机会点编号 → 机会点.机会点编号：孤立记录数 | orphan_cnt = 0 | 成立 |
-| O003 | 引用完整性 | DWB_OPP_FCST_M、DWB_OPP_INFO_D | 预测.机会点编号 → 机会点.机会点编号：孤立记录数 | orphan_cnt = 0 | 不成立 |
-| O004 | 引用完整性 | DWB_OPP_FCST_M、DWB_OPP_INFO_D | 预测能关联到机会点的比例：孤立记录占比（想表达「基本能关联、有少数例外」就写带范围的主张） | orphan_rate < 0.01 | 成立 |
-| O005 | 引用完整性 | DWB_OPP_APPROVAL_D、DWB_OPP_INFO_D | 审批单.回写的机会点编号 → 机会点.机会点编号：孤立记录数（不含空值） | orphan_cnt = 0 | 成立 |
-| O006 | 引用完整性 | DWB_OPP_INFO_D、DWB_OPP_APPROVAL_D | 机会点.来源审批单号 → 审批单.审批单号：孤立记录数（不含空值），并统计来源审批单号为空的机会点 | orphan_cnt = 0 | 成立 |
-| O007 | 基数 | DWB_OPP_INFO_D、DWB_OPP_APPROVAL_D | 转化为多个机会点的审批单数量 | multi_cnt > 0 | 成立 |
-| O008 | 冗余一致性 | DWB_OPP_PLAN_D、DWB_OPP_INFO_D | 方案.客户号 与 机会点当前客户号 的不一致行数 | diff_cnt = 0 | 不成立 |
-| O009 | 基数 | DWB_OPP_INFO_D、DWB_OPP_PLAN_D、DWB_OPP_FCST_M | 每个机会点平均的方案数、预测行数 |  | 只留证，不判 |
-| O010 | 基数 | DWB_OPP_INFO_D、DWB_OPP_PLAN_D | 每个机会点都有方案吗：没有方案的机会点数 | no_plan_cnt = 0 | 不成立 |
-| O011 | 基数 | DWB_OPP_INFO_D、DWB_OPP_FCST_M | 每个机会点都有预测吗：没有预测的机会点数 | no_fcst_cnt = 0 | 不成立 |
+| O001 | 引用完整性 | DWB_OPP_INFO_D、DIM_CUSTOMER | 机会点.客户号 → 客户.客户号：孤立记录数 | 恒等式 `orphan_cnt = 0` | 成立（orphan_cnt=0） |
+| O002 | 引用完整性 | DWB_OPP_PLAN_D、DWB_OPP_INFO_D | 方案.机会点编号 → 机会点.机会点编号：孤立记录数 | 恒等式 `orphan_cnt = 0` | 成立（orphan_cnt=0） |
+| O003 | 引用完整性 | DWB_OPP_FCST_M、DWB_OPP_INFO_D | 预测.机会点编号 → 机会点.机会点编号：孤立记录数 | 恒等式 `orphan_cnt = 0` | 不成立（orphan_cnt=3） |
+| O004 | 引用完整性 | DWB_OPP_FCST_M、DWB_OPP_INFO_D | 预测能关联到机会点的比例：孤立记录占比（想表达「基本能关联、有少数例外」就写带范围的主张） | 阈值 `orphan_rate < 0.01` | 成立（orphan_rate=0.0045） |
+| O005 | 引用完整性 | DWB_OPP_APPROVAL_D、DWB_OPP_INFO_D | 审批单.回写的机会点编号 → 机会点.机会点编号：孤立记录数（不含空值） | 恒等式 `orphan_cnt = 0` | 成立（orphan_cnt=0） |
+| O006 | 引用完整性 | DWB_OPP_INFO_D、DWB_OPP_APPROVAL_D | 机会点.来源审批单号 → 审批单.审批单号：孤立记录数（不含空值），并统计来源审批单号为空的机会点 | 恒等式 `orphan_cnt = 0` | 成立（orphan_cnt=0, blank_cnt=62） |
+| O007 | 基数 | DWB_OPP_INFO_D、DWB_OPP_APPROVAL_D | 转化为多个机会点的审批单数量 | 阈值 `multi_cnt > 0` | 成立（multi_cnt=3） |
+| O008 | 冗余一致性 | DWB_OPP_PLAN_D、DWB_OPP_INFO_D | 方案.客户号 与 机会点当前客户号 的不一致行数 | 恒等式 `diff_cnt = 0` | 不成立（diff_cnt=16, row_cnt=180, transferred_cnt=5） |
+| O009 | 基数 | DWB_OPP_INFO_D、DWB_OPP_PLAN_D、DWB_OPP_FCST_M | 每个机会点平均的方案数、预测行数 |  `` | 只留证，不判 |
+| O010 | 基数 | DWB_OPP_INFO_D、DWB_OPP_PLAN_D | 每个机会点都有方案吗：没有方案的机会点数 | 恒等式 `no_plan_cnt = 0` | 不成立（no_plan_cnt=28） |
+| O011 | 基数 | DWB_OPP_INFO_D、DWB_OPP_FCST_M | 每个机会点都有预测吗：没有预测的机会点数 | 恒等式 `no_fcst_cnt = 0` | 不成立（no_fcst_cnt=10） |
+
+## 不成立的检查要有下文
+恒等式不成立（引用完整性、基数、重算）是真发现：改模型（基数、键是否可靠）或写进 issues，在依据里引用它的编号；阈值不成立是和预期差得远：改阈值重记（先 `--try` 试算），或照原样落账并在模型里解释。
+
+- O003（恒等式）：`orphan_cnt = 0`；数据实际：orphan_cnt=3
+- O008（恒等式）：`diff_cnt = 0`；数据实际：diff_cnt=16, row_cnt=180, transferred_cnt=5
+- O010（恒等式）：`no_plan_cnt = 0`；数据实际：no_plan_cnt=28
+- O011（恒等式）：`no_fcst_cnt = 0`；数据实际：no_fcst_cnt=10

@@ -15,6 +15,7 @@
 
 import csv
 import io
+import json
 import random
 import re
 import sqlite3
@@ -149,6 +150,13 @@ def run_sql_text(con: sqlite3.Connection, sql_text: str) -> dict:
             buf.append(line + "\n")
     flush()
     return out
+
+
+def to_json(table: dict) -> str:
+    """结果表 → dbkit 那种 JSON：{ok, data: [{列: 值}, …], columns: [列名], count}——内网的模型就是这样原样存盘的。"""
+    cols = list(table["columns"])
+    return json.dumps({"ok": True, "data": [{c: v for c, v in zip(cols, r)} for r in table["rows"]], "columns": cols,
+                       "count": len(table["rows"])}, ensure_ascii=False)
 
 
 def to_csv(table: dict) -> str:

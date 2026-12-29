@@ -33,6 +33,7 @@ Author: 院博
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import sys
 from pathlib import Path
@@ -92,7 +93,7 @@ def _load_model(args) -> dict:
 
 
 def _read_text(inline: str, paths, what: str) -> str:
-    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
+    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.json / *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
     if inline:
         return inline
     if isinstance(paths, (str, Path)) and not str(paths):
@@ -103,7 +104,7 @@ def _read_text(inline: str, paths, what: str) -> str:
         if not p.exists():
             print(f"错误: {what}文件不存在 {p}", file=sys.stderr)
             sys.exit(2)
-        files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".txt", ".result", ".csv")) if p.is_dir() else [p]
+        files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
         if p.is_dir() and not files:
             print(f"错误: {what}目录里没有结果文件（*.txt / *.result / *.csv）：{p}", file=sys.stderr)
             sys.exit(2)
@@ -172,7 +173,7 @@ def stage_prepare(args) -> None:
     _next("读上面的事实；要看细：`--stage inspect --column 列名`、`--asset 表名`、`--search 关键字`",
           f"写模型：把 model_skeleton.json 另存为 {work / 'model.json'}，按 `--stage schema` 填；写完 `--stage check`",
           "查数据（必做）：用 dbkit 逐个执行 profile/ 下的文件（每条语句一个文件，<数据日期> 换成实际值），"
-          "结果按编号存成 profile/results/编号.txt；`--stage log-profile --result-file _internal/object/profile/results` 记下；"
+          "结果按编号存成 profile/results/编号.json；`--stage log-profile --result-file _internal/object/profile/results` 记下；"
           "自己的疑问写成 SQL + 一句主张，`--stage log` 记下")
 
 
@@ -187,19 +188,50 @@ def stage_inspect(args) -> None:
 # ── 数据检查：记录与算主张 ──
 
 _AFTER_DATA = ("读检查报告：成立的检查，在模型对应信息的 evidence 里写它的编号（如 O003），confirmation 改成 data；"
-               "不成立的，回头改模型，或把问题写进 issues",
+               "不成立的，要有下文（见下）",
                "改完 `--stage check`，最后 `--stage render`")
+
+
+def _result_tables(paths) -> list:
+    """结果目录 / 文件 → 每个文件解析出的表（一个文件一条语句的结果；dbkit 的 JSON 原样存盘，也认文本表格）。
+    按文件名里的语句编号排序（S001…），没有编号的按文件名排。"""
+    files = []
+    for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
+        p = Path(p)
+        if not p.exists():
+            print(f"错误: 结果文件不存在 {p}", file=sys.stderr)
+            sys.exit(2)
+        files += sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
+    if not files:
+        return []
+    sid = lambda f: (re.search(r"(S\d{3})", f.stem).group(1) if re.search(r"(S\d{3})", f.stem) else "S999", f.name)
+    tables, bad = [], []
+    for f in sorted(files, key=sid):
+        try:
+            ts = oc.parse_result_text(f.read_text(encoding="utf-8-sig", errors="replace"))
+        except oc.CheckError as e:
+            bad.append(f"{f.name}：{e}")
+            continue
+        tables += ts
+    return tables, bad
 
 
 def stage_log_profile(args) -> None:
     facts = _open(args)[0]
-    text = _read_text(args.result, args.result_file, "画像结果")
-    if not text.strip():
-        print("错误: 画像结果为空——用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，--result-file 带上这个目录", file=sys.stderr)
+    script = oc.build_profile_script(facts)
+    if args.result.strip():
+        tables, bad = [oc.parse_result_text(args.result)], []
+    else:
+        tables, bad = _result_tables(args.result_file)
+    if not tables:
+        print("错误: 画像结果为空——用 dbkit 逐个执行 profile/ 下的文件，结果（JSON）按编号存进 profile/results/S001.json，"
+              "--result-file 带上这个目录", file=sys.stderr)
         sys.exit(2)
+    for b in bad:
+        print(f"  [跳过] {b}", file=sys.stderr)
     work = _work(args.object_dir)
     try:
-        entry = oc.make_profile(oc.parse_result_text(text), oc.build_profile_script(facts))
+        entry = oc.make_profile(tables, script)
     except oc.CheckError as e:
         print(f"错误: {e}", file=sys.stderr)
         sys.exit(2)
@@ -213,6 +245,44 @@ def stage_log_profile(args) -> None:
     _next(*_AFTER_DATA)
 
 
+def _try_check(args, tables: list) -> None:
+    """试算：结果在本地，当场算出结论、数据实际是什么、每列的实测摘要——不落账、不占编号。"""
+    claim = args.claim or ""
+    if not tables:
+        print("试算：结果里没有解析到任何表（需要 dbkit 的 JSON，或表头一行 + 数据行）", file=sys.stderr)
+        sys.exit(2)
+    table = tables[0]
+    if table.get("error") or table.get("truncated"):
+        print("试算：结果用不了——" + ("dbkit 报错：" + table["error"] if table.get("error") else
+                                    f"结果被截断（count={table['truncated']}，只返回 {len(table['rows'])} 行），缩小范围重跑"), file=sys.stderr)
+        sys.exit(2)
+    try:
+        oc.claim_names(claim)
+    except oc.CheckError as e:
+        print(f"试算：主张写不了——{e}", file=sys.stderr)
+        sys.exit(2)
+    ex = oc.explain_claim(claim, table)
+    kind = oc.CLAIM_TYPE_LABELS.get(ex["claim_type"], "")
+    verdict = {True: "成立", False: "不成立", None: "只留证，不判" if not claim else "判不了"}[ex["holds"]]
+    print(f"试算（不落账）：{verdict}" + (f"｜{kind}" if claim else "") + (f"｜{ex['note']}" if ex["note"] else ""))
+    for line in ex["actual"]:
+        print(f"  数据实际：{line}")
+    print("  实测摘要：")
+    for line in oc.summarize_table(table):
+        print(f"    - {line}")
+    if not claim:
+        nxt = ["恒等式（引用完整性、基数、重算）写精确主张；探索写阈值（如 `max(n) / sum(n) < 0.6`、`distinct(v) <= 5`）；写好加 --try 再试"]
+    elif ex["holds"] is True:
+        nxt = ["照这个写法落账（去掉 --try），在模型对应信息的 evidence 里引用它"]
+    elif ex["holds"] is False and kind == "阈值":
+        nxt = ["阈值和实测差得远：这就是事实 → 照原样落账并在模型里解释；或对着实测摘要改阈值，加 --try 再试，再落账"]
+    elif ex["holds"] is False:
+        nxt = ["恒等式不成立是真发现：照原样落账（去掉 --try），然后改模型或写进 issues，在依据里引用它"]
+    else:
+        nxt = ["判不了：按上面的原因改主张或 SQL；改完加 --try 再试，不用重跑"]
+    _next(*nxt)
+
+
 def stage_log(args) -> None:
     facts = _open(args)[0]
     sql = _read_text(args.sql, args.sql_file, "SQL")
@@ -221,11 +291,15 @@ def stage_log(args) -> None:
         sys.exit(2)
     text = _read_text(args.result, args.result_file, "结果")
     if not text.strip():
-        print("错误: 要带查询结果（--result 或 --result-file：表头一行 + 数据行）", file=sys.stderr)
+        print("错误: 要带查询结果（--result 或 --result-file：dbkit 的 JSON，或表头一行 + 数据行）", file=sys.stderr)
         sys.exit(2)
     work = _work(args.object_dir)
+    tables = oc.parse_result_text(text)
+    if args.try_:
+        _try_check(args, tables)
+        return
     try:
-        entry = oc.make_check(args.purpose, sql, oc.parse_result_text(text), kind=args.kind, claim=args.claim,
+        entry = oc.make_check(args.purpose, sql, tables, kind=args.kind, claim=args.claim,
                               assets=args.tables, scope=args.scope)
     except oc.CheckError as e:
         print(f"错误: {e}", file=sys.stderr)
@@ -237,10 +311,21 @@ def stage_log(args) -> None:
         print(f"错误: 这笔检查没记上——{ev['errors'][-1]['error'] if ev['errors'] else '未知原因'}", file=sys.stderr)
         sys.exit(2)
     c = ev["checks"][-1]
-    first = ", ".join(f"{k}={v}" for k, v in zip(c["columns"], (c["rows"] or [[""]])[0]))
+    first = "；".join(c.get("actual") or [])
     print(f"已记录 {c['id']} {c['kind']}" + (f"（{'、'.join(c['assets'])}）" if c["assets"] else "")
-          + f" → {_verdict(c)}（{first}）" + (f"｜{c['note']}" if c["note"] else ""))
+          + f" → {_verdict(c)}" + (f"（{first}）" if first else "") + (f"｜{c['note']}" if c["note"] else ""))
     print(f"检查报告: {work / 'verification_report.md'}")
+    if c["holds"] is False:
+        head = f"{c['id']} 不成立（{oc.CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')}）——数据实际：{first}"
+        if c.get("claim_type") == "threshold":
+            _next(head + "。阈值不成立 = 和预期差得远：",
+                  "① 这就是事实 → 已记下，在模型对应信息的 evidence 里写上 " + c["id"] + " 并解释",
+                  "② 阈值写得不合理 → 对着同一个结果改阈值，加 `--try` 先试算再重记，重记后在 evidence 里写「" + c["id"] + " 阈值写错，Oxxx 重记」")
+        else:
+            _next(head + "。恒等式不成立是真发现，二选一：",
+                  "① 数据就是这样 → 改模型（基数、键是否可靠）或写进 issues，并在依据里写上 " + c["id"],
+                  "② SQL 写错了 → 改了重查（先 `--try`），重查成立后在依据里写「" + c["id"] + " 当时写错，Oxxx 重查成立」")
+        return
     _next(*_AFTER_DATA)
 
 
@@ -342,7 +427,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
     p.add_argument("--result", default="", help="log/log-profile：查询结果文本（内联）")
-    p.add_argument("--result-file", action="append", help="log/log-profile：结果文本所在文件，可给多次，也可给目录（目录下 *.txt/*.result/*.csv 按文件名顺序读；表头一行+数据行；CSV/制表符/竖线/Markdown）")
+    p.add_argument("--result-file", action="append", help="log/log-profile：结果文件，可给多次，也可给目录（目录下 *.json/*.txt/*.result/*.csv 按文件名顺序读；dbkit 的 JSON，或表头一行+数据行的 CSV/制表符/竖线/Markdown）")
+    p.add_argument("--try", dest="try_", action="store_true", help="log：只试算不落账——按结果算出结论、数据实际是什么、实测摘要，看完再决定怎么写")
     # model
     p.add_argument("--model", default="", help="check/render：模型路径（默认 _internal/object/model.json）")
     p.add_argument("--round", type=int, default=1, help="render：第几轮（写进抬头）")

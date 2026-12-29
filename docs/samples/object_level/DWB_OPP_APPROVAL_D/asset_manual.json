@@ -294,7 +294,7 @@
           "blank": 0,
           "null_rate": 0.0
         },
-        "data_text": "枚举 50 个值：C0052 6（6.0%）、C0005 4（4.0%）、C0011 4（4.0%）、C0029 4（4.0%）、C0031 4（4.0%）、C0032 4（4.0%）、C0045 4（4.0%）、C0010 3（3.0%） …共 50 个值"
+        "data_text": "枚举 50.0 个值：C0052 6（7.5%）、C0045 4（5.0%）、C0032 4（5.0%）、C0031 4（5.0%）、C0029 4（5.0%）、C0011 4（5.0%）、C0005 4（5.0%）、C0058 3（3.8%） …共 50.0 个值"
       },
       {
         "id": "F003",
@@ -334,7 +334,7 @@
           "blank": 0,
           "null_rate": 0.0
         },
-        "data_text": "枚举 5 个值：DEP 23（23.0%）、INS 22（22.0%）、FND 21（21.0%）、WM 20（20.0%）、LOA 14（14.0%）"
+        "data_text": "枚举 5.0 个值：DEP 23（23.0%）、INS 22（22.0%）、FND 21（21.0%）、WM 20（20.0%）、LOA 14（14.0%）"
       },
       {
         "id": "F004",
@@ -374,7 +374,7 @@
           "neg": 0,
           "null_rate": 0.0
         },
-        "data_text": "度量：去重 75｜最小 20,000｜最大 2,000,000｜负数 0｜零值 0｜P50 1020000｜P99 2000000｜均值 1035900"
+        "data_text": "度量：去重 75｜最小 20,000｜最大 2,000,000｜均值 1,035,900｜负数 0｜零值 0"
       },
       {
         "id": "F005",
@@ -412,7 +412,7 @@
           "max": "2026-12-28",
           "null_rate": 0.0
         },
-        "data_text": "时间：2026-09-01 ~ 2026-12-28｜去重 28｜未来 0"
+        "data_text": "时间：2026-09-01 ~ 2026-12-28｜去重 28"
       },
       {
         "id": "F006",
@@ -452,7 +452,7 @@
           "blank": 0,
           "null_rate": 0.0
         },
-        "data_text": "枚举 3 个值：1 55（55.0%）、0 25（25.0%）、2 20（20.0%）"
+        "data_text": "枚举 3.0 个值：1 55（55.0%）、0 25（25.0%）、2 20（20.0%）"
       },
       {
         "id": "F007",
@@ -492,7 +492,7 @@
           "blank": 0,
           "null_rate": 0.0
         },
-        "data_text": "枚举 3 个值：通过 55（55.0%）、审批中 25（25.0%）、驳回 20（20.0%）"
+        "data_text": "枚举 3.0 个值：通过 55（55.0%）、审批中 25（25.0%）、驳回 20（20.0%）"
       },
       {
         "id": "F008",
@@ -530,7 +530,7 @@
           "max": "2026-12-27",
           "null_rate": 0.25
         },
-        "data_text": "时间：2026-10-01 ~ 2026-12-27｜去重 27｜未来 0｜空值 25.0%"
+        "data_text": "时间：2026-10-01 ~ 2026-12-27｜去重 27｜空值 25.0%"
       },
       {
         "id": "F009",
@@ -610,7 +610,7 @@
           "blank": 0,
           "null_rate": 0.0
         },
-        "data_text": "枚举 5 个值：U01 20（20.0%）、U02 20（20.0%）、U03 20（20.0%）、U04 20（20.0%）、U05 20（20.0%）"
+        "data_text": "枚举 5.0 个值：U01 20（20.0%）、U02 20（20.0%）、U03 20（20.0%）、U04 20（20.0%）、U05 20（20.0%）"
       },
       {
         "id": "F011",
@@ -736,8 +736,8 @@
     }
   ],
   "profile": {
-    "statements_done": 18,
-    "statements_total": 18,
+    "statements_done": 13,
+    "statements_total": 13,
     "missing": [],
     "surprises": [
       {
@@ -753,38 +753,6 @@
           "F006"
         ],
         "role": "dimension"
-      },
-      {
-        "text": "approve_date 的空值取决于 approve_status（各取值下非空率 0% ~ 100%）：approve_status=1 时 100% 有值（55 行）；approve_status=2 时 100% 有值（20 行）；approve_status=0 时 100% 为空（25 行）",
-        "fields": [
-          "F006",
-          "F008"
-        ],
-        "role": ""
-      },
-      {
-        "text": "opp_id 的空值取决于 approve_status（各取值下非空率 0% ~ 100%）：approve_status=1 时 100% 有值（55 行）；approve_status=0 时 100% 为空（25 行）；approve_status=2 时 100% 为空（20 行）",
-        "fields": [
-          "F006",
-          "F009"
-        ],
-        "role": ""
-      },
-      {
-        "text": "approve_date 的空值取决于 approve_status_name（各取值下非空率 0% ~ 100%）：approve_status_name=通过 时 100% 有值（55 行）；approve_status_name=驳回 时 100% 有值（20 行）；approve_status_name=审批中 时 100% 为空（25 行）",
-        "fields": [
-          "F007",
-          "F008"
-        ],
-        "role": ""
-      },
-      {
-        "text": "opp_id 的空值取决于 approve_status_name（各取值下非空率 0% ~ 100%）：approve_status_name=通过 时 100% 有值（55 行）；approve_status_name=审批中 时 100% 为空（25 行）；approve_status_name=驳回 时 100% 为空（20 行）",
-        "fields": [
-          "F007",
-          "F009"
-        ],
-        "role": ""
       },
       {
         "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
@@ -816,10 +784,9 @@
       },
       {
         "role": "relation",
-        "text": "opp_id 的空值率 45%，取决于 approve_status：=0 时 100% 为空；=2 时 100% 为空——把空值含义写进族里（不适用 / 没采集）",
+        "text": "opp_id 的空值率 45%——空是什么意思？它跟着谁走？（--stage ask --null-of opp_id；答清了写进族的 nullable_meaning）",
         "fields": [
-          "F009",
-          "F006"
+          "F009"
         ]
       },
       {
@@ -827,6 +794,14 @@
         "text": "opp_id 指向哪个对象？平均每个被指向对象 1.8 行；空值率 45%——没建立关系的行是什么情况？",
         "fields": [
           "F009"
+        ]
+      },
+      {
+        "role": "dimension",
+        "text": "approve_status 决定 approve_status_name（每个取值只对应它们的一个值）——是层级吗？写进说明书",
+        "fields": [
+          "F006",
+          "F007"
         ]
       }
     ],
@@ -841,14 +816,6 @@
         "F001": false,
         "F011": true
       },
-      "add": [
-        "F002",
-        "F003",
-        "F006",
-        "F007",
-        "F009",
-        "F010"
-      ],
       "per_partition": {
         "ok": true,
         "bad": [],
@@ -899,14 +866,22 @@
         ]
       },
       {
-        "a": "approve_status_name",
-        "bs": [
-          "approve_status"
-        ]
+        "a": "cust_id",
+        "bs": []
       },
       {
-        "a": "approve_user",
-        "bs": []
+        "a": "apply_no",
+        "bs": [
+          "cust_id",
+          "prod_code",
+          "apply_date",
+          "approve_status",
+          "approve_status_name",
+          "approve_date",
+          "opp_id",
+          "approve_user",
+          "data_date"
+        ]
       }
     ]
   },

@@ -95,23 +95,22 @@ python {skill_dir}/run.py --object-dir {对象目录} --stage render     # 出 o
 
 ### 第 3 步：查数据（必做）
 
-用 **dbkit** 执行 SQL。没查过数据的模型停在「草稿」。
+用 **dbkit** 执行 SQL，**结果选 JSON 输出，原样存盘**（dbkit 返回的 {ok, data, columns} 整个存下来）。没查过数据的模型停在「草稿」。
 
 1. **先跑关联列画像**：`_internal/object/profile/` 下每条语句一个文件（每张表每个关联列的行数、去重数、空值数，带上该表的
-   必带条件；把 `<数据日期>` 换成实际日期）。逐个用 dbkit 执行，每条结果按编号存成 `profile/results/编号.txt`，记下：
+   必带条件；把 `<数据日期>` 换成实际日期）。逐个用 dbkit 执行，每条结果按编号存成 `profile/results/编号.json`，记下：
    ```bash
    python {skill_dir}/run.py --object-dir {对象目录} --stage log-profile --result-file _internal/object/profile/results
    ```
-2. **再查自己的疑问**：写 SQL（跨表，带上各表的必带条件），让结果返回数字，再写一句能判真假的主张（结果多行也行——
-   按列汇总写 `max(n) < 100`、`sum(diff_cnt) = 0`，按行写 `all(orphan_cnt = 0)`）。
-   **两端都有数据的每条关系至少查一笔引用完整性**：
+2. **再查自己的疑问**：写 SQL（跨表，带上各表的必带条件），让结果返回数字，再写一句能判真假的主张。**两种记录**：恒等式断言
+   （引用完整性、基数、重算）写精确主张 `orphan_cnt = 0`、`diff_cnt = 0`；实测 + 阈值（分布、占比）写合理范围 `max(n) / sum(n) < 0.6`。
+   **先 `--try` 试算再落账**（结果在本地，不用再扫库：工具当场算出成立不成立、数据实际是什么）；**两端都有数据的每条关系至少查一笔引用完整性**：
    ```bash
-   python {skill_dir}/run.py --object-dir {对象目录} --stage log --kind 引用完整性 --tables 表A,表B --claim "orphan_cnt = 0" --purpose "每个方案都能关联到机会点吗" --sql "SELECT COUNT(*) AS orphan_cnt FROM … LEFT JOIN … WHERE …" --result-file r1.txt
+   python {skill_dir}/run.py --object-dir {对象目录} --stage log --try --kind 引用完整性 --tables 表A,表B --claim "orphan_cnt = 0" --purpose "每个方案都能关联到机会点吗" --sql "SELECT COUNT(*) AS orphan_cnt FROM … LEFT JOIN … WHERE …" --result-file r1.json
    ```
-   工具按结果把主张算成成立 / 不成立 / 判不了。想表达"基本能关联、有少数例外"，就写带范围的主张（如
-   `orphan_rate < 0.01`）。其他常见写法：基数（`no_child_cnt = 0`）、冗余一致性（`diff_cnt = 0`）、唯一性（`key_cnt = row_cnt`）。
-3. **回头改模型**：成立的检查，在对应信息的 evidence 里写它的编号、confirmation 改成 `data`；不成立的，
-   改模型（基数、键是否可靠），或把问题写进 `issues`。然后 `--stage check`、`--stage render`。
+   看完去掉 `--try` 落账。想表达"基本能关联、有少数例外"，就写带范围的主张（如 `orphan_rate < 0.01`）。
+3. **回头改模型**：成立的检查，在对应信息的 evidence 里写它的编号、confirmation 改成 `data`；不成立的要有下文——恒等式不成立
+   是真发现，改模型（基数、键是否可靠）或把问题写进 `issues` 并引用它；阈值不成立就改阈值重记（先 `--try`）。然后 `--stage check`、`--stage render`。
 
 最后向用户汇报：模型路径、状态、一句话结论（这个对象是什么、表和表怎么连）、做了哪些检查、有哪些一致性问题。
 用大白话，拿具体的表和列举例。

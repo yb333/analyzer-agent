@@ -320,6 +320,12 @@ def load_dossier(asset_dir, with_data: bool = True) -> dict:
             d["profile_script"] = json.loads(script.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             d["profile_script"] = None
+    asks = work_dir_of(asset_dir) / "asks.json"                       # 模型问到过的（--stage ask）：第二档的出题请求
+    if asks.exists():
+        try:
+            d["asks"] = json.loads(asks.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            d["asks"] = []
     return d
 
 

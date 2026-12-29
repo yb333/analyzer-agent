@@ -42,7 +42,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_manual as oam  # noqa: E402
 import ontology_view as oav  # noqa: E402
 from _opp_build import ASSETS  # noqa: E402
-from _opp_sim import DATE, make_db, run_sql, to_csv  # noqa: E402
+from _opp_sim import DATE, make_db, run_sql, to_json  # noqa: E402
 from _reference_manuals import asset_manual  # noqa: E402
 from _reference_model import MODEL_CHECKS, reference_model  # noqa: E402
 
@@ -85,7 +85,7 @@ def build_assets(con):
                 break
             for s in fresh:
                 seen.add(s["id"])
-                entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(to_csv(run_sql(con, s["sql"]))), s["fingerprint"]))
+                entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(to_json(run_sql(con, s["sql"]))), s["fingerprint"]))
             ovc.judge(d, entries)
         r = oam.check_manual(m, d)
         assert r["status"] == "verified" and not r["gaps"] and not r["reminders"], (name, r)

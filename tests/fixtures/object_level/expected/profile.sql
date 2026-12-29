@@ -1,7 +1,7 @@
 -- 关联列画像脚本：对象级数据验证的第一步
 -- 生成时间：<T>
 -- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），
--- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果按编号存成 profile/results/编号.txt，
+-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果（dbkit 的 JSON 输出，原样存）按编号存成 profile/results/编号.json，
 -- 再 --stage log-profile --result-file profile/results 记下
 
 -- [S001] DIM_CUSTOMER.cust_id：行数、去重数、空值数

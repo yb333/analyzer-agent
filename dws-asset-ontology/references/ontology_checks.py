@@ -7,7 +7,7 @@
     工具不看 SQL 怎么写、不约定别名，只做确定性的事：按结果把主张算成 成立 / 不成立 / 判不了（并把数据实际是什么摆出来），
         把画像结果按语句编号记下并逐列落事实
 
-画像语句一条一个编号（S001…）、一个文件；结果按编号存成 profile/results/S001.txt，--stage log-profile 按编号认。
+画像语句一条一个编号（S001…）、一个文件；结果按编号存成 profile/results/S001.json，--stage log-profile 按编号认。
 主张是一句对结果列的判断，工具逐行算，全部为真才算成立：
     key_cnt = row_cnt          diff_cnt = 0           null_cnt = 0           v is null or v in ('个人', '企业')
     列名就是 SQL 里的结果别名；数字、字符串、比较、and/or/not、加减乘除、括号、in、is null 都认。
@@ -44,48 +44,54 @@ from ontology_view import _WINDOW_TOKENS, name_stem, same_stem_clusters   # 同�
 
 PROFILE_CHUNK = 20   # 列画像每条语句聚合多少列（132 列 → 7 条）
 
-_FIELD_METRIC_RE = re.compile(r"^(F\d{3})_(notnull|distinct|min|max|len_min|len_avg|len_max|blank|zero|neg)$", re.IGNORECASE)
+_FIELD_METRIC_RE = re.compile(r"^(F\d{3})_(notnull|distinct|min|max|len_min|len_avg|len_max|blank|zero|neg|avg)$", re.IGNORECASE)
 _CITATION_RE = re.compile(r"\bC(\d{3})\b")
 
 CLAIM_DOC = """# 怎么记一笔数据检查
 
-查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
-（表头一行 + 数据行；CSV、制表符、竖线、Markdown 表格都认；dbkit 输出末尾的 `_N rows in … ms_` 脚注、BOM、
-表格边框会自动丢掉），然后记一笔：
+查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；**结果选 JSON 输出，原样存成文件**（dbkit 返回的
+{ok, data, columns, count} 整个存下来，一个文件一条语句的结果），然后记一笔：
 
-    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.txt
+    python {skill_dir}/run.py --asset-dir {资产目录} --stage log --purpose "这次检查想确认什么" --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --sql "SELECT …" --result-file r.json
 
-- `--kind` 随手填一个词（唯一性 / 非空 / 取值 / 重算 / 分布…），只用于展示
+**先试算，再落账**（结果已经在本地，不用再扫库）：加 `--try` 只算不记，工具当场告诉你 成立 / 不成立 / 判不了、数据实际是什么、
+每列的实测摘要；看完再决定怎么写。不成立时：恒等式 → 落账并写进矛盾；探索性的猜测 → 改成阈值写法或去掉主张，再落账。
+
+两种记录，别混着写：
+    恒等式断言   验证一个恒等式——唯一性、两列一致、按定义重算：写成精确的等式或取值名单
+                key_cnt = row_cnt      diff_cnt = 0      a_name = b_name      v in ('个人', '企业')
+    实测 + 阈值  探索事实——取值有哪些、几种组合、分布：写合理范围，不猜精确值
+                distinct(v) <= 10      max(share) < 0.9      null_rate < 0.05      all(n > 0)
+
+- `--kind` 随手填一个词（唯一性 / 一致性 / 重算 / 取值 / 分布…），只用于展示
 - `--fields` 这次检查涉及哪些列（编号或列名，可省）
 - `--claim` 一句能判真假的主张：不写函数就是工具按结果逐行算、全部为真才算「成立」；不写就只留证、不判
 - 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in、is null / is not null 都认
+- 结果是多行也不用改成一行：按列汇总再比写 `max(n) < 100`、`sum(diff_cnt) = 0`、`count(v) = 4`、`distinct(v) = 3`、
+  `count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
 - 某一行的值是空：这一行算不出真假，不判违规，工具会数清有几行没参与（想连空值一起判就写 `v is null or …`）
-- 结果是多行也不用改成一行：按列汇总再比写 `max(orphan_rate) < 0.01`、`sum(diff_cnt) = 0`、`count(v) = 4`、
-  `distinct(v) = 3`、`count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
-- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」并说清原因
-- **不成立不是结论，是待办**：工具会把数据实际是什么摆出来（实际值、不满足的行）。二选一：数据就是这样 → 改说明书或写进
-  conflicts，并在依据里引用这笔的编号；主张或 SQL 写错了 → 改了重查，重查后在依据里写「C003 当时主张写错，C004 重查成立」。
-  没有下文的不成立检查，`--stage check` 报缺口
-- 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `C003`，成立或不成立都算）
+- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空、列名对不上、dbkit 报错、结果被截断（count 比返回的行数多）
+  都会记「判不了」并说清原因——截断的缩小范围重跑
+- **不成立不是结论，是待办**：工具会把数据实际是什么摆出来。恒等式不成立 → 改说明书或写进 conflicts，并在依据里引用这笔的编号；
+  SQL 写错了 → 改了重查，重查后在依据里写「C003 当时写错，C004 重查成立」。没有下文的不成立检查，`--stage check` 报缺口
 
 常见写法：
     唯一性        SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id, data_date FROM t)) AS key_cnt,
                         (SELECT COUNT(*) FROM t) AS row_cnt            -- 两个数分别从原表算，别在同一个子查询里数两遍
-                  --claim "key_cnt = row_cnt"
+                  --claim "key_cnt = row_cnt"                        -- 恒等式
+    一致性        SELECT SUM(CASE WHEN a.x <> b.y THEN 1 ELSE 0 END) AS diff_cnt FROM t a JOIN u b ON a.k = b.k
+                  --claim "diff_cnt = 0"                             -- 恒等式
     非空          SELECT SUM(CASE WHEN col IS NULL THEN 1 ELSE 0 END) AS null_cnt FROM t
-                  --claim "null_cnt = 0"
+                  --claim "null_cnt = 0"                             -- 恒等式
     判空          SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col        -- 分组结果里有一组是空值：明写它该不该在
                   --claim "v is null or v in ('个人', '企业')"
-    实际取值      SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col      -- 多行结果：每个取值都要在名单里
-                  --claim "v in ('个人', '企业')"
-    多行再汇总    SELECT stage_code, COUNT(*) AS n FROM t GROUP BY stage_code   -- 按列汇总：最多的一组不超过 60%
-                  --claim "max(n) / sum(n) < 0.6"
+    取值          SELECT col AS v, COUNT(*) AS n FROM t GROUP BY col        -- 探索：写阈值，不猜名单
+                  --claim "distinct(v) <= 10 and max(n) / sum(n) < 0.9"
+    分布          SELECT stage_code, COUNT(*) AS n FROM t GROUP BY stage_code
+                  --claim "max(n) / sum(n) < 0.6"                      -- 阈值：最大的一组不超过 60%
     按定义重算    SELECT SUM(CASE WHEN ABS(a - (b + c)) > 0.01 THEN 1 ELSE 0 END) AS diff_cnt FROM t
-                  --claim "diff_cnt = 0"
-    引用完整性    SELECT COUNT(*) AS orphan_cnt FROM t LEFT JOIN dim d ON t.k = d.k WHERE d.k IS NULL
-                  --claim "orphan_cnt = 0"
+                  --claim "diff_cnt = 0"                             -- 恒等式
 """
-
 
 class CheckError(ValueError):
     """检查记录不合形（缺目的/SQL/结果、字段不存在、主张写法认不出）。调用方打印后 exit 2。"""
@@ -104,7 +110,7 @@ def _col_metrics(f: dict) -> list:
         out += [("min", f"MIN({col})"), ("max", f"MAX({col})")]
     if tk == "number":
         out += [("zero", f"SUM(CASE WHEN {col} = 0 THEN 1 ELSE 0 END)"),
-                ("neg", f"SUM(CASE WHEN {col} < 0 THEN 1 ELSE 0 END)")]
+                ("neg", f"SUM(CASE WHEN {col} < 0 THEN 1 ELSE 0 END)"), ("avg", f"AVG({col})")]
     if tk == "string":
         out += [("len_min", f"MIN(LENGTH({col}))"), ("len_avg", f"ROUND(AVG(LENGTH({col})), 1)"),
                 ("len_max", f"MAX(LENGTH({col}))"),
@@ -144,41 +150,70 @@ def _null_rate(dossier: dict, fid: str):
     return _num(((dossier.get("data_evidence") or {}).get("fields") or {}).get(fid, {}).get("null_rate"))
 
 
+def _distinct(dossier: dict, fid: str):
+    return _num(((dossier.get("data_evidence") or {}).get("fields") or {}).get(fid, {}).get("distinct"))
+
+
 def _cast(col: str, dialect: str) -> str:
     """一列的值转成文本（多列并进同一个结果列时类型要一致）。"""
     return f"TO_CHAR({col})" if dialect == "oracle" else f"CAST({col} AS VARCHAR)"
 
 
-def _in(col: str, ids: list) -> str:
-    return ", ".join(ids) if len(ids) > 1 else ids[0]
+def _limit(dialect: str, n: int) -> str:
+    """只取前 n 行。"""
+    return f"LIMIT {n}" if dialect != "oracle" else f"FETCH FIRST {n} ROWS ONLY"
 
 
 def _chunks(items: list, size: int) -> list:
     return [items[i:i + size] for i in range(0, len(items), size)]
 
 
-FREQ_CHUNK = 4          # 频次表：几列并成一条语句
-MAP_CHUNK = 4           # 码值↔名称：几对并成一条
-FD_B_CHUNK = 25         # 函数依赖 / 条件非空：一条语句看多少个被依赖列
+def _pack(items: list, weight, budget: int) -> list:
+    """按"行数预算"打包：每个条目有预计行数，累加不超过预算的装进同一条语句（结果要小）。"""
+    out, cur, used = [], [], 0
+    for it in items:
+        w = max(1, weight(it))
+        if cur and used + w > budget:
+            out.append(cur)
+            cur, used = [], 0
+        cur.append(it)
+        used += w
+    if cur:
+        out.append(cur)
+    return out
+
+
+FREQ_ROWS = 60           # 频次表：一条语句最多带多少行
+FREQ_TOP = 30            # 去重数多的列只列前 30 个值（去重数第一轮已知，报告里写"另有 N 个"）
+FD_B_CHUNK = 40          # 函数依赖：一条语句看多少个被依赖列
 FD_MAX_DETERMINANTS = 12
-QUANT_CHUNK = 12         # 分位：几列并成一条
-MUTEX_CHUNK = 50        # 互斥 / 同进同出：几对并成一条
+MUTEX_CHUNK = 50         # 互斥 / 同进同出：几对并成一条
 MUTEX_MAX_PAIRS = 400
-KEY_ADD_CHUNK = 20      # 键分析：加哪一列能唯一，一条语句试多少列
 PARTIAL_NULL = (0.01, 0.99)   # 空值率在这个区间里算"时有时无"
 CODE_TOKENS = {"id", "no", "code", "cd", "key", "type", "typ", "lvl", "level", "status", "stat", "cls", "class"}
 NAME_TOKENS = {"name", "nm", "shrtname", "desc"}
+ASK_ROWS = 60            # 按需出题：一条语句最多带多少行
 
 
-def _enum_fields(dossier: dict, shapes: dict, exclude_audit: bool = True) -> list:
-    return [f for f in dossier["fields"] if shapes.get(f["id"]) == "enum" and not (exclude_audit and f.get("role") == "audit")]
+def _enum_fields(dossier: dict, shapes: dict, roles=None, max_distinct: int = None) -> list:
+    out = []
+    for f in dossier["fields"]:
+        if shapes.get(f["id"]) != "enum" or f.get("role") == "audit":
+            continue
+        if roles and f.get("role") not in roles:
+            continue
+        d = _distinct(dossier, f["id"])
+        if max_distinct is not None and (d is None or d > max_distinct):
+            continue
+        out.append(f)
+    return out
 
 
-def _partial_null_fields(dossier: dict, exclude=()) -> list:
+def _partial_null_fields(dossier: dict) -> list:
     out = []
     for f in dossier["fields"]:
         r = _null_rate(dossier, f["id"])
-        if r is not None and PARTIAL_NULL[0] <= r <= PARTIAL_NULL[1] and f["id"] not in exclude:
+        if r is not None and PARTIAL_NULL[0] <= r <= PARTIAL_NULL[1] and f.get("role") != "audit":
             out.append(f)
     return out
 
@@ -198,70 +233,67 @@ def _code_name_pairs(dossier: dict, shapes: dict) -> list:
     return out
 
 
-def _fd_statements(dossier: dict, target: str, scope: str, shapes: dict, dialect: str) -> list:
-    """对每个枚举列（决定因素）做一次 GROUP BY：一次算出它对其他列的函数依赖、其他列在它各取值下的空值率范围。
+# ── 第一梯队 ──
 
-    被看的列 = 其他枚举列（层级、码表、标签蕴含）∪ 时有时无的列（条件非空）。结果一行，很小。
-    """
-    role_rank = {"dimension": 0, "label": 1, "attribute": 2, "relation": 3, "measure": 4}
-    dets = [f for f in _enum_fields(dossier, shapes)
-            if (_num(((dossier.get("data_evidence") or {}).get("fields") or {}).get(f["id"], {}).get("distinct")) or 99) <= 20
-            and (_null_rate(dossier, f["id"]) or 0) <= 0.5]
-    dets.sort(key=lambda f: (role_rank.get(f.get("role"), 9), f["id"]))
-    dets = dets[:FD_MAX_DETERMINANTS]
-    enum_ids = [f["id"] for f in _enum_fields(dossier, shapes)]
+def _freq_statements(dossier: dict, target: str, scope: str, shapes: dict, dialect: str) -> list:
+    """枚举列的频次表与占比。按行数预算打包：标志列（两三个值）十来个并一条，取值多的两三个并一条。"""
+    cols = _enum_fields(dossier, shapes)
     out = []
-    for a in dets:
-        b_ids = []
-        for f in dossier["fields"]:
-            if f["id"] == a["id"] or f.get("role") == "audit":
-                continue
-            if shapes.get(f["id"]) == "enum" or f["id"] in {x["id"] for x in _partial_null_fields(dossier)}:
-                b_ids.append(f["id"])
-        by_id = {f["id"]: f for f in dossier["fields"]}
+    for k, chunk in enumerate(_pack(cols, lambda f: min(_distinct(dossier, f["id"]) or 1, FREQ_TOP) + 1, FREQ_ROWS)):
+        parts = []
+        for f in chunk:
+            v = _cast(f["name"], dialect)
+            d = _distinct(dossier, f["id"]) or 0
+            tail = f"\nORDER BY n DESC {_limit(dialect, FREQ_TOP)}" if d > FREQ_TOP else ""
+            parts.append(f"SELECT '{f['name']}' AS col, {v} AS v, COUNT(*) AS n\nFROM {target}{_where(scope)} GROUP BY {v}" + tail)
+        sql = "\nUNION ALL\n".join(parts)
+        if any("ORDER BY" in p for p in parts):
+            sql = "\nUNION ALL\n".join(f"SELECT * FROM ({p}) u{i}" for i, p in enumerate(parts))
+        out.append({"round": 2, "kind": "freq", "key": f"freq_{k}", "field_ids": [f["id"] for f in chunk],
+                    "purpose": f"取值频次：{', '.join(f['name'] for f in chunk[:5])}{'…' if len(chunk) > 5 else ''}（每个值多少行）",
+                    "sql": sql})
+    return out
+
+
+def _fd_statements(dossier: dict, target: str, scope: str, shapes: dict, dialect: str) -> list:
+    """哪些列解释哪些列：函数依赖。决定因素只取 维度 / 关系 里的枚举列（码值、分类、机构——机构→区域这种层级就从这来）
+    和粒度键的各列（粒度键的一列解释了哪些属性 = 那些属性挂在哪一级）；标志列不当决定因素。结果一行。"""
+    by = {f["id"]: f for f in dossier["fields"]}
+    dets = [(a, "enum") for a in _enum_fields(dossier, shapes, roles=("dimension", "relation"), max_distinct=50)
+            if (_null_rate(dossier, a["id"]) or 0) <= 0.5]
+    dets.sort(key=lambda x: ({"dimension": 0, "relation": 1}.get(x[0].get("role"), 9), x[0]["id"]))
+    cands = dossier.get("skeleton", {}).get("identity_candidates") or []
+    for fid in (cands[0]["ids"] if cands else [])[:3]:
+        if fid in by and by[fid].get("type_kind") not in ("date", "datetime"):
+            dets.append((by[fid], "grain"))
+    dets = dets[:FD_MAX_DETERMINANTS + 3]
+    out = []
+    for a, kind in dets:
+        if kind == "enum":
+            b_ids = [f["id"] for f in _enum_fields(dossier, shapes) if f["id"] != a["id"]]
+        else:
+            b_ids = [f["id"] for f in dossier["fields"] if f["id"] != a["id"] and f.get("role") in ("attribute", "dimension", "relation")]
         for k, chunk in enumerate(_chunks(b_ids, FD_B_CHUNK)):
             inner, outer = ["COUNT(*) AS n"], []
             for fid in chunk:
-                col = by_id[fid]["name"]
-                inner += [f"COUNT(DISTINCT {col}) AS {col}__d", f"COUNT({col}) AS {col}__nn"]
-                outer += [f"MAX({col}__d) AS {col}__fd", f"SUM(CASE WHEN {col}__d > 1 THEN 1 ELSE 0 END) AS {col}__bad",
-                          f"MIN(1.0 * {col}__nn / n) AS {col}__lo", f"MAX(1.0 * {col}__nn / n) AS {col}__hi"]
+                col = by[fid]["name"]
+                inner += [f"COUNT(DISTINCT {col}) AS {col}__d"]
+                outer += [f"MAX({col}__d) AS {col}__fd", f"SUM(CASE WHEN {col}__d > 1 THEN 1 ELSE 0 END) AS {col}__bad"]
             sql = (f"SELECT COUNT(*) AS grp_cnt, {', '.join(outer)}\nFROM (SELECT {_cast(a['name'], dialect)} AS v, "
                    f"{', '.join(inner)}\nFROM {target}{_where(scope)} GROUP BY {_cast(a['name'], dialect)}) x")
             out.append({"round": 2, "kind": "fd", "key": a["id"] if len(_chunks(b_ids, FD_B_CHUNK)) == 1 else f"{a['id']}#{k}",
                         "field_id": a["id"], "b_ids": list(chunk),
-                        "purpose": f"第二轮·依赖与条件非空：按 {a['name']} 的取值看 {', '.join(by_id[i]['name'] for i in chunk)}"
-                                   f"（每个取值下各列有几个不同值、非空率多少）", "sql": sql})
-    return out
-
-
-def _quant_statements(dossier: dict, target: str, scope: str, shapes: dict) -> list:
-    """度量列的分位数（最近秩）：每列一个子查询，几列并成一条。负数、零值的行数第一轮已经有了。"""
-    cols = [f for f in dossier["fields"] if shapes.get(f["id"]) == "measure"]
-    out = []
-    for k, chunk in enumerate(_chunks(cols, QUANT_CHUNK)):
-        parts = []
-        for f in chunk:
-            col = f["name"]
-            where = f"{col} IS NOT NULL" + (f" AND ({scope})" if scope else "")
-            pct = ", ".join(f"MAX(CASE WHEN rn <= cnt * {p} THEN {col} END) AS p{int(p * 100):02d}"   # 最近秩：排在 p·n 位以内的最大值
-                            for p in _PCT)
-            parts.append(f"SELECT '{col}' AS col, COUNT(*) AS n, AVG({col}) AS avg, SUM({col}) AS sum, {pct}\n"
-                         f"FROM (SELECT {col}, ROW_NUMBER() OVER (ORDER BY {col}) AS rn, COUNT(*) OVER () AS cnt\n"
-                         f"      FROM {target} WHERE {where}) x")
-        out.append({"round": 2, "kind": "quant", "key": f"quant_{k}",
-                    "field_ids": [f["id"] for f in chunk],
-                    "purpose": f"第二轮·度量分布：{', '.join(f['name'] for f in chunk)}（分位数、均值、合计）",
-                    "sql": "\nUNION ALL\n".join(parts)})
+                        "purpose": f"函数依赖：{a['name']} 解释了哪些列（每个取值下各列有几个不同值）", "sql": sql})
     return out
 
 
 def _mutex_statements(dossier: dict, target: str, scope: str) -> list:
-    """时有时无的列两两：从不同时有值（互斥）、要空一起空（同进同出）。"""
+    """哪些列绑死：时有时无的列两两——从不同时有值（互斥）、要空一起空（同进同出）。"""
     cols = _partial_null_fields(dossier)
     pairs = [(a["id"], b["id"]) for i, a in enumerate(cols) for b in cols[i + 1:]]
     if len(pairs) > MUTEX_MAX_PAIRS:                      # 太多就只看名字有共同词的
         by = {f["id"]: f for f in dossier["fields"]}
+
         def related(p):
             ta = set(by[p[0]]["name"].lower().split("_")) - {"is", "has"}
             tb = set(by[p[1]]["name"].lower().split("_")) - {"is", "has"}
@@ -276,114 +308,182 @@ def _mutex_statements(dossier: dict, target: str, scope: str) -> list:
             parts.append(f"SUM(CASE WHEN {a} IS NOT NULL AND {b} IS NOT NULL THEN 1 ELSE 0 END) AS p{i:03d}_both, "
                          f"SUM(CASE WHEN {a} IS NULL AND {b} IS NULL THEN 1 ELSE 0 END) AS p{i:03d}_null")
         out.append({"round": 2, "kind": "mutex", "key": f"mutex_{k}", "pairs": [list(p) for p in chunk],
-                    "purpose": "第二轮·互斥与同进同出：" + "；".join(f"{by[a]['name']}×{by[b]['name']}" for a, b in chunk[:6])
+                    "purpose": "互斥与同进同出：" + "；".join(f"{by[a]['name']}×{by[b]['name']}" for a, b in chunk[:6])
                                + ("…" if len(chunk) > 6 else ""), "sql": f"SELECT {', '.join(parts)}\nFROM {target}{_where(scope)}"})
     return out
 
 
-def _time_statements(dossier: dict, target: str, scope: str, shapes: dict) -> list:
-    cols = [f for f in dossier["fields"] if shapes.get(f["id"]) == "time"]
-    if not cols:
-        return []
-    parts = [f"SUM(CASE WHEN {f['name']} > CURRENT_DATE THEN 1 ELSE 0 END) AS {f['name']}__future" for f in cols[:40]]
-    return [{"round": 2, "kind": "time", "key": "time", "field_ids": [f["id"] for f in cols[:40]],
-             "purpose": f"第二轮·时间范围：{', '.join(f['name'] for f in cols[:6])}（未来的日期有多少）",
-             "sql": f"SELECT {', '.join(parts)}\nFROM {target}{_where(scope)}"}]
-
-
-def _key_statements(dossier: dict, target: str, scope: str, shapes: dict) -> list:
-    """候选粒度键的分析：范围内唯一吗；去掉任一列还唯一吗（多余的键）；不唯一时加哪一列就唯一（缺的键）；每个分区里唯一吗。"""
+def _key_statements(dossier: dict, target: str, scope: str) -> list:
+    """候选粒度键：范围内唯一吗；每个分区里唯一吗；多列的键去掉任一列还唯一吗（多余的键）。
+    不唯一时加哪一列就唯一，等结果出来再追（followup_statements）。"""
     cands = dossier.get("skeleton", {}).get("identity_candidates") or []
     if not cands:
         return []
     top = cands[0]["ids"]
     by = {f["id"]: f for f in dossier["fields"]}
-    key_cols = [by[i]["name"] for i in top]
+    key_cols = [by[i]["name"] for i in top if i in by]
     where = _where(scope)
 
     def distinct_count(cols) -> str:
         return f"(SELECT COUNT(*) FROM (SELECT DISTINCT {', '.join(cols)} FROM {target}{where}))"
 
     out = [{"round": 2, "kind": "key", "key": "unique", "field_ids": list(top),
-            "purpose": f"第二轮·键分析：候选粒度键（{', '.join(key_cols)}）在范围内唯一吗",
+            "purpose": f"粒度键分析：候选粒度键（{', '.join(key_cols)}）在范围内唯一吗",
             "sql": f"SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT {', '.join(key_cols)} FROM {target}{where}) x"}]
     if len(top) > 1:
-        parts = [f"{distinct_count([by[i]['name'] for i in top if i != drop])} AS drop_{by[drop]['name']}" for drop in top]
+        parts = [f"{distinct_count([by[i]['name'] for i in top if i != drop and i in by])} AS drop_{by[drop]['name']}" for drop in top]
         out.append({"round": 2, "kind": "key", "key": "drop", "field_ids": list(top),
-                    "purpose": "第二轮·键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的）",
+                    "purpose": "粒度键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的）",
                     "sql": f"SELECT {', '.join(parts)}"})
-    adds = [f for f in dossier["fields"] if f["id"] not in top and shapes.get(f["id"]) in ("id", "enum")]
-    for k, chunk in enumerate(_chunks(adds, KEY_ADD_CHUNK)):
-        parts = [f"{distinct_count(key_cols + [f['name']])} AS add_{f['name']}" for f in chunk]
-        out.append({"round": 2, "kind": "key", "key": f"add_{k}", "field_ids": [f["id"] for f in chunk],
-                    "purpose": "第二轮·键分析：候选粒度键加上哪一列就能唯一（缺的键）：" + ", ".join(f["name"] for f in chunk[:6])
-                               + ("…" if len(chunk) > 6 else ""), "sql": f"SELECT {', '.join(parts)}"})
     part_col = next((c for c in dossier["asset"].get("partition", {}).get("columns") or []
                      if c in {f["name"] for f in dossier["fields"]}), "")
     if part_col:
-        all_cols = key_cols + ([part_col] if part_col not in key_cols else [])
+        others = [c for c in key_cols if c != part_col]
         sql = (f"SELECT 'rows' AS kind, {_cast(part_col, 'dws')} AS part, COUNT(*) AS n FROM {target}{where} GROUP BY {_cast(part_col, 'dws')}\n"
-               f"UNION ALL\nSELECT 'keys', part, COUNT(*) FROM (SELECT DISTINCT {_cast(part_col, 'dws')} AS part, {', '.join(c for c in key_cols if c != part_col)} "
+               f"UNION ALL\nSELECT 'keys', part, COUNT(*) FROM (SELECT DISTINCT {_cast(part_col, 'dws')} AS part, {', '.join(others)} "
                f"FROM {target}{where}) x GROUP BY part")
         out.append({"round": 2, "kind": "key", "key": "part", "field_ids": list(top),
-                    "purpose": f"第二轮·键分析：每个 {part_col} 分区里候选粒度键唯一吗", "sql": sql})
+                    "purpose": f"粒度键分析：每个 {part_col} 分区里候选粒度键唯一吗", "sql": sql})
     return out
 
 
 def round2_statements(dossier: dict, target: str, scope: str, dialect: str = "") -> list:
-    """第二轮：按列的角色 × 形态出题——枚举列的频次表、码值↔名称、函数依赖与条件非空、度量的分位、时有时无的列两两互斥、
-    时间列的范围、候选粒度键的分析。要等第一轮记下（有了形态）才出得来。每条语句的结果都很小。"""
+    """第二档之外、一定做的那一档（高价值）：粒度键、每列的取值、哪些列解释哪些列、哪些列绑死、码值↔名称。
+    要等第一轮记下（有了形态）才出得来。每条语句的结果都很小。"""
     de = dossier.get("data_evidence") or {}
     if not de.get("rows"):
         return []
     shapes = _shapes(dossier)
-    out = []
-    # ── 频次表 ──
-    for k, chunk in enumerate(_chunks(_enum_fields(dossier, shapes), FREQ_CHUNK)):
-        parts = [f"SELECT '{f['name']}' AS col, {_cast(f['name'], dialect)} AS v, COUNT(*) AS n\n"
-                 f"FROM {target}{_where(scope)} GROUP BY {_cast(f['name'], dialect)}" for f in chunk]
-        out.append({"round": 2, "kind": "freq", "key": f"freq_{k}", "field_ids": [f["id"] for f in chunk],
-                    "purpose": f"第二轮·取值频次：{', '.join(f['name'] for f in chunk)}（每个值多少行）",
-                    "sql": "\nUNION ALL\n".join(parts)})
-    # ── 码值 ↔ 名称 ──
-    for k, chunk in enumerate(_chunks(_code_name_pairs(dossier, shapes), MAP_CHUNK)):
+    out = _key_statements(dossier, target, scope)
+    out += _freq_statements(dossier, target, scope, shapes, dialect)
+    out += _fd_statements(dossier, target, scope, shapes, dialect)
+    out += _mutex_statements(dossier, target, scope)
+    by = {f["id"]: f for f in dossier["fields"]}
+    for k, chunk in enumerate(_chunks(_code_name_pairs(dossier, shapes), 4)):
         parts = [f"SELECT '{a['name']}>{b['name']}' AS pair, {_cast(a['name'], dialect)} AS code, {_cast(b['name'], dialect)} AS lbl, "
                  f"COUNT(*) AS n\nFROM {target}{_where(scope)} GROUP BY {_cast(a['name'], dialect)}, {_cast(b['name'], dialect)}"
                  for a, b in chunk]
         out.append({"round": 2, "kind": "map", "key": f"map_{k}", "field_ids": sorted({x["id"] for p in chunk for x in p}),
-                    "purpose": "第二轮·码值与名称的对应：" + "、".join(f"{a['name']}→{b['name']}" for a, b in chunk),
+                    "purpose": "码值与名称的对应：" + "、".join(f"{a['name']}→{b['name']}" for a, b in chunk),
                     "sql": "\nUNION ALL\n".join(parts)})
-    out += _fd_statements(dossier, target, scope, shapes, dialect)
-    out += _quant_statements(dossier, target, scope, shapes)
-    out += _mutex_statements(dossier, target, scope)
-    out += _time_statements(dossier, target, scope, shapes)
-    out += _key_statements(dossier, target, scope, shapes)
     return out
 
 
-def _conditional_null(dossier: dict) -> list:
-    """第二轮发现"某列的空值率随某个枚举列的取值大幅变化"的 (枚举列, 列)：追查是哪个取值。"""
-    cond = ((dossier.get("data_evidence") or {}).get("facts") or {}).get("cond") or {}
+def followup_statements(dossier: dict, target: str, scope: str) -> list:
+    """看结果才出得了的追查：候选粒度键不唯一 → 加哪一列就唯一（缺的键）。"""
+    facts = ((dossier.get("data_evidence") or {}).get("facts") or {})
+    k = facts.get("key") or {}
+    if k.get("unique") is not False or k.get("add") is not None or not k.get("fields"):
+        return []
+    by = {f["id"]: f for f in dossier["fields"]}
+    key_cols = [by[i]["name"] for i in k["fields"] if i in by]
+    where = _where(scope)
+    shapes = _shapes(dossier)
+    adds = [f for f in dossier["fields"] if f["id"] not in k["fields"] and shapes.get(f["id"]) in ("id", "enum")]
     out = []
-    for a, others in cond.items():
-        for b, r in others.items():
-            if r and ((r["lo"] <= 0.05 and r["hi"] >= 0.5) or (r["hi"] >= 0.95 and r["lo"] <= 0.5)):
-                out.append((a, b))
-    return sorted(out)
+    for i, chunk in enumerate(_chunks(adds, 20)):
+        parts = [f"(SELECT COUNT(*) FROM (SELECT DISTINCT {', '.join(key_cols + [f['name']])} FROM {target}{where})) AS add_{f['name']}"
+                 for f in chunk]
+        out.append({"round": 3, "kind": "key", "key": f"add_{i}", "field_ids": [f["id"] for f in chunk],
+                    "purpose": "粒度键分析：候选粒度键加上哪一列就能唯一（缺的键）：" + ", ".join(f["name"] for f in chunk[:6])
+                               + ("…" if len(chunk) > 6 else ""), "sql": f"SELECT {', '.join(parts)}"})
+    return out
 
 
-def drill_statements(dossier: dict, target: str, scope: str, dialect: str = "") -> list:
-    """追查：第二轮发现"某列的空值取决于某个枚举列"之后，按那个枚举列分组看各取值下的空值率。"""
+# ── 第二档：按问题出题（--stage ask）──
+
+ASK_KINDS = {
+    "null_of": ("条件非空", "这一列的空值是不是跟着某个列走"),
+    "dist_of": ("分位", "度量列的分布（分位数）"),
+    "implies": ("标签蕴含", "这个标签和别的标签之间：谁推出谁、谁和谁互斥"),
+    "pair": ("两列对应", "两列的对应表（是不是一对一）"),
+}
+
+
+def normalize_ask(dossier: dict, kind: str, fields: list) -> dict:
+    """--stage ask 的参数 → 一条出题请求（校验列存在、形态合适）。不合适就抛 CheckError 说明原因。"""
+    by = {f["id"]: f for f in dossier["fields"]}
+    shapes = _shapes(dossier)
+    fids = [next((f["id"] for f in dossier["fields"] if f["id"] == x.upper() or f["name"] == x.lower()), "") for x in fields]
+    fids = [x for x in fids if x]
+    if kind not in ASK_KINDS:
+        raise CheckError("--stage ask 要带 --null-of / --dist-of / --implies / --pair 中的一个")
+    if kind == "dist_of" and not fids:
+        return {"kind": kind, "fields": []}
+    if not fids:
+        raise CheckError(f"{ASK_KINDS[kind][0]}要指明列（列名或编号）；没找到 {fields}")
+    if kind == "pair" and len(fids) != 2:
+        raise CheckError("--pair 要给两列，逗号分隔，如 --pair cust_type,cust_type_name")
+    for fid in fids:
+        shape = shapes.get(fid) or ""
+        if kind == "null_of" and not PARTIAL_NULL[0] <= (_null_rate(dossier, fid) or 0) <= PARTIAL_NULL[1]:
+            raise CheckError(f"{by[fid]['name']} 的空值率是 {(_null_rate(dossier, fid) or 0):.0%}，不是时有时无的列——空值不跟着谁走，不用问")
+        if kind == "dist_of" and shape not in ("measure", "time"):
+            raise CheckError(f"{by[fid]['name']} 不是度量 / 时间列（形态 {SHAPE_LABELS.get(shape, shape)}），没有分布可看")
+        if kind == "implies" and shape != "enum":
+            raise CheckError(f"{by[fid]['name']} 不是枚举 / 标签列（形态 {SHAPE_LABELS.get(shape, shape)}），没有蕴含可看")
+    return {"kind": kind, "fields": fids}
+
+
+def ask_statements(dossier: dict, target: str, scope: str, dialect: str = "") -> list:
+    """按需出题：dossier["asks"] 里每条请求 → 语句。结果照常按编号记，事实整理进 facts。"""
+    de = dossier.get("data_evidence") or {}
+    if not de.get("rows"):
+        return []
+    shapes = _shapes(dossier)
     by = {f["id"]: f for f in dossier["fields"]}
     out = []
-    for k, chunk in enumerate(_chunks(_conditional_null(dossier), FREQ_CHUNK)):
-        parts = [f"SELECT '{by[a]['name']}>{by[b]['name']}' AS pair, {_cast(by[a]['name'], dialect)} AS v, COUNT(*) AS n, "
-                 f"COUNT({by[b]['name']}) AS nn\nFROM {target}{_where(scope)} GROUP BY {_cast(by[a]['name'], dialect)}"
-                 for a, b in chunk if a in by and b in by]
-        if parts:
-            out.append({"round": 3, "kind": "drill", "key": f"drill_{k}", "field_ids": sorted({x for p in chunk for x in p}),
-                        "purpose": "追查·空值取决于哪个取值：" + "、".join(f"{by[a]['name']}→{by[b]['name']}" for a, b in chunk),
-                        "sql": "\nUNION ALL\n".join(parts)})
+    for n, ask in enumerate(dossier.get("asks") or []):
+        kind, fids = ask.get("kind"), [x for x in ask.get("fields") or [] if x in by]
+        if not fids and kind != "dist_of":
+            continue
+        label = ASK_KINDS[kind][0]
+        if kind == "null_of":
+            x = by[fids[0]]["name"]
+            dets = _enum_fields(dossier, shapes, roles=("dimension", "relation", "label"), max_distinct=30)[:24]
+            for k, chunk in enumerate(_pack(dets, lambda f: (_distinct(dossier, f["id"]) or 1) + 1, ASK_ROWS)):
+                parts = [f"SELECT '{f['name']}' AS col, {_cast(f['name'], dialect)} AS v, COUNT(*) AS n, COUNT({x}) AS nn\n"
+                         f"FROM {target}{_where(scope)} GROUP BY {_cast(f['name'], dialect)}" for f in chunk]
+                out.append({"round": 3, "kind": "nullby", "key": f"nullby_{fids[0]}_{k}", "field_ids": [fids[0]],
+                            "ask": ask, "purpose": f"{label}：{x} 的空值跟着谁走——按 {', '.join(f['name'] for f in chunk[:4])}… 看",
+                            "sql": "\nUNION ALL\n".join(parts)})
+        elif kind == "dist_of":
+            cols = [by[i] for i in fids] or [f for f in dossier["fields"] if shapes.get(f["id"]) == "measure"]
+            for k, chunk in enumerate(_chunks(cols, 12)):
+                parts = []
+                for f in chunk:
+                    col = f["name"]
+                    if shapes.get(f["id"]) == "time":
+                        parts.append(f"SELECT '{col}' AS col, COUNT(*) AS n, MIN({col}) AS p01, MAX({col}) AS p99, "
+                                     f"SUM(CASE WHEN {col} > CURRENT_DATE THEN 1 ELSE 0 END) AS future\nFROM {target}{_where(scope)}")
+                        continue
+                    where = f"{col} IS NOT NULL" + (f" AND ({scope})" if scope else "")
+                    pct = ", ".join(f"MAX(CASE WHEN rn <= cnt * {p} THEN {col} END) AS p{int(p * 100):02d}" for p in _PCT)
+                    parts.append(f"SELECT '{col}' AS col, COUNT(*) AS n, AVG({col}) AS avg, SUM({col}) AS sum, {pct}, 0 AS future\n"
+                                 f"FROM (SELECT {col}, ROW_NUMBER() OVER (ORDER BY {col}) AS rn, COUNT(*) OVER () AS cnt\n"
+                                 f"      FROM {target} WHERE {where}) x")
+                out.append({"round": 3, "kind": "quant", "key": f"dist_{n}_{k}", "field_ids": [f["id"] for f in chunk],
+                            "ask": ask, "purpose": f"{label}：{', '.join(f['name'] for f in chunk)}（分位数、均值、合计）",
+                            "sql": "\nUNION ALL\n".join(parts)})
+        elif kind == "implies":
+            f0 = by[fids[0]]["name"]
+            others = [f for f in _enum_fields(dossier, shapes, roles=("label",), max_distinct=12) if f["id"] != fids[0]][:20]
+            for k, chunk in enumerate(_pack(others, lambda f: ((_distinct(dossier, f["id"]) or 2) * (_distinct(dossier, fids[0]) or 2)), ASK_ROWS)):
+                parts = []
+                for f in chunk:
+                    a, b = _cast(f0, dialect), _cast(f["name"], dialect)
+                    parts.append(f"SELECT '{f0}|{f['name']}' AS pair, {a} AS a, {b} AS b, COUNT(*) AS n\n"
+                                 f"FROM {target}{_where(scope)} GROUP BY {a}, {b}")
+                out.append({"round": 3, "kind": "implies", "key": f"implies_{fids[0]}_{k}", "field_ids": [fids[0]],
+                            "ask": ask, "purpose": f"{label}：{f0} 和 " + ", ".join(f["name"] for f in chunk),
+                            "sql": "\nUNION ALL\n".join(parts)})
+        elif kind == "pair":
+            a, b = by[fids[0]]["name"], by[fids[1]]["name"]
+            ca, cb = _cast(a, dialect), _cast(b, dialect)
+            out.append({"round": 3, "kind": "pair", "key": f"pair_{fids[0]}_{fids[1]}", "field_ids": fids, "ask": ask,
+                        "purpose": f"{label}：{a} 和 {b} 的对应表", "round": 3,
+                        "sql": f"SELECT '{a}>{b}' AS pair, {ca} AS code, {cb} AS lbl, COUNT(*) AS n\nFROM {target}{_where(scope)} "
+                               f"GROUP BY {ca}, {cb}\nORDER BY n DESC {_limit(dialect, 80)}"})
     return out
 
 
@@ -418,14 +518,17 @@ def _record(columns: list, row: list) -> dict:
 def build_profile_script(dossier: dict, dialect: str = "", scope: str = "", manual: dict = None) -> dict:
     """画像脚本（只含事实，不含任何带判断的查询）。
 
-    第一轮一定有；第二轮、追查、标准检查要看已有的事实，所以记下结果后会再调一次这个函数：编号按固定顺序派
-    （第一轮 → 第二轮 → 追查 → 标准检查），早先的语句和编号不变，新出的排在后面。每条语句带指纹：脚本变了，旧结果对不上会被要求重跑。
+    第一轮一定有（行数、各列的存在性与形态）；记下后出第二档之外的那一档（粒度键、取值、函数依赖、互斥、码值↔名称）；
+    看结果才出得了的追查（粒度键不唯一时加哪一列）；模型问到的（--stage ask：条件非空、分位、标签蕴含、两列对应）；
+    说明书有了再出标准检查。记下结果后会再调一次这个函数：编号按第一次出现的顺序派、只增不减。
+    每条语句带指纹：脚本变了，旧结果对不上会被要求重跑。
     """
     a = dossier["asset"]
     target = a["target_full"]
     dialect = dialect or dossier.get("provenance", {}).get("dialect") or "dws"
     stmts = (round1_statements(dossier, target, scope, dialect) + round2_statements(dossier, target, scope, dialect)
-             + drill_statements(dossier, target, scope, dialect) + standard_checks(dossier, target, scope, manual))
+             + followup_statements(dossier, target, scope) + ask_statements(dossier, target, scope, dialect)
+             + standard_checks(dossier, target, scope, manual))
     # 编号按"第一次出现"的顺序派、只增不减：之前脚本里有的语句（种类、键、SQL 都一样）沿用旧编号，新语句接着往后排——
     # 后来出的追查、标准检查不会把早先语句的编号挤掉，记过的结果永远对得上
     prev = {(s.get("kind"), s.get("key") or "", s.get("sql")): s["id"] for s in (dossier.get("profile_script") or {}).get("statements") or []
@@ -471,7 +574,7 @@ def render_script_sql(script: dict) -> str:
     lines = [f"-- {script['kind']} 脚本：{script['target']}",
              f"-- 方言：{script['dialect']}｜范围：{script['scope'] or '全表'}｜生成时间：{script['generated_at']}",
              "-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），",
-             "-- 结果按编号存成 profile/results/编号.txt，再 --stage log-profile --result-file profile/results 记下",
+             "-- 结果按编号存成 profile/results/编号.json，再 --stage log-profile --result-file profile/results 记下",
              ""]
     for s in script["statements"]:
         lines.append(f"-- [{s['id']}] {s['purpose']}")
@@ -576,11 +679,50 @@ def _records(text: str, d: str) -> list:
     return recs
 
 
+def _json_tables(text: str) -> list:
+    """dbkit 的 JSON 结果 → [{columns, rows}]（可能带 error / truncated）。不是 JSON 就返回 []，让文本解析接手。
+
+    认两种形状：{ok, data: [{列: 值}, …], columns: [列名, …]}（dbkit 的外壳；columns 定列序，没有就用第一行的键）；
+    [{列: 值}, …]（没有外壳）。ok=false 记成 error；count 比 data 的行数多 = 结果被截断，记成 truncated——
+    宁可让人缩小范围重跑，也不拿半截结果当证据。
+    """
+    s = str(text or "").strip().lstrip("\ufeff")
+    if not s or s[0] not in "{[":
+        return []
+    try:
+        doc = json.loads(s)
+    except ValueError:
+        return []
+    wrapped = isinstance(doc, dict)
+    if wrapped and (doc.get("ok") is False or not isinstance(doc.get("data"), list)):
+        if doc.get("ok") is False:
+            msg = doc.get("error") or doc.get("message") or doc.get("msg") or "dbkit 返回 ok=false"
+            return [{"columns": [], "rows": [], "error": str(msg)}]
+        return []
+    data = doc["data"] if wrapped else doc
+    rows_in = [r for r in data if isinstance(r, dict)]
+    columns = [str(c) for c in doc.get("columns") or []] if wrapped and isinstance(doc.get("columns"), list) else []
+    for r in rows_in:                                   # 没给 columns：按各行出现的键补齐，先出现的在前
+        for k in r:
+            if k not in columns:
+                columns.append(str(k))
+    table = {"columns": columns, "rows": [[r.get(c) for c in columns] for r in rows_in]}
+    count = doc.get("count") if wrapped else None
+    if isinstance(count, int) and not isinstance(count, bool) and count > len(rows_in):
+        table["truncated"] = count
+    return [table]
+
+
 def parse_result_text(text: str) -> list:
-    """结果文本 → [{columns, rows}]。表头一行 + 数据行；CSV / 制表符 / 竖线 / Markdown 表格；空行分表。
+    """结果 → [{columns, rows}]。先认 JSON（dbkit 的 {ok, data, columns} 或对象数组——稳定、带类型、不怕多行文本）；
+    认不出再按文本解析：表头一行 + 数据行；CSV / 制表符 / 竖线 / Markdown 表格；空行分表。
 
     自动丢掉的：BOM、库客户端的脚注与状态行、表格边框行——它们不会被当成一张表或一行数据。
+    JSON 结果可能带两个标记：error（dbkit 报了 ok=false）、truncated（count 比返回的行数多——结果被截断）。
     """
+    tables = _json_tables(text)
+    if tables:
+        return tables
     d = _detect_delimiter(text)
     tables, block = [], []
     for rec in _records(text, d):
@@ -639,9 +781,11 @@ def _num(v):
 
 
 def _cell(v):
-    """结果单元 → 数或字符串；空与 NULL 类写法 → None。"""
-    if v is None:
-        return None
+    """结果单元 → 数 / 布尔 / 字符串；空与 NULL 类写法 → None。JSON 来的值带着类型，原样用；文本来的从字符串认。"""
+    if v is None or isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v
     s = str(v).strip()
     if s == "" or s.upper() in ("NULL", "\\N", "N/A"):
         return None
@@ -696,7 +840,16 @@ def _normalize_claim(text: str) -> str:
                 out[atom:] = ["not_null" if m.group(1) else "is_null", "(", operand, ")"]
                 i += 2 + m.end()
                 continue
-        if _is_word(ch) and not (out and _is_word(out[-1])):
+        if _is_word(ch) and not (out and _is_word(out[-1])):      # 一个词开始了
+            j = i
+            while j < n and _is_word(text[j]):
+                j += 1
+            word = text[i:j].lower()
+            if word in ("true", "false"):                 # SQL / JSON 习惯的布尔写法
+                out.append(word.capitalize())
+                atom = len(out) - 1
+                i = j
+                continue
             atom = len(out)                             # 新的操作数从这里开始
         out.append(ch)
         i += 1
@@ -881,6 +1034,18 @@ def _resolve_fields(dossier: dict, fields) -> list:
     return out
 
 
+def _first_table(tables: list, empty_msg: str) -> dict:
+    """结果里的第一张表；dbkit 报了错、或结果被截断的，不拿来当证据。"""
+    if not tables:
+        raise CheckError(empty_msg)
+    table = tables[0]
+    if table.get("error"):
+        raise CheckError(f"dbkit 报错：{table['error']}")
+    if table.get("truncated"):
+        raise CheckError(f"结果被截断：count={table['truncated']}，只返回 {len(table['rows'])} 行——缩小范围（加 WHERE 或 LIMIT）重跑")
+    return table
+
+
 def make_check(dossier: dict, purpose: str, sql: str, tables: list, fields=None, kind: str = "",
                claim: str = "", scope: str = "", logged_at: str = "") -> dict:
     """模型自己的一次检查 → 记录条目（未判）。缺目的 / SQL / 结果、主张写法认不出时抛 CheckError。"""
@@ -889,9 +1054,7 @@ def make_check(dossier: dict, purpose: str, sql: str, tables: list, fields=None,
         raise CheckError("要写目的（--purpose）：这次检查想确认什么")
     if not sql:
         raise CheckError("要带 SQL 原文（--sql 或 --sql-file）")
-    if not tables:
-        raise CheckError("结果为空：没有解析到任何表（需要表头一行 + 数据行）")
-    table = tables[0]
+    table = _first_table(tables, "结果为空：没有解析到任何表（需要 dbkit 的 JSON，或表头一行 + 数据行）")
     names = claim_names(claim)
     if names:
         missing = [n for n in names if n.lower() not in {str(c).strip().lower() for c in table["columns"]}]
@@ -920,9 +1083,7 @@ def statement_fingerprint(sid: str, sql: str) -> str:
 
 def make_statement_result(sid: str, tables: list, fingerprint: str = "", logged_at: str = "") -> dict:
     """一条画像语句执行后的结果 → 记录条目。只认第一张表；没有数据行也照样记（空表就是这条语句的结果）。"""
-    if not tables:
-        raise CheckError(f"语句 {sid} 的结果里没有解析到任何表（需要表头一行 + 数据行）")
-    t = tables[0]
+    t = _first_table(tables, f"语句 {sid} 的结果里没有解析到任何表（需要 dbkit 的 JSON，或表头一行 + 数据行）")
     return {"type": "statement", "sid": str(sid or "").upper(), "fingerprint": fingerprint or "",
             "columns": t["columns"], "rows": t["rows"],
             "note": f"结果里有 {len(tables)} 张表，只记第一张" if len(tables) > 1 else "",
@@ -1020,7 +1181,7 @@ def explain_claim(claim: str, table: dict) -> dict:
     node = compile_claim(claim)
     rows = (table or {}).get("rows") or []
     cols = [str(c).strip().lower() for c in (table or {}).get("columns") or []]
-    out = {"holds": None, "note": "", "actual": [], "skipped": 0}
+    out = {"holds": None, "note": "", "actual": [], "skipped": 0, "claim_type": claim_type(claim)}
     if node is None:
         out["note"] = "只留证，不判"
         return out
@@ -1064,6 +1225,52 @@ def explain_claim(claim: str, table: dict) -> dict:
             out["actual"] = [", ".join(f"{c}={_fmt_val(envs[0][c])}" for c in cols)]
         else:
             out["actual"] = [f"参与判断 {judged} 行" + (f"，{skipped} 行的值为空没参与" if skipped else "")]
+    return out
+
+
+def claim_type(claim: str) -> str:
+    """主张是哪一种：identity 恒等式断言（唯一、一致、重算——写成精确的等式 / 取值名单）/ threshold 实测 + 阈值（写成范围）/ ''（只留证）。"""
+    node = compile_claim(claim)
+    if node is None:
+        return ""
+    ops = [type(op) for n in ast.walk(node) if isinstance(n, ast.Compare) for op in n.ops]
+    if any(op in (ast.Eq, ast.NotEq, ast.In, ast.NotIn) for op in ops) or not any(
+            op in (ast.Lt, ast.LtE, ast.Gt, ast.GtE) for op in ops):
+        return "identity"                           # 没有比较的（如 all(v is not null)）也算恒等式
+    return "threshold"
+
+
+CLAIM_TYPE_LABELS = {"identity": "恒等式", "threshold": "阈值", "": "只留证"}
+
+
+def summarize_table(table: dict, limit: int = 12) -> list:
+    """实测摘要（给试算用）：行数、每列的类型、去重数、空值数，数值列的范围与均值，取值少的列列出取值与占比。"""
+    rows = (table or {}).get("rows") or []
+    cols = [str(c).strip() for c in (table or {}).get("columns") or []]
+    if not rows:
+        return ["结果没有数据行（SQL 没查到东西）"]
+    out = [f"行数 {len(rows)}"]
+    for i, c in enumerate(cols[:limit]):
+        vals = [_cell(r[i]) if i < len(r) else None for r in rows]
+        nn = [v for v in vals if v is not None]
+        nums = [v for v in nn if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if len(nums) == len(nn) and nums:
+            lo, hi = min(nums), max(nums)
+            avg = sum(nums) / len(nums)
+            text = f"最小 {_n2(lo)}｜最大 {_n2(hi)}｜均值 {_n2(round(avg, 4))}｜去重 {len(set(nums))}"
+            if len(set(nums)) <= 8:
+                text += "（" + "、".join(f"{_n2(v)}×{nums.count(v)}" for v in sorted(set(nums))) + "）"
+        else:
+            distinct = sorted(set(map(str, nn)))
+            if len(distinct) <= 8 and nn:
+                text = "、".join(f"{v} {sum(1 for x in nn if str(x) == v)}（{sum(1 for x in nn if str(x) == v) / len(vals):.0%}）" for v in distinct)
+            else:
+                text = f"去重 {len(distinct)}"
+        if len(nn) < len(vals):
+            text += f"｜空值 {len(vals) - len(nn)}（{(len(vals) - len(nn)) / len(vals):.0%}）"
+        out.append(f"{c}：{text}")
+    if len(cols) > limit:
+        out.append(f"…另有 {len(cols) - limit} 列")
     return out
 
 
@@ -1155,7 +1362,7 @@ def _absorb(de: dict, s: dict, table: dict, dossier: dict, picked: list) -> None
             if not m:
                 continue
             fid, metric = m.group(1).upper(), m.group(2).lower()
-            numeric = metric in ("notnull", "distinct", "blank", "zero", "neg", "len_min", "len_avg", "len_max") \
+            numeric = metric in ("notnull", "distinct", "blank", "zero", "neg", "avg", "len_min", "len_avg", "len_max") \
                 or dossier_kind(dossier, fid) == "number"
             de["fields"].setdefault(fid, {})[metric] = _fact(v, numeric)
     else:
@@ -1168,9 +1375,9 @@ def dossier_kind(dossier: dict, fid: str) -> str:
 
 
 def derive_facts(de: dict, dossier: dict) -> None:
-    """第二轮及以后各条语句的结果 → 结构化事实（频次表、码表、依赖、条件非空、分位、互斥、时间、键分析、追查）。
-    只认 raw 里有结果的；字段编号认不出（列名对不上）的跳过。"""
-    facts = {"freq": {}, "map": {}, "fd": {}, "cond": {}, "quant": {}, "mutex": [], "co_null": [], "time": {}, "key": {}, "drill": {}}
+    """各条语句的结果 → 结构化事实（频次表、码表、函数依赖、互斥、键分析、按需出题的几样）。只认 raw 里有结果的；
+    字段编号认不出（列名对不上）的跳过。"""
+    facts = {"freq": {}, "map": {}, "fd": {}, "quant": {}, "mutex": [], "co_null": [], "key": {}, "nullby": {}, "implies": {}, "pair": {}}
     de["facts"] = facts
     raw = de.get("raw") or {}
     if not raw:
@@ -1180,6 +1387,17 @@ def derive_facts(de: dict, dossier: dict) -> None:
     by_id = {f["id"]: f for f in dossier.get("fields") or []}
     stmts = {s["id"]: s for s in (dossier.get("profile_script") or {}).get("statements") or []}
     total = de.get("rows")
+
+    def _mapping(vals):
+        """[(code, label, n)] → 对应表 + 两个方向是不是一对一 + 冲突的码值。"""
+        codes, labels = {}, {}
+        for c, lbl, n in vals:
+            codes.setdefault(c, set()).add(lbl)
+            labels.setdefault(lbl, set()).add(c)
+        return {"rows": [{"code": c, "label": lbl, "n": int(n or 0)} for c, lbl, n in sorted(vals, key=lambda x: -(x[2] or 0))][:80],
+                "fd_ab": all(len(s) == 1 for s in codes.values()), "fd_ba": all(len(s) == 1 for s in labels.values()),
+                "violations": [{"code": c, "labels": sorted(str(x) for x in s)} for c, s in codes.items() if len(s) > 1][:10]}
+
     for r in (raw.get("freq") or {}).values():
         groups = {}
         for row in r["rows"]:
@@ -1192,30 +1410,23 @@ def derive_facts(de: dict, dossier: dict) -> None:
             vals.sort(key=lambda x: (x[0] is None, -(x[1] or 0)))
             tot = sum(n or 0 for _, n in vals)
             top = next(((v, n) for v, n in vals if v is not None), (None, 0))
+            listed = [v for v, _ in vals if v is not None]
             facts["freq"][fid] = {"values": [{"v": v, "n": int(n or 0), "share": round((n or 0) / tot, 4) if tot else 0}
                                              for v, n in vals if v is not None][:50],
                                   "null_n": int(sum(n or 0 for v, n in vals if v is None)), "total": int(tot),
-                                  "distinct": sum(1 for v, _ in vals if v is not None),
-                                  "top1_share": round((top[1] or 0) / tot, 4) if tot else 0}
-    for r in (raw.get("map") or {}).values():
-        groups = {}
-        for row in r["rows"]:
-            rec = _record(r["columns"], row)
-            groups.setdefault(str(rec.get("pair") or ""), []).append((_cell(rec.get("code")), _cell(rec.get("lbl")), _num(rec.get("n"))))
-        for pair, vals in groups.items():
-            a, b = (pair.split(">") + [""])[:2]
-            fa, fb = by_name.get(a.lower()), by_name.get(b.lower())
-            if not fa or not fb:
-                continue
-            codes, names = {}, {}
-            for c, lbl, n in vals:
-                codes.setdefault(c, set()).add(lbl)
-                names.setdefault(lbl, set()).add(c)
-            facts["map"][f"{fa}>{fb}"] = {
-                "a": fa, "b": fb, "rows": [{"code": c, "label": lbl, "n": int(n or 0)} for c, lbl, n in
-                                           sorted(vals, key=lambda x: -(x[2] or 0))][:60],
-                "fd_ab": all(len(s) == 1 for s in codes.values()), "fd_ba": all(len(s) == 1 for s in names.values()),
-                "violations": [{"code": c, "labels": sorted(str(x) for x in s)} for c, s in codes.items() if len(s) > 1][:10]}
+                                  "distinct": _num((de.get("fields") or {}).get(fid, {}).get("distinct")) or len(listed),
+                                  "listed": len(listed), "top1_share": round((top[1] or 0) / tot, 4) if tot else 0}
+    for kind, source in (("map", "map"), ("pair", "pair")):
+        for r in (raw.get(source) or {}).values():
+            groups = {}
+            for row in r["rows"]:
+                rec = _record(r["columns"], row)
+                groups.setdefault(str(rec.get("pair") or ""), []).append((_cell(rec.get("code")), _cell(rec.get("lbl")), _num(rec.get("n"))))
+            for pair, vals in groups.items():
+                a, b = (pair.split(">") + [""])[:2]
+                fa, fb = by_name.get(a.lower()), by_name.get(b.lower())
+                if fa and fb:
+                    facts[kind][f"{fa}>{fb}"] = {"a": fa, "b": fb, **_mapping(vals)}
     for key, r in (raw.get("fd") or {}).items():
         a = key.split("#")[0]
         if not r["rows"]:
@@ -1224,18 +1435,14 @@ def derive_facts(de: dict, dossier: dict) -> None:
         for c, v in rec.items():
             if c.endswith("__fd"):
                 fb = by_name.get(c[:-4])
-                if not fb:
-                    continue
-                facts["fd"].setdefault(a, {})[fb] = {"holds": _num(v) == 1, "bad_groups": int(_num(rec.get(c[:-4] + "__bad")) or 0)}
-                lo, hi = _num(rec.get(c[:-4] + "__lo")), _num(rec.get(c[:-4] + "__hi"))
-                if lo is not None and hi is not None:
-                    facts["cond"].setdefault(a, {})[fb] = {"lo": round(lo, 4), "hi": round(hi, 4)}
+                if fb:
+                    facts["fd"].setdefault(a, {})[fb] = {"holds": _num(v) == 1, "bad_groups": int(_num(rec.get(c[:-4] + "__bad")) or 0)}
     for r in (raw.get("quant") or {}).values():
         for row in r["rows"]:
             rec = _record(r["columns"], row)
             fid = by_name.get(str(rec.get("col") or "").lower())
             if fid:
-                facts["quant"][fid] = {k: _num(rec.get(k)) for k in ("n", "avg", "sum", "p01", "p05", "p25", "p50", "p75", "p95", "p99")}
+                facts["quant"][fid] = {k: _num(rec.get(k)) for k in ("n", "avg", "sum", "p01", "p05", "p25", "p50", "p75", "p95", "p99", "future")}
     for key, r in (raw.get("mutex") or {}).items():
         stmt, rec = stmts.get(r["sid"]), (_record(r["columns"], r["rows"][0]) if r["rows"] else {})
         for i, (fa, fb) in enumerate((stmt or {}).get("pairs") or []):
@@ -1246,12 +1453,6 @@ def derive_facts(de: dict, dossier: dict) -> None:
                 facts["mutex"].append([fa, fb, int(both_null)])
             if both + both_null == total and 0 < both_null < total:
                 facts["co_null"].append([fa, fb, int(both_null)])
-    for r in (raw.get("time") or {}).values():
-        for row in r["rows"]:
-            rec = _record(r["columns"], row)
-            for c, v in rec.items():
-                if c.endswith("__future") and by_name.get(c[:-8]):
-                    facts["time"][by_name[c[:-8]]] = {"future": int(_num(v) or 0)}
     key = {}
     for r in (raw.get("key") or {}).values():
         stmt = stmts.get(r["sid"]) or {}
@@ -1275,17 +1476,32 @@ def derive_facts(de: dict, dossier: dict) -> None:
             key["per_partition"] = {"ok": bool(rows_by) and not bad, "bad": bad[:20], "parts": len(rows_by)}
     if key:
         facts["key"] = key
-    for r in (raw.get("drill") or {}).values():
+    # ── 按需出题的几样 ──
+    for r in (raw.get("nullby") or {}).values():
+        x = ((stmts.get(r["sid"]) or {}).get("field_ids") or [None])[0]
+        if not x:
+            continue
         groups = {}
         for row in r["rows"]:
             rec = _record(r["columns"], row)
-            groups.setdefault(str(rec.get("pair") or ""), []).append((_cell(rec.get("v")), _num(rec.get("n")), _num(rec.get("nn"))))
+            groups.setdefault(str(rec.get("col") or "").lower(), []).append(
+                {"v": _cell(rec.get("v")), "n": int(_num(rec.get("n")) or 0), "nn": int(_num(rec.get("nn")) or 0)})
+        for col, vals in groups.items():
+            a = by_name.get(col)
+            if a and vals:
+                for v in vals:
+                    v["null_rate"] = round(1 - v["nn"] / v["n"], 4) if v["n"] else None
+                facts["nullby"].setdefault(x, {})[a] = vals
+    for r in (raw.get("implies") or {}).values():
+        groups = {}
+        for row in r["rows"]:
+            rec = _record(r["columns"], row)
+            groups.setdefault(str(rec.get("pair") or ""), []).append((_cell(rec.get("a")), _cell(rec.get("b")), int(_num(rec.get("n")) or 0)))
         for pair, vals in groups.items():
-            a, b = (pair.split(">") + [""])[:2]
+            a, b = (pair.split("|") + [""])[:2]
             fa, fb = by_name.get(a.lower()), by_name.get(b.lower())
             if fa and fb:
-                facts["drill"][f"{fa}>{fb}"] = [{"v": v, "n": int(n or 0), "null_rate": round(1 - (nn or 0) / n, 4) if n else None}
-                                                for v, n, nn in vals]
+                facts["implies"].setdefault(fa, {})[fb] = {"cells": [{"a": x, "b": y, "n": n} for x, y, n in vals]}
 def judge(dossier: dict, entries: list, known: dict = None) -> dict:
     """按记录整体重算 → dossier["data_evidence"]（可重复执行）。
 
@@ -1316,7 +1532,7 @@ def judge(dossier: dict, entries: list, known: dict = None) -> dict:
             latest[str(e.get("sid") or "").upper()] = e
         elif e.get("type") == "profile":
             de["errors"].append({"id": cid(e, "error"),
-                                 "error": "旧版的整段画像记录：现在画像按语句编号一条一条记（profile/results/S001.txt），"
+                                 "error": "旧版的整段画像记录：现在画像按语句编号一条一条记（profile/results/S001.json），"
                                           "重新 --stage log-profile --result-file profile/results"})
         else:
             checks_in.append((cid(e), e))
@@ -1377,7 +1593,7 @@ def judge(dossier: dict, entries: list, known: dict = None) -> dict:
             if e.get("standard"):
                 entry["standard"] = True
             ex = explain_claim(entry["claim"] or "", {"columns": entry["columns"] or [], "rows": entry["rows"] or []})
-            entry["holds"], entry["actual"] = ex["holds"], ex["actual"]
+            entry["holds"], entry["actual"], entry["claim_type"] = ex["holds"], ex["actual"], ex["claim_type"]
             if entry["claim"]:
                 entry["note"] = ex["note"] or (f"{ex['skipped']} 行的值为空，没参与判断" if ex["skipped"] else "") \
                     if not entry["note"] else entry["note"]
@@ -1527,16 +1743,17 @@ def render_verification_report(dossier: dict, grain_ids=None) -> str:
         lines.append("|---|---|---|---|---|---|")
         for c in checks:
             lines.append(f"| {c['id']} | {c.get('check_kind') or '—'} | {_names(dossier, c.get('fields'))} | "
-                         f"{c.get('purpose') or '—'} | `{c.get('claim') or '—'}` | {_holds_text(c)} |")
+                         f"{c.get('purpose') or '—'} | {CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')} `{c.get('claim') or '—'}` | {_holds_text(c)} |")
     else:
         lines.append("- 还没有记录任何数据检查")
     failed = [c for c in checks if c.get("holds") is False]
     if failed:
-        lines += ["", "## 不成立的检查要有下文", "每一笔二选一：① 数据就是这样 → 改说明书（改粒度键、改取值、改口径）或写进 conflicts，"
-                  "在依据里引用它的编号；② 主张或 SQL 写错了 → 改了重查，重查后在依据里写「Cxxx 当时主张写错，Cyyy 重查成立」。"
+        lines += ["", "## 不成立的检查要有下文",
+                  "**恒等式**不成立（唯一、一致、重算）是真发现：数据就是这样 → 改说明书或写进 conflicts，在依据里引用它的编号；"
+                  "SQL 写错了 → 重查后交代一句。**阈值**不成立是和预期差得远：改阈值重记（先 `--try` 试算），或照原样落账并在说明书里解释。"
                   "没有下文的，`--stage check` 报缺口。", ""]
-        lines += [f"- {c['id']}（{_names(dossier, c.get('fields'))}）：`{c.get('claim')}`；数据实际：{'；'.join(c.get('actual') or [])}"
-                  for c in failed]
+        lines += [f"- {c['id']}（{CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')}，{_names(dossier, c.get('fields'))}）：`{c.get('claim')}`；"
+                  f"数据实际：{'；'.join(c.get('actual') or [])}" for c in failed]
     lines += ["", "## 基础画像里的事实"]
     flags = field_flags(dossier)
     if flags:
@@ -1637,15 +1854,15 @@ def field_summary(de: dict, dossier: dict, fid: str) -> str:
         fr = facts.get("freq", {}).get(fid)
         if fr:
             vals = "、".join(f"{v['v']} {_n2(v['n'])}（{_pct(v['share'])}）" for v in fr["values"][:8])
-            more = f" …共 {fr['distinct']} 个值" if fr["distinct"] > 8 else ""
+            more = f" …共 {fr['distinct']} 个值" if (fr.get("distinct") or 0) > 8 else ""
             return f"枚举 {fr['distinct']} 个值：{vals}{more}" + (f"｜空值 {_n2(fr['null_n'])}" if fr["null_n"] else "")
         return f"枚举（频次表没记）去重 {_n2(fe.get('distinct'))}{tail}"
     if shape == "measure":
-        q = facts.get("quant", {}).get(fid)
-        base = (f"去重 {_n2(fe.get('distinct'))}｜最小 {_n2(fe.get('min'))}｜最大 {_n2(fe.get('max'))}"
+        base = (f"去重 {_n2(fe.get('distinct'))}｜最小 {_n2(fe.get('min'))}｜最大 {_n2(fe.get('max'))}｜均值 {_n2(_round(fe.get('avg')))}"
                 f"｜负数 {_n2(fe.get('neg'))}｜零值 {_n2(fe.get('zero'))}")
+        q = facts.get("quant", {}).get(fid)
         if q and q.get("p50") is not None:
-            base += "｜P50 " + _n2(q["p50"]) + "｜P99 " + _n2(q["p99"]) + "｜均值 " + _n2(q["avg"])
+            base += f"｜P50 {_n2(q['p50'])}｜P99 {_n2(q['p99'])}"
         return f"度量：{base}{tail}"
     if shape == "id":
         return f"标识：去重 {_n2(fe.get('distinct'))}｜长度 {fe.get('len_min', '—')}–{fe.get('len_max', '—')}{tail}"
@@ -1653,15 +1870,40 @@ def field_summary(de: dict, dossier: dict, fid: str) -> str:
         return f"文本：长度 {fe.get('len_min', '—')}–{fe.get('len_max', '—')}（均 {fe.get('len_avg', '—')}）｜去重 {_n2(fe.get('distinct'))}" \
                + (f"｜空白串 {_n2(fe.get('blank'))}" if fe.get("blank") else "") + tail
     if shape == "time":
-        t = facts.get("time", {}).get(fid) or {}
+        q = facts.get("quant", {}).get(fid) or {}
         return f"时间：{fe.get('min', '—')} ~ {fe.get('max', '—')}｜去重 {_n2(fe.get('distinct'))}" \
-               + (f"｜未来 {t['future']}" if t else "") + tail
+               + (f"｜未来 {_n2(q.get('future'))}" if q.get("future") is not None else "") + tail
     if shape == "constant":
         val = fe.get("min") if fe.get("min") is not None else fe.get("len_min")
         return f"常量：{val}｜非空 {_n2(fe.get('notnull'))}"
     if shape == "all_null":
         return "恒空（一行都没有值）"
     return f"形态 {shape or '未知'}｜去重 {_n2(fe.get('distinct'))}{tail}"
+
+
+def _round(v, digits: int = 4):
+    if isinstance(v, float):
+        return round(v, digits)
+    return v
+
+
+def _null_followers(facts: dict, x: str, by: dict) -> list:
+    """x 的空值跟着哪些列走：按需出题（--null-of x）的结果里，有区分度的那些决定因素。"""
+    out = []
+    for a, vals in (facts.get("nullby", {}).get(x) or {}).items():
+        rows_by = [v for v in vals if v["n"] >= 5]
+        if not rows_by:
+            continue
+        hi = max(rows_by, key=lambda v: v["null_rate"] or 0)
+        lo = min(rows_by, key=lambda v: v["null_rate"] or 0)
+        if (hi["null_rate"] or 0) >= 0.8 and (lo["null_rate"] or 0) <= 0.2:
+            out.append({"a": a, "hi": hi, "lo": lo})
+    return out
+
+
+def ask_command(kind: str, names) -> str:
+    flag = {"null_of": "--null-of", "dist_of": "--dist-of", "implies": "--implies", "pair": "--pair"}[kind]
+    return f"--stage ask {flag} {','.join(names)}"
 
 
 ROLE_SHAPE_HINTS = {
@@ -1673,7 +1915,6 @@ ROLE_SHAPE_HINTS = {
     ("relation", "enum"): "只有几个不同的值：它指向的对象很少，还是它其实是分类？",
 }
 
-
 STRONG_MISMATCH = {("measure", "enum"), ("dimension", "id"), ("label", "id"), ("attribute", "constant"), ("label", "text")}
 
 
@@ -1683,7 +1924,8 @@ def role_shape_mismatches(dossier: dict, strong_only: bool = False) -> list:
     强的（数值度量其实只有几个值、维度其实是标识、属性是常量）进意外清单；弱的（关系列只有几个值）只进问题。
     """
     de = dossier.get("data_evidence") or {}
-    top = set(((dossier.get("skeleton") or {}).get("identity_candidates") or [{}])[0].get("ids") or []) if dossier.get("skeleton") else set()
+    cands = (dossier.get("skeleton") or {}).get("identity_candidates") or []
+    top = set(cands[0].get("ids") or []) if cands else set()
     out = []
     for f in dossier.get("fields") or []:
         role, shape = f.get("role") or "", ((de.get("fields") or {}).get(f["id"]) or {}).get("shape") or ""
@@ -1728,10 +1970,11 @@ def surprises(dossier: dict, manual: dict = None) -> list:
         syn = _synonyms([v["v"] for v in fr["values"]])
         if syn:
             add(f"{f.get('name')} 疑似同义值：" + "、".join(f"{a} / {b}" for a, b in syn[:4]), [fid], f.get("role"))
-    for fid, m in facts.get("map", {}).items():
-        if m["violations"]:
-            add(f"{by.get(m['a'], {}).get('name')} → {by.get(m['b'], {}).get('name')} 不是一对一：" + "；".join(
-                f"{v['code']} 对应 {v['labels']}" for v in m["violations"][:4]), [m["a"], m["b"]])
+    for kind in ("map", "pair"):
+        for fid, m in facts.get(kind, {}).items():
+            if m["violations"]:
+                add(f"{by.get(m['a'], {}).get('name')} → {by.get(m['b'], {}).get('name')} 不是一对一：" + "；".join(
+                    f"{v['code']} 对应 {v['labels']}" for v in m["violations"][:4]), [m["a"], m["b"]])
     for fid, fe in fields.items():
         f = by.get(fid) or {}
         if fe.get("shape") == "measure" and (fe.get("neg") or 0) > 0:
@@ -1741,21 +1984,17 @@ def surprises(dossier: dict, manual: dict = None) -> list:
             add(f"{f.get('name')} 过半是 0（{_n2(fe.get('zero'))} 行）", [fid], "measure")
         if f.get("nullable") is False and (fe.get("null_rate") or 0) > 0:
             add(f"{f.get('name')} DDL 说非空，数据里有空值 {_pct(fe.get('null_rate'))}", [fid])
-    for a, others in facts.get("cond", {}).items():
-        for b, r in others.items():
-            if a in by and b in by and ((r["lo"] <= 0.05 and r["hi"] >= 0.5) or (r["hi"] >= 0.95 and r["lo"] <= 0.5)):
-                dr = facts.get("drill", {}).get(f"{a}>{b}")
-                detail = ""
-                if dr:
-                    lo = [x for x in dr if (x["null_rate"] or 0) <= 0.05 and x["n"]]
-                    hi = [x for x in dr if (x["null_rate"] or 0) >= 0.95 and x["n"]]
-                    detail = "：" + "；".join([f"{by[a]['name']}={x['v']} 时 {1 - x['null_rate']:.0%} 有值（{x['n']} 行）" for x in lo[:3]]
-                                            + [f"{by[a]['name']}={x['v']} 时 {x['null_rate']:.0%} 为空（{x['n']} 行）" for x in hi[:3]])
-                add(f"{by[b]['name']} 的空值取决于 {by[a]['name']}（各取值下非空率 {r['lo']:.0%} ~ {r['hi']:.0%}）{detail}", [a, b])
+    for x, others in facts.get("nullby", {}).items():
+        for fl in _null_followers(facts, x, by):
+            add(f"{by[x]['name']} 的空值跟着 {by[fl['a']]['name']} 走：{by[fl['a']]['name']}={fl['hi']['v']} 时 {fl['hi']['null_rate']:.0%} 为空"
+                f"（{fl['hi']['n']} 行）；={fl['lo']['v']} 时 {fl['lo']['null_rate']:.0%} 为空（{fl['lo']['n']} 行）", [x, fl["a"]])
     for fa, fb, n in facts.get("mutex", []):
         add(f"{by.get(fa, {}).get('name')} 和 {by.get(fb, {}).get('name')} 从不同时有值（互斥；同时为空 {n} 行）", [fa, fb])
     for fa, fb, n in facts.get("co_null", []):
         add(f"{by.get(fa, {}).get('name')} 和 {by.get(fb, {}).get('name')} 要么都有值要么都为空（同进同出；同时为空 {n} 行）", [fa, fb])
+    for fid, t in facts.get("quant", {}).items():
+        if t.get("future"):
+            add(f"{by.get(fid, {}).get('name')} 有 {t['future']} 行是未来的日期", [fid])
     k = facts.get("key") or {}
     if k:
         names = ", ".join(by.get(i, {}).get("name", i) for i in k.get("fields") or [])
@@ -1785,16 +2024,18 @@ def surprises(dossier: dict, manual: dict = None) -> list:
 
 
 def questions(dossier: dict, manual: dict = None, limit: int = 80) -> list:
-    """留给模型的问题：按 角色 × 事实 套出来的问句，答得了的写进说明书，答不了的自己写 SQL 查。"""
+    """留给模型的问题：按 角色 × 事实 套出来的问句，答得了的写进说明书，答不了的自己写 SQL 查；
+    要再探的带上出题命令（--stage ask）。"""
     de = dossier.get("data_evidence") or {}
     facts, fields = de.get("facts") or {}, de.get("fields") or {}
     by = {f["id"]: f for f in dossier.get("fields") or []}
+    cands = (dossier.get("skeleton") or {}).get("identity_candidates") or []
+    top = set(cands[0].get("ids") or []) if cands else set()
     out = []
 
-    def add(role, text, fids):
+    def add(role, text, fids=()):
         out.append({"role": role, "text": text, "fields": list(fids)})
 
-    top = set(((dossier.get("skeleton") or {}).get("identity_candidates") or [{}])[0].get("ids") or []) if dossier.get("skeleton") else set()
     for fid, fr in facts.get("freq", {}).items():
         f = by.get(fid) or {}
         role, name = f.get("role") or "attribute", f.get("name")
@@ -1811,8 +2052,10 @@ def questions(dossier: dict, manual: dict = None, limit: int = 80) -> list:
             vals = [str(v["v"]).lower() for v in fr["values"]]
             if not set(vals) <= {"y", "n", "0", "1", "true", "false", "是", "否"}:
                 add("label", f"{name} 是标签，取值却有 {vals[:6]}——是等级而不是是否？或是两种写法混用？", [fid])
-            if len(fr["values"]) == 1:
-                add("label", f"{name} 只有一个取值 {fr['values'][0]['v']}——规则失效，还是范围内本来就没有另一种？", [fid])
+    labels = [f for f in dossier["fields"] if f.get("role") == "label"]
+    if len(labels) >= 2 and not facts.get("implies"):
+        add("label", f"{len(labels)} 个标签之间谁推出谁、谁和谁互斥（如 is_vip=Y 的行 is_active 是不是都 Y）？"
+                     f"想知道就问一个：{ask_command('implies', [labels[0]['name']])}（一次看它和所有别的标签）")
     for fid, fe in fields.items():
         f = by.get(fid) or {}
         role, name, rate = f.get("role") or "attribute", f.get("name"), fe.get("null_rate") or 0
@@ -1824,38 +2067,36 @@ def questions(dossier: dict, manual: dict = None, limit: int = 80) -> list:
             if fe.get("distinct") and de.get("rows") and fe["distinct"] <= 12 and f.get("transform_type") not in ("aggregate", "pivot", "window"):
                 add("measure", f"{name} 是度量却只有 {fe['distinct']} 个不同的值——它是不是其实是个分类？", [fid])
         if rate >= 0.01 and role in ("attribute", "relation", "measure"):
-            cond = [(a, b) for a, others in facts.get("cond", {}).items() for b, r in others.items()
-                    if b == fid and ((r["lo"] <= 0.05 and r["hi"] >= 0.5) or (r["hi"] >= 0.95 and r["lo"] <= 0.5))]
-            if cond:
-                dr = facts.get("drill", {}).get(f"{cond[0][0]}>{fid}") or []
-                add(role, f"{name} 的空值率 {rate:.0%}，取决于 {by.get(cond[0][0], {}).get('name')}"
-                           + ("：" + "；".join(f"={x['v']} 时 {x['null_rate']:.0%} 为空" for x in dr[:4] if (x["null_rate"] or 0) >= 0.5)
-                              if dr else "") + "——把空值含义写进族里（不适用 / 没采集）", [fid, cond[0][0]])
+            followers = _null_followers(facts, fid, by) if facts.get("nullby", {}).get(fid) else []
+            if followers:
+                fl = followers[0]
+                add(role, f"{name} 的空值率 {rate:.0%}，跟着 {by[fl['a']]['name']} 走：={fl['hi']['v']} 时 {fl['hi']['null_rate']:.0%} 为空"
+                           f"——把空值含义写进族里（不适用 / 没采集）", [fid, fl["a"]])
+            elif fid in (facts.get("nullby") or {}):
+                add(role, f"{name} 的空值率 {rate:.0%}，不跟着任何一个枚举列走（都问过了）——是没采集、还是跟着范围外的列走？写进族的 nullable_meaning，或自己写 SQL 查", [fid])
             else:
-                add(role, f"{name} 的空值率 {rate:.0%}——空是什么意思？（不适用 / 没采集 / 上游就没有；写进族的 nullable_meaning）", [fid])
+                add(role, f"{name} 的空值率 {rate:.0%}——空是什么意思？它跟着谁走？（{ask_command('null_of', [name])}；"
+                           "答清了写进族的 nullable_meaning）", [fid])
         if role == "relation" and de.get("rows") and fe.get("distinct") and fid not in top:
             add("relation", f"{name} 指向哪个对象？平均每个被指向对象 {de['rows'] / fe['distinct']:.1f} 行"
                             + (f"；空值率 {rate:.0%}——没建立关系的行是什么情况？" if rate else "")
                             + ("；只有几个不同的值——它指向的对象很少，还是它其实是分类？" if fe.get("shape") == "enum" else ""), [fid])
         if role == "dimension" and fe.get("distinct") and de.get("rows") and fe["distinct"] >= 0.9 * de["rows"]:
             add("dimension", f"{name} 当维度看，却几乎每行一个值——它是不是其实是标识（关系）？", [fid])
-        if (facts.get("time", {}).get(fid) or {}).get("future"):
-            add(role, f"{name} 有 {facts['time'][fid]['future']} 行是未来的日期——对这一列正常吗（预计日期本来就在未来）？", [fid])
     for key, m in facts.get("map", {}).items():
         if m["violations"]:
             add("dimension", f"{by.get(m['a'], {}).get('name')} → {by.get(m['b'], {}).get('name')} 的对应不是一对一（"
                              + "；".join(f"{v['code']} 对应 {v['labels']}" for v in m["violations"][:3]) + "）——哪个对？是历史值还是脏数据？",
                 [m["a"], m["b"]])
     for a, others in facts.get("fd", {}).items():
-        deps = [b for b, r in others.items() if r["holds"] and (by.get(b) or {}).get("role") in ("dimension", "label")]
-        if deps and (by.get(a) or {}).get("role") in ("dimension", "label"):
+        deps = [b for b, r in others.items() if r["holds"] and (by.get(b) or {}).get("role") in ("dimension", "label", "attribute")]
+        if deps and (by.get(a) or {}).get("role") in ("dimension", "relation") and a not in top:
             add("dimension", f"{by[a]['name']} 决定 {', '.join(by[b]['name'] for b in deps[:5])}（每个取值只对应它们的一个值）——是层级吗？写进说明书",
                 [a] + deps[:5])
     for s in surprises(dossier, manual):
         if "不唯一" in s["text"] or "就唯一了" in s["text"] or "不是一对一" in s["text"] or "死列" in s["text"]:
             first = next((by[i] for i in s["fields"] if i in by), {})
-            out.append({"role": s["role"] or first.get("role") or "attribute", "text": s["text"] + "——解释它，或写进 conflicts",
-                        "fields": s["fields"]})
+            out.append({"role": s["role"] or first.get("role") or "attribute", "text": s["text"] + "——解释它，或写进 conflicts", "fields": s["fields"]})
     seen, uniq = set(), []
     for q in out:
         key = (q["role"], q["text"])
@@ -1866,7 +2107,7 @@ def questions(dossier: dict, manual: dict = None, limit: int = 80) -> list:
 
 
 def render_profile_report(dossier: dict, manual: dict = None) -> str:
-    """画像报告（给模型读）：进度 → 意外清单 → 留给你的问题 → 每列一行事实 → 依赖与联动。"""
+    """画像报告（给模型读）：进度 → 意外清单 → 留给你的问题 → 每列一行事实 → 粒度键分析 → 依赖与联动。"""
     de = dossier.get("data_evidence") or {}
     facts, prof = de.get("facts") or {}, de.get("profile") or {}
     by = {f["id"]: f for f in dossier.get("fields") or []}
@@ -1876,7 +2117,7 @@ def render_profile_report(dossier: dict, manual: dict = None) -> str:
          + (f"｜没探到的语句 {len(prof['pending'])} 条：{', '.join(prof['pending'][:12])}{'…' if len(prof['pending']) > 12 else ''}" if prof.get("pending") else "")
          + (f"｜第一轮缺 {len(prof['missing'])} 个指标：{', '.join(prof['missing'][:6])}" if prof.get("missing") else "")]
     if not de.get("rows"):
-        L += ["", "还没记画像：用 dbkit 逐个执行 profile/ 下的文件，结果按编号存成 profile/results/S001.txt，`--stage log-profile` 记下"]
+        L += ["", "还没记画像：用 dbkit 逐个执行 profile/ 下的文件，结果（JSON）按编号存成 profile/results/S001.json，`--stage log-profile` 记下"]
         return "\n".join(L) + "\n"
     # ── 意外 ──
     ss = surprises(dossier, manual)
@@ -1884,8 +2125,9 @@ def render_profile_report(dossier: dict, manual: dict = None) -> str:
     L += [f"- {s['text']}" for s in ss] or ["- 没有发现意外"]
     # ── 问题 ──
     qs = questions(dossier, manual)
-    L += ["", f"## 留给你的问题（{len(qs)} 条）", "按角色套出来的问句：答得了的写进说明书（含义、空值含义、码表、矛盾），答不了的自己写 SQL 查。", ""]
-    cur = None
+    L += ["", f"## 留给你的问题（{len(qs)} 条）",
+          "按角色套出来的问句：答得了的写进说明书（含义、空值含义、码表、矛盾），答不了的自己写 SQL 查；"
+          "带 `--stage ask` 的是第二档——问到了才出题（条件非空、分位、标签蕴含、两列对应），执行后 `--stage log-profile` 记下。", ""]
     for role in [r for r in _ROLE_ORDER if any(q["role"] == r for q in qs)]:
         L.append(f"### {_ROLE_LABELS[role]}")
         L += [f"- {q['text']}" for q in qs if q["role"] == role]
@@ -1921,26 +2163,46 @@ def render_profile_report(dossier: dict, manual: dict = None) -> str:
             if held:
                 L.append(f"- {by.get(a, {}).get('name', a)} → {', '.join(held[:12])}")
         L.append("")
-    if facts.get("map"):
+    if facts.get("map") or facts.get("pair"):
         L.append("### 码值 ↔ 名称")
-        for m in facts["map"].values():
+        for m in list(facts["map"].values()) + list(facts.get("pair", {}).values()):
             tag = "一对一" if m["fd_ab"] and m["fd_ba"] else ("码值→名称 一对一" if m["fd_ab"] else "不是一对一")
             L.append(f"- {by.get(m['a'], {}).get('name')} → {by.get(m['b'], {}).get('name')}（{tag}）：" + "、".join(
                 f"{r['code']}={r['label']}（{r['n']}）" for r in m["rows"][:12]) + (" …" if len(m["rows"]) > 12 else ""))
         L.append("")
-    cond = [(a, b, r) for a, others in facts.get("cond", {}).items() for b, r in others.items()
-            if (r["lo"] <= 0.05 and r["hi"] >= 0.5) or (r["hi"] >= 0.95 and r["lo"] <= 0.5)]
-    if cond:
-        L.append("### 条件非空（某列的空值率随某个枚举列的取值变化）")
-        for a, b, r in cond:
-            dr = facts.get("drill", {}).get(f"{a}>{b}") or []
-            detail = "；".join(f"{by[a]['name']}={x['v']}：{x['null_rate']:.0%} 为空" for x in dr[:5]) if dr else "（追查语句还没记：记了能看到是哪个取值）"
-            L.append(f"- {by.get(b, {}).get('name')} 按 {by.get(a, {}).get('name')} 看，非空率 {r['lo']:.0%} ~ {r['hi']:.0%}：{detail}")
+    nullby = [(x, fl) for x in facts.get("nullby", {}) for fl in _null_followers(facts, x, by)]
+    if nullby:
+        L.append("### 条件非空（按需出题的结果）")
+        for x, fl in nullby:
+            vals = facts["nullby"][x][fl["a"]]
+            L.append(f"- {by[x]['name']} 跟着 {by[fl['a']]['name']} 走：" + "；".join(
+                f"={v['v']} 时 {v['null_rate']:.0%} 为空（{v['n']} 行）" for v in sorted(vals, key=lambda v: v['n'], reverse=True)[:6]))
+        L.append("")
+    if facts.get("implies"):
+        L.append("### 标签蕴含（按需出题的结果）")
+        for a, others in facts["implies"].items():
+            for b, m in others.items():
+                bys = {}
+                for c in m["cells"]:
+                    bys.setdefault(c["a"], {})[c["b"]] = c["n"]
+                lines = []
+                for av, bs in bys.items():
+                    if len(bs) == 1:
+                        lines.append(f"{by[a]['name']}={av} → {by[b]['name']}={next(iter(bs))}")
+                    elif len(bs) < len({c['b'] for c in m['cells']}):
+                        lines.append(f"{by[a]['name']}={av} 时 {by[b]['name']} 不会是 {', '.join(str(x) for x in {c['b'] for c in m['cells']} - set(bs))}")
+                if lines:
+                    L.append(f"- {'；'.join(lines[:4])}")
         L.append("")
     if facts.get("mutex") or facts.get("co_null"):
         L.append("### 互斥 / 同进同出")
         L += [f"- {by.get(a, {}).get('name')} × {by.get(b, {}).get('name')}：从不同时有值" for a, b, _ in facts["mutex"]]
         L += [f"- {by.get(a, {}).get('name')} × {by.get(b, {}).get('name')}：要空一起空" for a, b, _ in facts["co_null"]]
+    L += ["", "## 第二档（问到了才出题）",
+          "- 条件非空：某列的空值是不是跟着某个列走 → `--stage ask --null-of 列`",
+          "- 分位：度量列的分布 → `--stage ask --dist-of 列`（不带列 = 全部度量列）",
+          "- 标签蕴含：谁推出谁、谁和谁互斥 → `--stage ask --implies 列`",
+          "- 两列对应：任意两列是不是一对一 → `--stage ask --pair 列A,列B`"]
     return "\n".join(L) + "\n"
 
 

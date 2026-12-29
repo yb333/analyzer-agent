@@ -49,7 +49,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_manual as om  # noqa: E402
 import ontology_view as ov  # noqa: E402
 
-STAGES = ("prepare", "summary", "fields", "inspect", "log-profile", "profile", "log", "report", "check", "render", "schema")
+STAGES = ("prepare", "summary", "fields", "inspect", "log-profile", "profile", "ask", "log", "report", "check", "render", "schema")
 STAGES_WITHOUT_ASSET = ("schema",)
 
 
@@ -102,7 +102,7 @@ def _grain_ids(args, asset_dir) -> list:
 
 
 def _read_text(inline: str, paths, what: str) -> str:
-    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
+    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.json / *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
     if inline:
         return inline
     if isinstance(paths, (str, Path)) and not str(paths):
@@ -113,7 +113,7 @@ def _read_text(inline: str, paths, what: str) -> str:
         if not p.exists():
             print(f"错误: {what}文件不存在 {p}", file=sys.stderr)
             sys.exit(2)
-        files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".txt", ".result", ".csv")) if p.is_dir() else [p]
+        files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
         if p.is_dir() and not files:
             print(f"错误: {what}目录里没有结果文件（*.txt / *.result / *.csv）：{p}", file=sys.stderr)
             sys.exit(2)
@@ -162,9 +162,10 @@ def stage_prepare(args) -> None:
           "`--stage inspect --step step_1`（某一步）",
           f"写说明书：把 manual_skeleton.json 另存为 {work / 'manual.json'}，按 `--stage schema` 填；"
           "写完 `--stage check`",
-          "查数据（必做）：用 dbkit 逐个执行 profile/ 下的文件（每条语句一个文件），结果按编号存成 profile/results/编号.txt，"
-          "`--stage log-profile --result-file _internal/ontology/profile/results` 记下；"
-          "自己的疑问写成 SQL + 一句主张，`--stage log` 记下")
+          "查数据（必做）：用 dbkit 逐个执行 profile/ 下的文件（每条语句一个文件），结果选 JSON 输出、原样按编号存成 profile/results/编号.json，"
+          "`--stage log-profile --result-file _internal/ontology/profile/results` 记下；工具会接着出下一批，照做直到它说语句都记完了",
+          "然后读画像报告 profile_report.md（意外清单 / 留给你的问题）；要再探的用 `--stage ask` 出题；自己的疑问写成 SQL + 一句主张，"
+          "先 `--stage log --try` 试算，再落账")
 
 
 def stage_summary(args) -> None:
@@ -175,6 +176,41 @@ def stage_profile(args) -> None:
     dossier = _open(args)
     manual = _load_manual_if_any(args, args.asset_dir)
     print(ovc.render_profile_report(dossier, manual), end="")
+
+
+def stage_ask(args) -> None:
+    """按问题出题（第二档）：--null-of 列 / --dist-of 列 / --implies 列 / --pair 列A,列B → 画像脚本里多出几条语句。"""
+    dossier = _open(args)
+    work = _work(args.asset_dir)
+    de = dossier.get("data_evidence") or {}
+    if not de.get("rows"):
+        print("错误: 还没记画像——先跑第一轮（profile/ 下的文件）并 `--stage log-profile`，有了形态才出得了题", file=sys.stderr)
+        sys.exit(2)
+    given = [(k, [x for x in v.split(",") if x.strip()]) for k, v in (("null_of", args.null_of), ("dist_of", args.dist_of),
+                                                                     ("implies", args.implies), ("pair", args.pair)) if v.strip()]
+    if not given:
+        print("错误: --stage ask 要带一个问题：--null-of 列（空值跟着谁走）/ --dist-of 列（分布）/ --implies 列（标签蕴含）/ --pair 列A,列B（两列对应）",
+              file=sys.stderr)
+        sys.exit(2)
+    try:
+        asks = [ovc.normalize_ask(dossier, kind, names) for kind, names in given]
+    except ovc.CheckError as e:
+        print(f"错误: {e}", file=sys.stderr)
+        sys.exit(2)
+    known = dossier.get("asks") or []
+    added = [a for a in asks if a not in known]
+    dossier["asks"] = known + added
+    if not added:
+        print("这个问题问过了，题已经在画像脚本里；没记结果的用 dbkit 执行、`--stage log-profile` 记下")
+    else:
+        (work / "asks.json").write_text(json.dumps(dossier["asks"], ensure_ascii=False, indent=1), encoding="utf-8")
+        before = {s["id"] for s in (dossier.get("profile_script") or {}).get("statements") or []}
+        script = _write_profile(dossier, work, args.dialect, args.scope, _load_manual_if_any(args, args.asset_dir))
+        new = [s for s in script["statements"] if s["id"] not in before]
+        print("已出题（第二档）：" + "；".join(f"{s['id']} {s['purpose']}" for s in new))
+        print(f"用 dbkit 逐个执行 profile/ 下对应的文件（{_format_list(s['id'] for s in new)}），结果（JSON）按编号存成 profile/results/编号.json，"
+              "`--stage log-profile --result-file profile/results` 记下")
+    _next("记完后读画像报告：`--stage profile`（或 profile_report.md）里对应的小节")
 
 
 def stage_fields(args) -> None:
@@ -229,12 +265,67 @@ _AFTER_DATA = ("读检查报告：成立的检查，在说明书对应信息的 
 
 
 def _after_refuted(c: dict, names: str) -> tuple:
-    """不成立不是结论，是待办：数据实际是什么已经摆在上面，下一步二选一。"""
-    return (f"C{c['id'][1:]} 不成立——数据实际：{'；'.join(c.get('actual') or [])}。二选一：",
+    """不成立不是结论，是待办：数据实际是什么已经摆在上面，下一步按记录的类型给路。"""
+    head = f"{c['id']} 不成立（{ovc.CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')}）——数据实际：{'；'.join(c.get('actual') or [])}"
+    if c.get("claim_type") == "threshold":
+        return (head + "。阈值不成立 = 和预期差得远：",
+                "① 这就是事实 → 照原样落账（已记下），在说明书对应信息的 evidence 里写上 " + c["id"] + " 并解释",
+                "② 阈值写得不合理 → 对着同一个结果文件改阈值，加 `--try` 先试算，再 `--stage log` 重记；"
+                "重记后在 evidence 里写「" + c["id"] + " 阈值写错，Cxxx 重记」",
+                "没有下文的不成立检查，`--stage check` 会报缺口")
+    return (head + "。恒等式不成立是真发现，二选一：",
             "① 数据就是这样 → 改说明书（改粒度键 row.grain_fields / 改取值 / 改口径）或写进 conflicts，"
             "并在那条信息的 evidence 里写上 " + c["id"],
-            "② 主张或 SQL 写错了 → 改了用 `--stage log` 重查，重查成立后在 evidence 里写「" + c["id"] + " 当时主张写错，Cxxx 重查成立」",
+            "② SQL 写错了 → 改了用 `--stage log` 重查（先 `--try`），重查成立后在 evidence 里写「" + c["id"] + " 当时写错，Cxxx 重查成立」",
             "没有下文的不成立检查，`--stage check` 会报缺口")
+
+
+def _try_check(dossier: dict, args, tables: list) -> None:
+    """试算：结果在本地，当场算出结论、数据实际是什么、每列的实测摘要——不落账、不占编号。"""
+    claim = args.claim or ""
+    try:
+        ovc.make_check(dossier, args.purpose or "试算", _read_text(args.sql, args.sql_file, "SQL"), tables,
+                       fields=args.fields, kind=args.kind, claim=claim, scope=args.scope)
+        names_ok = True
+    except ovc.CheckError as e:
+        if "要写目的" in str(e):
+            pass                                   # 试算可以不写目的
+        elif "不在结果里" in str(e) or "写法认不出" in str(e) or "只能写" in str(e) or "里的" in str(e):
+            print(f"试算：主张写不了——{e}", file=sys.stderr)
+            sys.exit(2)
+        else:
+            print(f"试算：结果用不了——{e}", file=sys.stderr)
+            sys.exit(2)
+    table = tables[0] if tables else {"columns": [], "rows": []}
+    if table.get("error") or table.get("truncated"):
+        print("试算：结果用不了——" + ("dbkit 报错：" + table["error"] if table.get("error") else
+                                    f"结果被截断（count={table['truncated']}，只返回 {len(table['rows'])} 行），缩小范围重跑"), file=sys.stderr)
+        sys.exit(2)
+    ex = ovc.explain_claim(claim, table)
+    kind = ovc.CLAIM_TYPE_LABELS.get(ex["claim_type"], "")
+    verdict = {True: "成立", False: "不成立", None: "只留证，不判" if not claim else "判不了"}[ex["holds"]]
+    print(f"试算（不落账）：{verdict}" + (f"｜{kind}" if claim else "") + (f"｜{ex['note']}" if claim and ex["note"] else ""))
+    for line in ex["actual"]:
+        print(f"  数据实际：{line}")
+    print("  实测摘要：")
+    for line in ovc.summarize_table(table):
+        print(f"    - {line}")
+    _next(*_try_next(ex, claim, kind))
+
+
+def _try_next(ex: dict, claim: str, kind: str) -> list:
+    if not claim:
+        return ["这句是恒等式（唯一、一致、重算）就写精确主张；是探索（取值、组合、分布）就对着实测摘要写阈值，如 `distinct(v) <= 10`、`max(n) / sum(n) < 0.9`",
+                "写好后去掉 --try 落账；不想判就只留证（不写 --claim）直接落账"]
+    if ex["holds"] is True:
+        return [f"照这个写法落账（去掉 --try），在说明书对应信息的 evidence 里引用它（{kind}）"]
+    if ex["holds"] is False:
+        if kind == "阈值":
+            return ["阈值和实测差得远：这就是事实 → 照原样落账，并在说明书里解释；",
+                    "或阈值写得不合理 → 对着实测摘要改阈值（同一结果文件不用重跑），加 --try 再试一次，再落账"]
+        return ["恒等式不成立是真发现：照原样落账（去掉 --try），然后改说明书或写进 conflicts，在依据里引用它",
+                "SQL 写错了 → 改 SQL 重查"]
+    return ["判不了：按上面的原因改主张或 SQL；结果在本地，改完加 --try 再试，不用重跑"]
 
 
 def _result_files(paths) -> list:
@@ -244,7 +335,7 @@ def _result_files(paths) -> list:
         if not p.exists():
             print(f"错误: 结果文件不存在 {p}", file=sys.stderr)
             sys.exit(2)
-        files += sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".txt", ".result", ".csv")) if p.is_dir() else [p]
+        files += sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
     return files
 
 
@@ -266,7 +357,7 @@ def stage_log_profile(args) -> None:
     else:
         files = _result_files(args.result_file)
         if not files:
-            print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 逐个执行 profile/ 下的文件，结果按编号存成 profile/results/S001.txt，"
+            print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 逐个执行 profile/ 下的文件，结果按编号存成 profile/results/S001.json，"
                   "--result-file 带上这个目录", file=sys.stderr)
             sys.exit(2)
         by_sid, unknown = ovc.match_result_files(files, script)
@@ -340,7 +431,7 @@ def _profile_next(work: Path, pending: list, grain: list, de: dict) -> list:
     """记完画像后下一步说什么：还有没跑的就接着跑；都跑完了就转去写说明书 / 标准检查 / 自己的检查。"""
     if pending:
         return [f"还没记结果的画像语句 {len(pending)} 条：用 dbkit 逐个执行 profile/ 下对应的文件（{_format_list(pending)}），"
-                f"结果按编号存成 profile/results/编号.txt，再 `--stage log-profile --result-file profile/results`",
+                f"结果按编号存成 profile/results/编号.json，再 `--stage log-profile --result-file profile/results`",
                 "做多少记多少；不想跑的跳过，画像报告里会标出哪些没探到"]
     facts = de.get("facts") or {}
     if facts.get("key") and not (de.get("checks") or []):
@@ -365,11 +456,15 @@ def stage_log(args) -> None:
         print("错误: 缺 SQL（--sql 或 --sql-file）", file=sys.stderr)
         sys.exit(2)
     if not result.strip():
-        print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 执行 SQL，把结果如实记下来",
+        print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 执行 SQL，结果选 JSON 输出、原样存成文件",
               file=sys.stderr)
         sys.exit(2)
+    tables = ovc.parse_result_text(result)
+    if args.try_:
+        _try_check(dossier, args, tables)
+        return
     try:
-        entry = ovc.make_check(dossier, args.purpose, sql, ovc.parse_result_text(result), fields=args.fields,
+        entry = ovc.make_check(dossier, args.purpose, sql, tables, fields=args.fields,
                                kind=args.kind, claim=args.claim, scope=args.scope)
     except ovc.CheckError as e:
         print(f"错误: {e}", file=sys.stderr)
@@ -501,8 +596,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--claim", default="", help="log：一句能判真假的主张，如 \"key_cnt = row_cnt\"；不写只留证")
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
-    p.add_argument("--result", default="", help="log / log-profile：查询结果文本（内联；log-profile 内联时要带 --statement）")
+    p.add_argument("--result", default="", help="log / log-profile：查询结果（内联；dbkit 的 JSON 或文本；log-profile 内联时要带 --statement）")
+    p.add_argument("--try", dest="try_", action="store_true", help="log：只试算不落账——按结果算出结论、数据实际是什么、实测摘要，看完再决定怎么写")
     p.add_argument("--statement", default="", help="log-profile：内联结果对应的画像语句编号（如 S009）")
+    p.add_argument("--null-of", dest="null_of", default="", help="ask：这一列的空值是不是跟着某个列走（列名或编号）")
+    p.add_argument("--dist-of", dest="dist_of", default="", help="ask：这些度量列的分布（列名，逗号分隔；省略 = 全部度量列）")
+    p.add_argument("--implies", default="", help="ask：这个标签和别的标签之间谁推出谁、谁和谁互斥（列名或编号）")
+    p.add_argument("--pair", default="", help="ask：两列的对应表，如 cust_type,cust_type_name")
     p.add_argument("--result-file", action="append", help="log：查询结果文本所在文件，可给多次；log-profile：结果目录 profile/results（按文件名里的语句编号认；表头一行+数据行；CSV/制表符/竖线/Markdown）")
     # manual
     p.add_argument("--manual", default="", help="check/render：说明书路径（默认 _internal/ontology/manual.json）")
@@ -520,7 +620,7 @@ def main():
         return
     fields = [x for x in re.split(r"[,\s，]+", getattr(args, "fields", "") or "") if x]
     args.fields = fields
-    {"prepare": stage_prepare, "summary": stage_summary, "fields": stage_fields, "profile": stage_profile,
+    {"prepare": stage_prepare, "summary": stage_summary, "fields": stage_fields, "profile": stage_profile, "ask": stage_ask,
      "inspect": stage_inspect, "log-profile": stage_log_profile, "log": stage_log,
      "report": stage_report, "check": stage_check, "render": stage_render}[args.stage](args)
 

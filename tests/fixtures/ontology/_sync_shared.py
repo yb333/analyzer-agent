@@ -20,10 +20,13 @@ OBJECT = ROOT / "dws-object-ontology" / "references" / "object_checks.py"
 
 # 对象级文件里这一段的定义顺序（与资产级文件里的先后一致）
 SHARED = ["CheckError", "_FORBIDDEN", "ensure_readonly",
-          "_is_rule", "_detect_delimiter", "_records", "parse_result_text", "_NOISE_RE", "_RULE_RE", "parse_result_file",
+          "_is_rule", "_detect_delimiter", "_records", "_json_tables", "parse_result_text", "_NOISE_RE", "_RULE_RE", "parse_result_file",
           "_ALLOWED", "_AGG_FNS", "_ROW_FNS", "_BINOPS", "_CMPOPS", "_CLAIM_WORDS", "_Missing", "_num", "_cell",
           "_is_word", "_normalize_claim", "_fn_name", "compile_claim", "claim_names", "_Undecidable", "_UnknownName",
-          "_agg", "_eval", "evaluate_claim", "_now", "read_log", "append_log"]
+          "_agg", "_eval", "evaluate_claim",
+          # 把一笔检查说清楚：结论、原因、数据实际是什么、是恒等式还是阈值——两个技能的 log --try 与报告共用
+          "_fmt_val", "_n2", "_unparse", "_counterexamples", "explain_claim", "claim_type", "CLAIM_TYPE_LABELS", "summarize_table",
+          "_now", "read_log", "append_log"]
 
 # 赋值语句前面的说明注释（ast 的行区间不含它），按名字补回去
 LEADING_COMMENTS = {

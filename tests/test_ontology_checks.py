@@ -13,6 +13,7 @@
     pytest tests/test_ontology_checks.py -v
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -31,7 +32,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_view as ov  # noqa: E402
 from _golden import log_all_checks, make_asset_dir, run_profile  # noqa: E402
 from _reference_manual import reference_manual  # noqa: E402
-from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv  # noqa: E402
+from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv, to_json  # noqa: E402
 
 T = "dws.dwb_cust_asset_d"
 EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": [], "ids": {}}
@@ -289,8 +290,8 @@ class TestJudge:
         de = d["data_evidence"]
         prof = de["profile"]
         assert prof["rows"] == 400 and prof["missing"] == [] and prof["pending"] == []
-        assert prof["statements_done"] == prof["statements_total"] == 44 and prof["columns_profiled"] == 754   # 第一轮 8 + 第二轮 34 + 标准检查 1 + 追查 1
-        assert de["rows"] == 400 and len(de["fields"]) == 132 and sorted(de["statements"]) == [f"S{i:03d}" for i in range(1, 45)]
+        assert prof["statements_done"] == prof["statements_total"] == 23 and prof["columns_profiled"] == 854   # 第一轮 8 + 必做 13 + 按需 2
+        assert de["rows"] == 400 and len(de["fields"]) == 132 and sorted(de["statements"]) == [f"S{i:03d}" for i in range(1, 24)]
         f001 = de["fields"]["F001"]
         assert {"notnull": 400, "distinct": 100, "null_rate": 0.0, "len_min": 6, "len_avg": 6, "len_max": 6, "blank": 0,
                 "shape": "id"}.items() <= f001.items()                 # 字符串列看长度，不取字母序的最大值
@@ -399,51 +400,82 @@ class TestSupportQueries:
         assert ovc.grain_status(dossier, ["F001", "F128"])["done"] is False
 
 
-class TestTwoRoundProfile:
-    """两轮画像：第一轮定形态，第二轮按角色 × 形态出题；追查看是哪个取值；标准检查按说明书声明起草。"""
+class TestTieredProfile:
+    """画像分两档：必做的一档（粒度键、取值、函数依赖、互斥、码值↔名称）+ 按问题出题的一档（--stage ask）。"""
 
-    def test_round_two_only_after_round_one_and_ids_never_move(self, dossier, con):
+    def test_tier_one_is_small_and_ids_never_move(self, dossier, con):
         first = ovc.build_profile_script(dossier)
-        assert [s["kind"] for s in first["statements"]] == ["rows"] + ["columns"] * 7      # 没有第一轮的结果：出不了第二轮
+        assert [s["kind"] for s in first["statements"]] == ["rows"] + ["columns"] * 7      # 没有第一轮的结果：出不了后面的
         run_profile(dossier, con, manual=reference_manual(dossier))
         script = dossier["profile_script"]
         kinds = [s["kind"] for s in script["statements"]]
-        assert {"freq", "map", "fd", "quant", "mutex", "time", "key", "check", "drill"} <= set(kinds)
+        assert {"freq", "map", "fd", "mutex", "key", "check"} <= set(kinds)
+        assert not {"quant", "time", "drill", "nullby"} & set(kinds)                        # 分位、条件非空这些问到了才出
+        assert kinds.count("fd") == 5 and kinds.count("freq") == 2 and kinds.count("key") == 3
         ids = [s["id"] for s in script["statements"]]
         assert ids == [f"S{i:03d}" for i in range(1, len(ids) + 1)]                     # 编号按第一次出现的顺序派
+        assert len(script["statements"]) == 21                                            # 比铺开时（44 条）少一半
         assert [s["id"] for s in ovc.build_profile_script(dossier, manual=reference_manual(dossier))["statements"]] == ids
-        ovc.ensure_readonly(script)                                                        # 只读、单条、以 SELECT 开头
-        assert all(len(s["purpose"]) > 4 for s in script["statements"])
-        sizes = [len(to_csv(run_sql(con, s["sql"]))) for s in script["statements"]]
-        assert max(sizes) < 4000 and sum(sizes) < 60000                                   # 每条结果都很小：经得起模型手工转存
+        ovc.ensure_readonly(script)
+        sizes = [len(to_json(run_sql(con, s["sql"]))) for s in script["statements"]]
+        assert max(sizes) < 6000 and sum(sizes) < 45000                                  # 每条结果都小：经得起模型手工转存
 
     def test_facts_answer_the_four_layers(self, asset_dir):
         d, _, _ = _checked(asset_dir)
         f = d["data_evidence"]["facts"]
         nm = _fid
-        assert f["cond"][nm(d, "cust_type")][nm(d, "cert_no")] == {"lo": 0.0, "hi": 1.0}      # L1 存在性：空值取决于客户类型
-        drill = f["drill"][f"{nm(d, 'cust_type')}>{nm(d, 'cert_no')}"]
-        assert sorted((x["v"], x["null_rate"]) for x in drill) == [("C", 1.0), ("P", 0.0)]
-        assert any({a, b} == {nm(d, "first_txn_date"), nm(d, "last_txn_date")} for a, b, _ in f["co_null"])
-        assert [v["v"] for v in f["freq"][nm(d, "cust_type")]["values"]] == ["P", "C"]         # L2 分布
-        q = f["quant"][nm(d, "tot_bal")]
-        assert q["n"] == 400 and q["p01"] <= q["p50"] <= q["p99"] and q["p99"] == 600368
+        assert f["nullby"][nm(d, "cert_no")][nm(d, "cust_type")] == [                     # L1 存在性：空值跟着客户类型走（问出来的）
+            {"v": "C", "n": 199, "nn": 0, "null_rate": 1.0}, {"v": "P", "n": 201, "nn": 201, "null_rate": 0.0}]
+        assert any({a, b} == {nm(d, "first_txn_date"), nm(d, "last_txn_date")} for a, b, _ in f["co_null"])   # 绑死
+        assert [v["v"] for v in f["freq"][nm(d, "cust_type")]["values"]] == ["P", "C"]         # L2 分布：取值
+        assert d["data_evidence"]["fields"][nm(d, "tot_bal")]["avg"] == 309296.775            # 度量的均值在第一轮
         assert f["map"][f"{nm(d, 'cust_type')}>{nm(d, 'cust_type_name')}"]["fd_ab"] is True   # L3 语义：码值 ↔ 名称
         assert f["map"][f"{nm(d, 'region_id')}>{nm(d, 'region_name')}"]["violations"] == [
             {"code": "R03", "labels": ["区域03", "区域03（旧）"]}]
         assert f["fd"][nm(d, "cust_type")][nm(d, "cust_type_name")]["holds"] is True          # L4 关系：函数依赖
         assert f["fd"][nm(d, "cust_lvl")][nm(d, "cust_type_name")]["holds"] is False
+        assert nm(d, "cust_name") in f["fd"][nm(d, "cust_id")] and f["fd"][nm(d, "cust_id")][nm(d, "cust_name")]["holds"]  # 粒度键的一列解释了属性
         assert f["key"]["unique"] is True and f["key"]["per_partition"]["ok"] is True
         assert f["key"]["drop"] == {nm(d, "cust_id"): False, nm(d, "data_date"): False}
+        assert "quant" not in f or f["quant"] == {}                                        # 分位没问就没有
+
+    def test_asks_generate_statements_on_demand(self, dossier, con):
+        run_profile(dossier, con, manual=reference_manual(dossier))
+        before = len(dossier["profile_script"]["statements"])
+        assert ovc.ask_statements(dossier, "dws.dwb_cust_asset_d", "") == []                # 没问就没有
+        with pytest.raises(ovc.CheckError, match="不是时有时无的列"):
+            ovc.normalize_ask(dossier, "null_of", ["cust_name"])
+        with pytest.raises(ovc.CheckError, match="要给两列"):
+            ovc.normalize_ask(dossier, "pair", ["cust_type"])
+        asks = [ovc.normalize_ask(dossier, "dist_of", ["tot_bal"]),
+                ovc.normalize_ask(dossier, "implies", ["is_risk_cust"]),
+                ovc.normalize_ask(dossier, "pair", ["cust_lvl", "cust_type_name"])]
+        dossier["asks"] = asks
+        dossier["profile_script"] = script = ovc.build_profile_script(dossier, manual=reference_manual(dossier))
+        new = [s for s in script["statements"] if s["kind"] in ("quant", "implies", "pair")]
+        assert len(new) == 3 and all(s["id"].startswith("S0") for s in new)
+        assert [s["id"] for s in script["statements"] if s["id"] <= f"S{before:03d}"] == [f"S{i:03d}" for i in range(1, before + 1)]
+        entries = [ovc.make_statement_result(s["id"], ovc.parse_result_text(to_json(run_sql(con, s["sql"]))), s["fingerprint"]) for s in new]
+        ovc.judge(dossier, entries)
+        f = dossier["data_evidence"]["facts"]
+        q = f["quant"][_fid(dossier, "tot_bal")]
+        assert q["p01"] <= q["p50"] <= q["p99"] and q["n"] == 400
+        assert set(f["implies"][_fid(dossier, "is_risk_cust")]) == {x["id"] for x in dossier["fields"] if x.get("role") == "label"} - {_fid(dossier, "is_risk_cust")}
+        pair = f["pair"][f"{_fid(dossier, 'cust_lvl')}>{_fid(dossier, 'cust_type_name')}"]
+        assert pair["fd_ab"] is False and len(pair["rows"]) == 8
 
     def test_report_names_surprises_questions_and_facts(self, asset_dir):
         d, _, _ = _checked(asset_dir)
         r = ovc.render_profile_report(d)
-        for text in ("## 意外清单", "## 留给你的问题", "cert_no 的空值取决于 cust_type", "cust_type=C 时 100% 为空",
-                     "R03 对应 ['区域03', '区域03（旧）']", "overdue_loa_bal 有负数 8 行", "同进同出", "## 粒度键分析",
-                     "范围内去重 400 / 行数 400 → 唯一", "cust_type → cust_type_name（一对一）：P=个人", "contact_phone 的空值率 9%",
-                     "| cert_no | 证件号码 | 标识 | 标识：去重 95｜长度 10–10｜空值 49.8% |"):
+        for text in ("## 意外清单", "## 留给你的问题", "cert_no 的空值跟着 cust_type 走：cust_type=C 时 100% 为空",
+                     "cust_type=C 时 100% 为空", "R03 对应 ['区域03', '区域03（旧）']", "overdue_loa_bal 有负数 8 行", "同进同出",
+                     "## 粒度键分析", "范围内去重 400 / 行数 400 → 唯一", "cust_type → cust_type_name（一对一）：P=个人",
+                     "contact_phone 的空值率 9%——空是什么意思？它跟着谁走？（--stage ask --null-of contact_phone",
+                     "## 第二档（问到了才出题）", "cust_id → region_id, cust_name, cert_no",
+                     "| cert_no | 证件号码 | 标识 | 标识：去重 95｜长度 10–10｜空值 49.8% |",
+                     "| tot_bal | 总余额 | 度量 | 度量：去重 397｜最小 12,196｜最大 606,378｜均值 309,296.78｜负数 0｜零值 0 |"):
             assert text in r, text
+        assert r.count("--implies") == 2                                                 # 标签之间谁推出谁：一个问题，不是每个标签问一遍
         assert r == (EXPECTED / "profile_report.md").read_text(encoding="utf-8")
         m = reference_manual(d, with_data=True)
         m["metrics"]["enums"][1]["values"] = [{"value": "A", "label": "A"}]
@@ -454,9 +486,9 @@ class TestTwoRoundProfile:
         dossier["profile_script"] = ovc.build_profile_script(dossier, manual=m)
         std = [s for s in dossier["profile_script"]["statements"] if s["kind"] == "check"]
         assert len(std) == 1 and std[0]["claim"] == "key_cnt = row_cnt" and "DISTINCT cust_id, data_date" in std[0]["sql"]
-        entries = [ovc.make_statement_result(std[0]["id"], ovc.parse_result_text(to_csv(run_sql(con, std[0]["sql"]))), std[0]["fingerprint"])]
+        entries = [ovc.make_statement_result(std[0]["id"], ovc.parse_result_text(to_json(run_sql(con, std[0]["sql"]))), std[0]["fingerprint"])]
         ovc.judge(dossier, entries)
-        assert [(c["id"], c["holds"], c.get("standard")) for c in dossier["data_evidence"]["checks"]] == [("C001", True, True)]
+        assert [(c["id"], c["holds"], c.get("standard"), c["claim_type"]) for c in dossier["data_evidence"]["checks"]] == [("C001", True, True, "identity")]
         model = ovc.make_check(dossier, "每个客户每个日期一行吗", MODEL_CHECKS[0]["sql"], [run_sql(con, MODEL_CHECKS[0]["sql"])],
                                fields=MODEL_CHECKS[0]["fields"], claim="key_cnt = row_cnt")
         ovc.judge(dossier, entries + [model])                       # 模型自己又记了同一笔：SQL 和主张一样，就是同一笔
@@ -465,6 +497,39 @@ class TestTwoRoundProfile:
         m["row"]["unique_key"] = False                               # 声明了没有唯一键：主张写成"确实重复"
         assert [s["claim"] for s in ovc.build_profile_script(dossier, manual=m)["statements"] if s["kind"] == "check"] == ["key_cnt < row_cnt"]
         assert ovc.grain_status(dossier, m["row"]["grain_fields"])["holds"] is True
+
+    def test_json_results_are_the_primary_path(self, con, tmp_path):
+        """dbkit 的 JSON 原样存盘：带类型、不怕多行文本；ok=false 记错；count 和行数不等 = 截断，不当证据。"""
+        doc = {"ok": True, "data": [{"cust_id": "C1", "n": 3, "amt": 1.5, "flag": True, "note": 'a,b\n"x"', "empty": None}],
+               "columns": ["cust_id", "n", "amt", "flag", "note", "empty"], "count": 1, "conn": "x", "elapsed_ms": 12}
+        table = ovc.parse_result_text(json.dumps(doc, ensure_ascii=False))[0]
+        assert table == {"columns": doc["columns"], "rows": [["C1", 3, 1.5, True, 'a,b\n"x"', None]]}
+        assert ovc.evaluate_claim("flag = true and amt > 1 and empty is null", table) is True
+        assert ovc.parse_result_text('{"ok": true, "data": [{"a": 1}, {"a": 2}], "count": 5}') == [
+            {"columns": ["a"], "rows": [[1], [2]], "truncated": 5}]
+        assert ovc.parse_result_text('{"ok": false, "error": "relation does not exist"}') == [
+            {"columns": [], "rows": [], "error": "relation does not exist"}]
+        assert ovc.parse_result_text('[{"v": "a", "n": 1}, {"v": "b", "n": 2}]')[0]["rows"] == [["a", 1], ["b", 2]]
+        assert ovc.parse_result_text("a,b\n1,\"x\ny\"\n")[0]["rows"] == [["1", "x\ny"]]        # 认不出 JSON 才退回文本
+        d = ov.load_dossier(make_asset_dir(), with_data=False)
+        with pytest.raises(ovc.CheckError, match="截断"):
+            ovc.make_statement_result("S001", [{"columns": ["a"], "rows": [[1]], "truncated": 5}])
+        with pytest.raises(ovc.CheckError, match="dbkit 报错"):
+            ovc.make_check(d, "x", "SELECT …", [{"columns": [], "rows": [], "error": "boom"}])
+        f = tmp_path / "S001.json"
+        f.write_text(json.dumps(doc), encoding="utf-8")
+        assert ovc.parse_result_file(f)[0]["rows"][0][2] == 1.5
+
+    def test_claim_types_and_trial_summary(self):
+        T = lambda c, r: {"columns": c, "rows": r}
+        assert ovc.claim_type("key_cnt = row_cnt") == "identity" and ovc.claim_type("v in ('a', 'b')") == "identity"
+        assert ovc.claim_type("distinct(v) <= 10") == "threshold" and ovc.claim_type("max(n) / sum(n) < 0.6 and all(n > 0)") == "threshold"
+        assert ovc.claim_type("") == "" and ovc.claim_type("all(v is not null)") == "identity"
+        ex = ovc.explain_claim("distinct(v) <= 2", T(["v", "n"], [["a", "5"], ["b", "7"], ["c", "0"]]))
+        assert ex["holds"] is False and ex["claim_type"] == "threshold" and ex["actual"] == ["distinct(v) 实际 3"]
+        assert ovc.summarize_table(T(["v", "n", "x"], [["a", 5, None], ["b", 7, 1.5], ["a", 0, 2.5]])) == [
+            "行数 3", "v：a 2（67%）、b 1（33%）", "n：最小 0｜最大 7｜均值 4｜去重 3（0×1、5×1、7×1）",
+            "x：最小 1.5｜最大 2.5｜均值 2｜去重 2（1.5×1、2.5×1）｜空值 1（33%）"]
 
 
 class TestLogFile:
@@ -506,7 +571,7 @@ class TestReport:
         ex = ovc.explain_claim("a > 1", _table(["a"], [["x"]]))
         assert ex["holds"] is None and "数与字符串" in ex["note"]
         assert "改说明书" in report and "重查" in report
-        assert "画像：行数 400｜列指标 754｜画像语句 44/44 条已记" in report
+        assert "画像：行数 400｜列指标 854｜画像语句 23/23 条已记" in report
         assert "形态：度量 100 · 枚举 19" in report and "恒空列" not in report and "常量列：region_lvl, etl_cycle" in report
 
     def test_report_before_any_record(self, dossier):

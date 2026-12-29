@@ -19,7 +19,7 @@ description: |-
 
 - **引擎**（逆向技能的脚本）把制品解析成事实，落成 `{资产目录}/_internal/knowledge_draft.json`，
   叫**知识草稿**。引擎是单一真相。
-- **工具**做四件事：把草稿里的事实拼到每一列上；起草画像 SQL（只含事实，按列的角色 × 形态出题）；给检查记账算真假；
+- **工具**做四件事：把草稿里的事实拼到每一列上；起草画像 SQL（只含事实：必做的一档自动出，其余按问题出）；给检查记账算真假；
   提提醒、渲染。**工具不解析 SQL，也不拦你出稿。**
 - **你**读懂事实和画像，解释它们的含义；答不上来的问题自己写 SQL 去查。判断归你——角色、族、一行是什么、
   值是什么意思，都由你定，工具给的只是初始值和线索。
@@ -60,20 +60,21 @@ python {skill_dir}/run.py --asset-dir {资产目录}                            
 python {skill_dir}/run.py --asset-dir {资产目录} --stage fields --role 维度    # 筛列：--role/--shape/--from/--usage/--search
 python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F012  # 单列：角色、形态、画像
 ```
-
-1. **跑画像**：用 **dbkit** 逐个执行 `profile/` 下的文件，每条结果按编号存成 `profile/results/编号.txt`，记下：
+1. **跑画像**：用 **dbkit** 逐个执行 `profile/` 下的文件，**结果选 JSON 输出，原样存成** `profile/results/编号.json`，记下：
    ```bash
    python {skill_dir}/run.py --asset-dir {资产目录} --stage log-profile --result-file _internal/ontology/profile/results
    ```
-   记下第一轮后工具按列的形态出**第二轮**（频次表、码值↔名称、函数依赖与条件非空、分位、互斥、键分析），
-   发现"某列的空值取决于某个取值"再出**追查**——同样执行、存结果、再 log-profile，直到它说语句都记完了。
-   做多少记多少，不想跑的跳过（画像报告会标出没探到的）。
+   记下第一轮（行数、各列的形态与空值率）后工具接着出必做的那一档（粒度键、每列的取值、哪些列解释哪些列、哪些列绑死、
+   码值↔名称）——同样执行、存结果、再 log-profile，直到它说语句都记完了。做多少记多少，不想跑的跳过。
 2. **读画像报告** `profile_report.md`（`--stage profile` 也行）：**意外清单**（工具算得出、现有逻辑解释不了的）、
    **留给你的问题**（按角色套出来的问句）、每列一行事实、依赖与联动、粒度键分析。
-3. 读概要和筛列（`--stage fields` 默认按 角色 → 同干 排；`--stage inspect --field F012` 看单列）。
-
-**探索到什么程度够**：每列有角色和形态，可空列写得出"空是什么意思"；每个枚举列有码表、值和表达式 / 注释对得上；
-没有解释不了的意外——每条意外要么在说明书里有解释，要么进 `conflicts`。
+3. **要再探的，按问题出题**（第二档，问到了才出）：报告里带命令的问题照着问，执行、记下同上：
+   ```bash
+   python {skill_dir}/run.py --asset-dir {资产目录} --stage ask --null-of cert_no   # 这列的空值是不是跟着谁走；--dist-of 列 = 度量的分位
+   python {skill_dir}/run.py --asset-dir {资产目录} --stage ask --implies is_vip    # 标签间谁推出谁、谁和谁互斥；--pair 列A,列B = 两列的对应表
+   ```
+4. 读概要和筛列（`--stage fields` 默认按 角色 → 同干 排；`--stage inspect --field F012` 看单列）。**探索到什么程度够**：每列有角色和形态，
+可空列写得出"空是什么意思"；每个枚举列有码表、值和表达式 / 注释对得上；没有解释不了的意外——每条意外要么在说明书里有解释，要么进 `conflicts`。
 
 ### 第 2 步：写 manual.json
 
@@ -96,17 +97,19 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 as
 
 1. **标准检查**：`--stage check` 按你声明的粒度键起草了一条 SQL（唯一性；声明 `row.unique_key: false` 的写成"确实重复"），
    用 dbkit 执行、结果存进 `profile/results/`，`--stage log-profile` 记下——状态升到「已验证」就看它。
-2. **自己的疑问**：画像报告里答不了的问题，写 SQL（跨列、带必带条件），再写一句能判真假的主张：
+2. **自己的疑问**：画像报告里答不了的问题，写 SQL（跨列、带必带条件），dbkit 选 JSON 输出存成 `r1.json`。**两种记录，别混着写**：
+   恒等式断言（唯一性、两列一致、按定义重算）写精确主张 `key_cnt = row_cnt`、`diff_cnt = 0`；实测 + 阈值（取值有哪些、几种组合、
+   分布）写合理范围 `distinct(v) <= 10`、`max(n) / sum(n) < 0.9`，不猜精确值。
+3. **先试算，再落账**（结果在本地，不用再扫库）：加 `--try` 只算不记，工具当场告诉你成立不成立、数据实际是什么、实测摘要：
    ```bash
-   python {skill_dir}/run.py --asset-dir {资产目录} --stage log --kind 重算 --fields F003 --claim "diff_cnt = 0" --purpose "负数行都是冲销吗" --sql "SELECT …" --result-file r1.txt
+   python {skill_dir}/run.py --asset-dir {资产目录} --stage log --try --kind 重算 --fields F003 --claim "diff_cnt = 0" --purpose "负数行都是冲销吗" --sql "SELECT …" --result-file r1.json
    ```
-   多行结果按列汇总写 `max(n) < 100`、按行写 `all(cnt > 0)`；判空写 `v is null`；空值行不判违规、报告里会数清有几行没参与。
-3. **不成立不是结论，是待办**：工具会摆出数据实际是什么。二选一：数据就是这样 → 改说明书或写进 `conflicts`，
-   在依据里引用它的编号；主张或 SQL 写错了 → 改了重查，重查后在依据里写「C003 当时主张写错，C004 重查成立」。
-4. 回头改说明书，`--stage check`、`--stage render`。
+   看完去掉 `--try` 落账。多行结果按列汇总写 `max(n) < 100`、按行写 `all(cnt > 0)`；判空写 `v is null`；空值行不判违规。
+4. **不成立不是结论，是待办**：恒等式不成立是真发现 → 改说明书或写进 `conflicts`，在依据里引用它的编号；阈值不成立 →
+   改阈值重记（先 `--try`）或照原样落账并解释；SQL 写错了 → 改了重查，重查后在依据里写「C003 当时写错，C004 重查成立」。
+5. 回头改说明书，`--stage check`、`--stage render`。
 
-最后向用户汇报：说明书路径、状态、一句话结论（这个资产是什么）、做了哪些检查、有哪些矛盾。
-用大白话，拿具体的列举例。
+最后向用户汇报：说明书路径、状态、一句话结论（这个资产是什么）、做了哪些检查、有哪些矛盾。用大白话，拿具体的列举例。
 
 ## manual.json 长什么样（节选）
 
@@ -121,7 +124,7 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 as
     "groups": [
       {"id": "P01", "name": "键与数据日期", "meaning": "客户 + 数据日期唯一确定一行", "fields": ["F001", "F128"], "evidence": ["DDL 主键"], "confirmation": "data"},
       {"id": "P02", "name": "客户基本信息", "meaning": "从客户基本信息表带出的属性", "fields": ["F003", "F004", "F006"],
-       "nullable_meaning": "企业客户没有个人证件号", "evidence": ["来源都是 ods.ods_cust_info_di", "画像：cert_no 的空值取决于 cust_type"]},
+       "nullable_meaning": "企业客户没有个人证件号", "evidence": ["来源都是 ods.ods_cust_info_di", "画像：cert_no 的空值跟着 cust_type 走"]},
       {"id": "P04", "name": "各产品余额", "meaning": "按产品 × 统计口径汇总的账户余额", "fields": ["T01"], "axis": "产品 × 时间口径", "unit": "元", "evidence": ["同一个表达式模板换参数"]}
     ]},
   "metrics": {"measures": [{"name": "各产品余额", "group": "P04", "fields": ["F011"], "definition": "按产品 × 统计口径汇总的账户余额",
@@ -147,7 +150,7 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage render     # 出 as
 
 这是常态。粒度和身份靠这几样定，由数据验证兜底：质量规则里称"主键/唯一"的（读 SQL 原文）、写最终表那一步的 GROUP BY、
 MERGE 写入的 ON 条件（`--stage inspect --step {该步}`）、写入形态；画像的**粒度键分析**会告诉你候选键唯一吗、
-去掉哪列还唯一、加哪列就唯一、每个分区里唯一吗。草稿里没有 DDL 时概要会明说，不要自己猜。
+去掉哪列还唯一、不唯一时加哪列就唯一、每个分区里唯一吗。草稿里没有 DDL 时概要会明说，不要自己猜。
 
 ## 移植说明
 

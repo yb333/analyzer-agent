@@ -34,7 +34,7 @@ sys.path.insert(0, str(FIX))
 
 import object_checks as oc  # noqa: E402
 import object_view as ov  # noqa: E402
-from _opp_sim import make_db, run_sql, to_csv  # noqa: E402
+from _opp_sim import DATE, make_db, run_sql, to_json  # noqa: E402
 from _reference_model import MODEL_CHECKS, reference_model  # noqa: E402
 
 ASSETS = ["DIM_CUSTOMER", "DWB_OPP_APPROVAL_D", "DWB_OPP_FCST_M", "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D"]   # 从对象目录下认出来的顺序
@@ -88,13 +88,15 @@ def flow(opp_dir, tmp_path_factory) -> dict:
     steps["render_static"] = _at(obj, "--stage", "render")
     # 数据验证：画像走 dbkit 替身；模型自己的检查在假库上执行后把结果记进去
     work = _work(obj)
-    steps["dbkit"] = _dbkit("--sql-file", str(work / "profile.sql"), "--out", str(work / "profile.txt"))
-    steps["log_profile"] = _at(obj, "--stage", "log-profile", "--result-file", str(work / "profile.txt"))
+    for f in sorted((work / "profile").glob("*.sql")):                 # 像模型一样：逐个文件执行 dbkit 替身，JSON 原样存盘
+        sid = re.search(r"(S\d{3})", f.name).group(1)
+        steps["dbkit"] = _dbkit("--sql-file", str(f), "--out", str(work / "profile" / "results" / f"{sid}.json"))
+    steps["log_profile"] = _at(obj, "--stage", "log-profile", "--result-file", str(work / "profile" / "results"))
     con = make_db()
     steps["log"] = []
     for i, c in enumerate(MODEL_CHECKS, 1):
-        rp = work / f"r{i}.txt"
-        rp.write_text(to_csv(run_sql(con, c["sql"])), encoding="utf-8")
+        rp = work / f"r{i}.json"
+        rp.write_text(to_json(run_sql(con, c["sql"].replace("<数据日期>", DATE))), encoding="utf-8")
         steps["log"].append(_at(obj, "--stage", "log", "--purpose", c["purpose"], "--kind", c["kind"],
                                 "--claim", c["claim"], "--tables", ",".join(c["assets"]),
                                 "--sql", c["sql"], "--result-file", str(rp)))
@@ -249,12 +251,26 @@ class TestDataChecks:
         assert "画像已记录：24 行" in r.stdout and "检查报告" in r.stdout and "下一步" in r.stdout
 
     def test_each_check_prints_its_id_and_verdict(self, flow):
-        verdicts = [r.stdout.split(" → ")[1].split("（")[0] for r in flow["log"]]
+        verdicts = [r.stdout.split(" → ")[1].split("\n")[0].split("（")[0] for r in flow["log"]]
         assert [r.returncode for r in flow["log"]] == [0] * 11
         assert "已记录 O001 引用完整性（DWB_OPP_INFO_D、DIM_CUSTOMER） → 成立（orphan_cnt=0）" in flow["log"][0].stdout
         assert "已记录 O003 引用完整性" in flow["log"][2].stdout and "不成立" in flow["log"][2].stdout
         assert "O009 基数" in flow["log"][8].stdout and "只留证，不判" in flow["log"][8].stdout
         assert verdicts == ["成立", "成立", "不成立", "成立", "成立", "成立", "成立", "不成立", "只留证，不判", "不成立", "不成立"]
+
+    def test_try_evaluates_without_recording(self, flow, tmp_path):
+        """试算：结果在本地，当场算——不落账、不占编号。"""
+        obj, con = flow["obj"], make_db()
+        log = _work(obj) / "data_log.jsonl"
+        before = len([x for x in _read(log).splitlines() if x.strip()])
+        good = {"sql": "SELECT COUNT(*) AS n FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>'", "kind": "基数", "purpose": "x"}
+        res = tmp_path / "r.json"
+        res.write_text(to_json(run_sql(con, good["sql"].replace("<数据日期>", DATE))), encoding="utf-8")
+        r = _at(obj, "--stage", "log", "--try", "--kind", "基数", "--claim", "n = 120", "--sql", good["sql"], "--result-file", str(res))
+        assert r.returncode == 0 and "试算（不落账）：成立｜恒等式" in r.stdout and "- 行数 1" in r.stdout and "照这个写法落账" in r.stdout, r.stdout
+        r = _at(obj, "--stage", "log", "--try", "--kind", "基数", "--claim", "n < 100", "--sql", good["sql"], "--result-file", str(res))
+        assert "不成立｜阈值" in r.stdout and "数据实际：n=120" in r.stdout and "改阈值" in r.stdout
+        assert len([x for x in _read(log).splitlines() if x.strip()]) == before
 
     def test_logging_never_touches_the_registration(self, flow):
         """--tables 只是展示用；登记表自始至终是那五个资产目录。"""

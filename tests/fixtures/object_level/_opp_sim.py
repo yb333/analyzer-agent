@@ -12,6 +12,7 @@
 
 import csv
 import io
+import json
 import random
 import re
 import sqlite3
@@ -131,6 +132,13 @@ def make_db():
 def run_sql(con, sql):
     cur = con.execute(sql)
     return {"columns": [d[0] for d in cur.description], "rows": [list(r) for r in cur.fetchall()]}
+
+
+def to_json(table):
+    """结果表 → dbkit 那种 JSON：{ok, data: [{列: 值}, …], columns: [列名], count}。"""
+    cols = list(table["columns"])
+    return json.dumps({"ok": True, "data": [{c: v for c, v in zip(cols, r)} for r in table["rows"]], "columns": cols,
+                       "count": len(table["rows"])}, ensure_ascii=False)
 
 
 def to_csv(table):
