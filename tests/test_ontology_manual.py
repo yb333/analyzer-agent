@@ -286,15 +286,15 @@ class TestDataHonesty:
         """内网实测：agent 的主张和数据冲突，工具只说"不成立"，agent 就放着。现在没有下文 = 缺口，状态停在草稿。"""
         m = reference_manual(checked, with_data=True)               # 参考说明书把 C004、C006 都引用了（矛盾 / 依据）：没有缺口
         assert not _at(om.check_manual(m, checked), "gaps", "data_evidence")
-        m["conflicts"] = []                                          # 拿掉写进矛盾的那条，再去掉别处对 C004 的引用
+        m["conflicts"] = []                                          # 拿掉写进矛盾的两条，再去掉别处对 C004 的引用
         p11 = next(g for g in m["catalog"]["groups"] if g["id"] == "P11")
         p11["evidence"] = [e for e in p11["evidence"] if "C004" not in e]
         m["metrics"]["rules"][0]["evidence"] = ["表达式原文"]
         result = om.check_manual(m, checked)
         gaps = _at(result, "gaps", "data_evidence")
-        assert len(gaps) == 1 and gaps[0].startswith("C004 不成立（数据实际：diff_cnt=303）还没有下文")
+        assert [g[:4] for g in gaps] == ["C002", "C004"] and gaps[1].startswith("C004 不成立（数据实际：diff_cnt=303）还没有下文")
         assert "改说明书" in gaps[0] and "重查" in gaps[0] and result["status"] == "draft"
-        p11["evidence"].append("C004 当时主张写错，C012 重查成立")   # 主张写错、重查后交代一句，也算下文
+        p11["evidence"].append("C004 当时主张写错，C012 重查成立；C002 证件号为空的事实在 P03 里交代")   # 交代一句，也算下文
         assert not _at(om.check_manual(m, checked), "gaps", "data_evidence")
 
     def test_declared_enum_values_must_match_the_data(self, checked):
@@ -344,18 +344,19 @@ class TestRemindersOnly:
     def test_values_found_in_data_or_backed_by_data(self, checked):
         d = checked
         m = reference_manual(d)                                                # 静态版
-        m["metrics"]["enums"].append({"field": _fid(d, "region_name"), "name": "区域名称",
-                                      "values": [{"value": "区域00", "label": "区域00"}], "evidence": ["想当然"]})
+        rid = _fid(d, "region_lvl")                                           # 常量列：画像里没有频次表
+        m["metrics"]["enums"].append({"field": rid, "name": "区域层级",
+                                      "values": [{"value": "1", "label": "1"}], "evidence": ["想当然"]})
         assert len(_at(om.check_manual(m, d), "reminders", "metrics.enums[3]")) == 1   # 直取列：表达式里没有字面量
-        rid = _fid(d, "region_name")
-        entry = ovc.make_check(d, "区域的实际取值", "SELECT region_name AS v, COUNT(*) AS n FROM … GROUP BY 1",
-                               [{"columns": ["v", "n"], "rows": [["区域00", "57"]]}], fields=[rid], kind="取值",
+        entry = ovc.make_check(d, "区域层级的实际取值", "SELECT region_lvl AS v, COUNT(*) AS n FROM … GROUP BY 1",
+                               [{"columns": ["v", "n"], "rows": [["1", "400"]]}], fields=[rid], kind="取值",
                                claim="n > 0")
         ovc.judge(d, list(d["data_evidence"]["checks"]) + [entry])
         assert om.check_manual(m, d)["reminders"] == []                        # 记下的实际取值里有它
-        m["metrics"]["enums"][3]["values"].append({"value": "区域99"})
-        m["metrics"]["enums"][3].update(confirmation="data", evidence=["C003 取值检查"])
+        m["metrics"]["enums"][3]["values"].append({"value": "9"})
+        m["metrics"]["enums"][3].update(confirmation="data", evidence=["C012 取值检查"])
         assert om.check_manual(m, d)["reminders"] == []                        # 引用了有结论的检查：以数据为准
+        assert _at(om.check_manual(m, d), "gaps", "metrics.enums[3]") == []   # 编了一个数据里没有的值 9：只是没依据（上面已提醒），不算和数据不一致
 
     def test_must_filter_and_partition_point_at_real_columns(self, dossier, manual):
         m = copy.deepcopy(manual)
@@ -397,7 +398,8 @@ class TestRenderAndFormat:
         v = om.render_manual(reference_manual(checked, with_data=True), checked, round_no=2)
         assert "> 状态：**已验证**｜第 2 轮" in v and "数据验证：成立（C001）" in v
         assert "- C006 非空（contact_phone）：联系电话是不是每行都有（决定它算不算必有属性）｜主张 `null_cnt = 0` → 不成立" in v
-        assert v.count("## 矛盾提示\n- 规则与数据不符：客户等级按表达式里的分档规则") == 1      # 合成数据里故意埋的矛盾
+        assert v.count("- 规则与数据不符：客户等级按表达式里的分档规则") == 1      # 合成数据里故意埋的矛盾
+        assert "- 质量规则与数据不符：质量规则 DQ_0002 声称同一日期下证件号唯一" in v and "- 码表不是一对一：区域编码 R03" in v
         assert "只留证，不下结论" in v and "## 背景资料" not in v
         m = reference_manual(checked, with_data=True)
         m["background"] = [{"source": "设计说明.docx", "readable": True, "used_for": ["一行是什么"]},
@@ -453,5 +455,5 @@ class TestHtmlView:
 class TestGoldenFiles:
     def test_expected_dir_contents(self):
         assert sorted(p.name for p in EXPECTED.iterdir()) == [
-            "asset_manual.static.md", "asset_manual.verified.md", "profile.sql", "schema.md", "summary.md",
+            "asset_manual.static.md", "asset_manual.verified.md", "profile.sql", "profile_report.md", "schema.md", "summary.md",
             "verification_report.md"]

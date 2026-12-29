@@ -286,7 +286,7 @@ class TestFullFlow:
         assert draft.read_bytes() == before
         de = json.loads(_read(_work(out) / "data_evidence.json"))
         assert de["rows"] == 400 and len(de["checks"]) == 11 and de["checks"][3]["holds"] is False
-        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 19   # 8 条画像语句 + 11 笔检查
+        assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 55   # 44 条画像语句（含标准检查）+ 11 笔模型检查
         assert _read(_work(out) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
 
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir), with_data=True))
@@ -299,7 +299,7 @@ class TestFullFlow:
         assert _norm_md(_read(_manual(out))) == _norm_md(expected)
         full = json.loads(_read(_manual(out).with_suffix(".json")))
         assert full["status"] == "verified" and len(full["data_checks"]) == 11 and full["rows"] == 400
-        assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 11 笔检查（成立 8｜不成立 2") == 1
+        assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 11 笔检查（成立 7｜不成立 3") == 1
 
     def test_log_prints_verdict_and_grain_line(self, fresh, con, tmp_path):
         out, asset_dir = fresh

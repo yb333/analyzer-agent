@@ -69,11 +69,14 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                          confirmation="data" if with_data else "static"))
     groups.append(_group("P02", "区域信息（借来的）", "从区域维表带出的属性，归区域对象所有",
                          [ids["region_id"], ids["region_name"], ids["region_lvl"]],
-                         ["region_id 全链路直取；区域名称、层级是关联区域维表后直接投影"]))
+                         ["region_id 全链路直取；区域名称、层级是关联区域维表后直接投影"]
+                         + (["画像：码值↔名称 R03 对应两个名称（区域03 / 区域03（旧），各 28 行），已写进矛盾"] if with_data else [])))
     groups.append(_group("P03", "客户基本信息（借来的）",
                          "从客户基本信息表带出的属性，归客户对象所有；证件号加密",
                          [ids[n] for n in ("cust_name", "cust_type", "cert_no", "branch_id")],
-                         ["来源都是 ods.ods_cust_info_di", "都是 MAX(t.x) 带出"]))
+                         ["来源都是 ods.ods_cust_info_di", "都是 MAX(t.x) 带出"]
+                         + (["画像：cert_no 的空值取决于 cust_type（企业客户 100% 为空）"] if with_data else []),
+                         nullable_meaning="企业客户（cust_type = C）没有个人证件号，cert_no 为空" if with_data else ""))
     for n, (infix, name, definition, template, unit, additive) in enumerate(METRIC_FAMILIES):
         tpl = next(t for t in dossier["templates"] if t["example_member"].endswith(f"_{infix}_cur"))
         members, gid = list(tpl["member_ids"]), f"P{4 + n:02d}"
@@ -108,7 +111,8 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                [ids["is_risk_cust"]], ["表达式里的 CASE 字面量；与 12 月持有标志表达式同模板，但不是一族"]),
         _group("P13", "日期", "客户最早开户日期、首次与最近交易日期",
                [ids["join_date"], ids["first_txn_date"], ids["last_txn_date"]],
-               ["MIN / MAX；类型 DATE"]),
+               ["MIN / MAX；类型 DATE"] + (["画像：首次 / 最近交易日期与联系电话同进同出（约一成客户都为空）"] if with_data else []),
+               nullable_meaning="没交易过的客户没有交易日期（约一成，和联系电话同时为空）" if with_data else ""),
         _group("P14", "区域内余额排名", "区域内按当期总余额降序排名",
                [ids["bal_rank_in_region"]], ["RANK() OVER (PARTITION BY region_id …)"]),
         _group("P15", "联系电话", "优先手机号，其次固话，最后 N/A；加密列",
@@ -121,8 +125,9 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                [ids["tot_bal"]], ["SUM(CASE WHEN stat_cycle = 'CUR' …)"]
                + (["C009：按定义重算（当期各产品余额之和）与存量逐行一致"] if with_data else []),
                unit="元", confirmation="data" if with_data else "static"),
-        _group("P18", "逾期贷款余额", "逾期 30 天以上的贷款余额",
-               [ids["overdue_loa_bal"]], ["SUM(CASE WHEN prod_code = 'LOA' AND overdue_days > 30 …)"], unit="元"),
+        _group("P18", "逾期贷款余额", "逾期 30 天以上的贷款余额；少量负数是冲销",
+               [ids["overdue_loa_bal"]], ["SUM(CASE WHEN prod_code = 'LOA' AND overdue_days > 30 …)"]
+               + (["画像：负数 8 行（2%）"] if with_data else []), unit="元"),
         _group("P19", "技术列", "审计、批次、常量列，不进业务语义",
                [ids[n] for n in ("etl_cycle", "etl_time", "data_src", "del_flag")], ["都是常量或批次变量"]),
     ]
@@ -184,6 +189,17 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                        "confirmation": "data" if with_data else "static"}],
         },
         "conflicts": ([{
+            "kind": "质量规则与数据不符",
+            "text": "质量规则 DQ_0002 声称同一日期下证件号唯一；实际企业客户（约一半的行）没有证件号，证件号非空的只有 205 个键——"
+                    "这条规则对一半的行没有约束力（证件号为空时不查）",
+            "fields": [ids["cert_no"], ids["data_date"]],
+            "evidence": ["质量规则 DQ_0002 的 SQL 原文", "C002 不成立：key_cnt=205 / row_cnt=400"],
+        }, {
+            "kind": "码表不是一对一",
+            "text": "区域编码 R03 在表里对应两个名称：区域03、区域03（旧），各 28 行——维表里像是改过名，本表带着历史值",
+            "fields": [ids["region_id"], ids["region_name"]],
+            "evidence": ["画像：码值↔名称的对应表（region_id → region_name 不是一对一）"],
+        }, {
             "kind": "规则与数据不符",
             "text": "客户等级按表达式里的分档规则（≥500 万 A、≥100 万 B、>0 C、其余 D）重算，400 行里 303 行与落表值不符；"
                     "全表总余额最大约 60.6 万，按规则应全是 C，实际 A–D 都有——等级列的实际口径与表达式对不上",

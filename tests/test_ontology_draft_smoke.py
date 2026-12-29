@@ -62,7 +62,7 @@ def _dossier(xlsx: Path) -> dict:
 def test_draft_round_trip_and_consumable_on_every_case(xlsx):
     d = _dossier(xlsx)
     assert d["fields"], "草稿一个字段都没有"
-    assert d["data_evidence"] == {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "statements": {}, "errors": []}
+    assert d["data_evidence"] == {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": []}
     names = [f["name"] for f in d["fields"]]
     assert len(names) == len(set(names)), "同名列没有去重"
     assert all(f["lineage_kind"] and isinstance(f["signature"], str) for f in d["fields"])

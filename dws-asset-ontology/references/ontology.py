@@ -38,6 +38,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -48,7 +49,7 @@ import ontology_checks as ovc  # noqa: E402
 import ontology_manual as om  # noqa: E402
 import ontology_view as ov  # noqa: E402
 
-STAGES = ("prepare", "summary", "fields", "inspect", "log-profile", "log", "report", "check", "render", "schema")
+STAGES = ("prepare", "summary", "fields", "inspect", "log-profile", "profile", "log", "report", "check", "render", "schema")
 STAGES_WITHOUT_ASSET = ("schema",)
 
 
@@ -170,6 +171,12 @@ def stage_summary(args) -> None:
     print(ov.render_dossier(_open(args)), end="")
 
 
+def stage_profile(args) -> None:
+    dossier = _open(args)
+    manual = _load_manual_if_any(args, args.asset_dir)
+    print(ovc.render_profile_report(dossier, manual), end="")
+
+
 def stage_fields(args) -> None:
     dossier = _open(args)
     rows = ov.filter_columns(dossier, from_table=args.from_table, transform=args.transform,
@@ -248,7 +255,7 @@ def stage_log_profile(args) -> None:
     script = dossier.get("profile_script") or {}
     if not script.get("statements"):
         script = _write_profile(dossier, work, args.dialect, args.scope)
-    entries = []
+    entries, unchanged = [], 0
     if args.result.strip():
         sid = (args.statement or "").strip().upper()
         if sid not in {s["id"] for s in script["statements"]}:
@@ -265,15 +272,21 @@ def stage_log_profile(args) -> None:
         by_sid, unknown = ovc.match_result_files(files, script)
         for f in unknown:
             print(f"  [跳过] {f.name}：文件名里没有画像语句的编号（如 S001）", file=sys.stderr)
+        done = (dossier.get("data_evidence") or {}).get("statements") or {}
         for s in script["statements"]:
             if s["id"] not in by_sid:
                 continue
-            fp = ovc.parse_result_file(by_sid[s["id"]][-1])           # 同一个编号有几个文件：按文件名顺序取最后一个
+            src = by_sid[s["id"]][-1]                                  # 同一个编号有几个文件：按文件名顺序取最后一个
+            was = done.get(s["id"])                                    # 记过、文件之后没改过：不重复记（结果目录每次整个指过来）
+            if was and was.get("logged_at") and src.stat().st_mtime <= datetime.strptime(was["logged_at"], "%Y-%m-%d %H:%M:%S").timestamp() + 1:
+                unchanged += 1
+                continue
+            fp = ovc.parse_result_file(src)
             try:
                 entries.append(ovc.make_statement_result(s["id"], fp, s["fingerprint"]))
             except ovc.CheckError as e:
                 print(f"  [跳过] {by_sid[s['id']][-1].name}：{e}", file=sys.stderr)
-    if not entries:
+    if not entries and not unchanged:
         print("错误: 没有可记的结果（results/ 下还没有文件，或文件名里没有语句编号）", file=sys.stderr)
         sys.exit(2)
     for e in entries:
@@ -285,7 +298,8 @@ def stage_log_profile(args) -> None:
         print("错误: 这一笔画像记录判不了：" + (de.get("errors") or [{}])[-1].get("error", ""), file=sys.stderr)
         sys.exit(2)
     prof = de["profile"]
-    print(f"画像已记录：本次 {len(entries)} 条｜行数 {_n(de['rows'])}｜列指标 {prof['columns_profiled']}"
+    print(f"画像已记录：本次 {len(entries)} 条" + (f"（{unchanged} 条记过、没变，不重复）" if unchanged else "")
+          + f"｜行数 {_n(de['rows'])}｜列指标 {prof['columns_profiled']}"
           + (f"｜缺 {len(prof['missing'])} 个：{', '.join(prof['missing'][:10])}{'…' if len(prof['missing']) > 10 else ''}"
              f"（结果被截断或格式不认：重跑缺指标所在的那条语句）" if prof["missing"] else "")
           + f"｜语句 {prof['statements_done']}/{prof['statements_total']}")
@@ -299,7 +313,14 @@ def stage_log_profile(args) -> None:
     ov.save_data_evidence(dossier, work)
     (work / "verification_report.md").write_text(ovc.render_verification_report(dossier, grain), encoding="utf-8")
     pending = (de.get("profile") or {}).get("pending") or []
+    report = ovc.render_profile_report(dossier, manual)
+    (work / "profile_report.md").write_text(report, encoding="utf-8")
     print(f"检查报告: {work / 'verification_report.md'}")
+    print(f"画像报告: {work / 'profile_report.md'}")
+    for ln in report.split("## 留给你的问题")[0].splitlines():
+        if ln.startswith("- ") and "意外" not in ln and "工具算得出" not in ln and ln.startswith("- ") and not ln.startswith("- 行数") \
+                and not ln.startswith("- 没有发现"):
+            print("  [意外] " + ln[2:][:160])
     added = dossier["profile_script"]["statements"][len(script["statements"]):]
     if added:
         print(f"按已记的事实又出了 {len(added)} 条语句（{_format_list(s['id'] for s in added)}）：{work / 'profile'}")
@@ -321,7 +342,12 @@ def _profile_next(work: Path, pending: list, grain: list, de: dict) -> list:
         return [f"还没记结果的画像语句 {len(pending)} 条：用 dbkit 逐个执行 profile/ 下对应的文件（{_format_list(pending)}），"
                 f"结果按编号存成 profile/results/编号.txt，再 `--stage log-profile --result-file profile/results`",
                 "做多少记多少；不想跑的跳过，画像报告里会标出哪些没探到"]
-    return ["画像语句都记完了：读画像报告 profile_report.md（意外清单 / 留给你的问题），"
+    facts = de.get("facts") or {}
+    if facts.get("key") and not (de.get("checks") or []):
+        return ["读画像报告 profile_report.md：先看「意外清单」和「留给你的问题」，再看粒度键分析——一行到底是什么",
+                "写说明书：把 manual_skeleton.json 另存为 manual.json（角色、一行是什么、族、码表、空值含义），按 `--stage schema` 填；"
+                "写完 `--stage check`——工具会按声明起草粒度键的标准检查"]
+    return ["画像语句都记完了：读画像报告 profile_report.md（意外清单 / 留给你的问题）",
             "写说明书：把 manual_skeleton.json 另存为 manual.json，按 `--stage schema` 填；写完 `--stage check`"]
 
 
@@ -348,20 +374,23 @@ def stage_log(args) -> None:
     except ovc.CheckError as e:
         print(f"错误: {e}", file=sys.stderr)
         sys.exit(2)
-    before = len(dossier["data_evidence"].get("checks") or [])
+    before = {c["id"]: c for c in dossier["data_evidence"].get("checks") or []}
     ovc.append_log(work / "data_log.jsonl", entry)
     grain = _grain_ids(args, args.asset_dir)
     _judge(dossier, work, grain)
     checks = dossier["data_evidence"]["checks"]
-    if len(checks) != before + 1:                      # 这一笔没进检查清单：记录坏了，错误在重判里
+    c = next((x for x in checks if x["id"] not in before), None) or \
+        next((x for x in checks if x["id"] in before and x["purpose"] == args.purpose and x["claim"] == args.claim), None)
+    if c is None:                                      # 这一笔没进检查清单：记录坏了，错误在重判里
         err = (dossier["data_evidence"].get("errors") or [{}])[-1].get("error", "")
         print(f"错误: 这一笔记录判不了：{err}", file=sys.stderr)
         sys.exit(2)
-    c = checks[-1]
+    same = c["id"] in before
     names = ", ".join(ov.find_column(dossier, i)["name"] for i in c["fields"] if ov.find_column(dossier, i))
     verdict = {True: "成立", False: "不成立", None: "只留证，不判" if not c["claim"] else "判不了"}[c["holds"]]
     actual = "；".join(c.get("actual") or [])
-    print(f"已记录 {c['id']} {c['check_kind']}" + (f"（{names}）" if names else "")
+    print((f"和已有的 {c['id']} 是同一笔检查（SQL 和主张一样），不重复记：" if same else f"已记录 {c['id']} ")
+          + f"{c['check_kind']}" + (f"（{names}）" if names else "")
           + f" → {verdict}" + (f"（{actual}）" if actual else "") + (f"｜{c['note']}" if c.get("note") else ""))
     print(_grain_line(dossier, grain))
     print(f"检查报告: {work / 'verification_report.md'}")
@@ -386,6 +415,16 @@ def stage_report(args) -> None:
 def stage_check(args) -> None:
     dossier = _open(args)
     manual = _load_manual(args, args.asset_dir)
+    work = _work(args.asset_dir)
+    if dossier.get("profile_script"):                       # 说明书有了：按声明起草标准检查（粒度键唯一），排在画像语句后面
+        before = len(dossier["profile_script"]["statements"])
+        script = _write_profile(dossier, work, args.dialect, args.scope, manual)
+        added = script["statements"][before:]
+        de = ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl"))
+        ov.save_data_evidence(dossier, work)
+        if added:
+            print("按说明书的声明起草了标准检查：" + "、".join(f"{s['id']}（{s['purpose']}）" for s in added)
+                  + f"——用 dbkit 执行 profile/ 下对应的文件，结果按编号存进 profile/results/，`--stage log-profile` 记下")
     result = om.check_manual(manual, dossier)
     print(om.format_notes(result))
     print()
@@ -481,7 +520,7 @@ def main():
         return
     fields = [x for x in re.split(r"[,\s，]+", getattr(args, "fields", "") or "") if x]
     args.fields = fields
-    {"prepare": stage_prepare, "summary": stage_summary, "fields": stage_fields,
+    {"prepare": stage_prepare, "summary": stage_summary, "fields": stage_fields, "profile": stage_profile,
      "inspect": stage_inspect, "log-profile": stage_log_profile, "log": stage_log,
      "report": stage_report, "check": stage_check, "render": stage_render}[args.stage](args)
 

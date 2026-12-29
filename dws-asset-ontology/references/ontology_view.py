@@ -284,7 +284,7 @@ def load_data_evidence(work_dir) -> dict:
     p = data_evidence_path(work_dir)
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
-    return {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "statements": {}, "errors": []}
+    return {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": []}
 
 
 def save_data_evidence(dossier: dict, work_dir) -> Path:

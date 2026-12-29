@@ -53,15 +53,17 @@ def _row(cust: int, day: str, rnd: random.Random) -> dict:
         elif n == "cust_type_name":
             v = {"P": "个人", "C": "企业"}[r["cust_type"]]
         elif n == "cert_no":
-            v = f"ID{cust:08d}"
+            v = None if r.get("cust_type") == "C" else f"ID{cust:08d}"   # 企业客户没有个人证件号（条件非空）
         elif n == "branch_id":
             v = f"B{cust % 13:03d}"
         elif n == "region_name":
-            v = f"区域{cust % 7:02d}"
+            v = f"区域{cust % 7:02d}" + ("（旧）" if cust % 7 == 3 and cust % 2 == 0 else "")   # R03 对应两个名称（码表不是一对一）
         elif n == "region_lvl":
             v = "1"
-        elif n in ("join_date", "first_txn_date", "last_txn_date"):
+        elif n == "join_date":
             v = f"20{15 + cust % 10}-{1 + cust % 12:02d}-{1 + cust % 28:02d}"
+        elif n in ("first_txn_date", "last_txn_date"):
+            v = None if cust % 11 == 0 else f"20{15 + cust % 10}-{1 + cust % 12:02d}-{1 + cust % 28:02d}"   # 没交易过的客户：和联系电话同进同出
         elif n.startswith("is_hold"):
             v = rnd.choice(["0", "1"])
         elif n == "is_risk_cust":
@@ -74,6 +76,9 @@ def _row(cust: int, day: str, rnd: random.Random) -> dict:
             v = 1 + cust % 40
         elif n == "contact_phone":
             v = None if cust % 11 == 0 else f"13{cust:09d}"   # 约一成客户没有联系电话（空值）
+        elif n == "overdue_loa_bal":
+            noise = rnd.randint(0, 99)                                                    # 少量负数：冲销
+            v = -(1000.0 * (1 + cust % 500)) if cust % 37 == 0 else float(1000 * (1 + cust % 500) + noise)
         elif n == "acct_cnt":
             v = 1 + cust % 9
         elif n == "etl_cycle":

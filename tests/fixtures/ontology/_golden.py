@@ -13,6 +13,7 @@
     summary.md / profile.sql           本体技能的准备产物
     asset_manual.static.md             静态版渲染的说明书（草稿）
     verification_report.md             数据检查报告
+    profile_report.md                   画像报告（事实 / 意外 / 留给你的问题）
     asset_manual.verified.md           数据检查后的版本渲染的说明书（已验证）
 
 测试里拿模块函数和两个技能 CLI 的实际产出与这些文件逐行比对。
@@ -64,24 +65,31 @@ def build_dossier(asset_dir: Path) -> dict:
     return ov.load_dossier(asset_dir)
 
 
-def run_profile(dossier: dict, con, script: dict = None) -> list:
+def run_profile(dossier: dict, con, max_rounds: int = 6, manual: dict = None) -> list:
     """像模型一样跑画像：逐条执行画像脚本里的语句，结果经 CSV 文本再解析（和内网走的路一样），按语句编号记下。
 
-    返回记录条目列表；数据证据随之回填（dossier["profile_script"] 挂上当前脚本）。
+    记下后工具可能按事实又出下一批语句（第二轮、追查）：循环到没有新语句为止。返回全部记录条目；数据证据随之回填
+    （dossier["profile_script"] 挂上当前脚本）。
     """
-    script = script or ovc.build_profile_script(dossier)
-    dossier["profile_script"] = script
-    entries = []
-    for s in script["statements"]:
-        text = to_csv(run_sql(con, s["sql"]))
-        entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(text), s["fingerprint"]))
-    ovc.judge(dossier, entries)
-    return entries
+    entries, seen = [], set()
+    for _ in range(max_rounds):
+        script = ovc.build_profile_script(dossier, manual=manual)
+        dossier["profile_script"] = script
+        fresh = [s for s in script["statements"] if s["id"] not in seen]
+        if not fresh:
+            return entries
+        for s in fresh:
+            seen.add(s["id"])
+            text = to_csv(run_sql(con, s["sql"]))
+            entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(text), s["fingerprint"]))
+        ovc.judge(dossier, entries)
+    raise AssertionError("画像语句一直出不完")
 
 
-def log_all_checks(dossier: dict, con) -> list:
-    """像模型一样：先跑画像并记账，再把自己的检查逐笔记账；返回记录条目列表（数据证据随之回填）。"""
-    entries = run_profile(dossier, con)
+def log_all_checks(dossier: dict, con, manual: dict = None) -> list:
+    """像模型一样：写好说明书（默认用参考说明书的静态版，粒度键已声明）→ 跑画像并记账（工具按声明起草的粒度键标准检查
+    也在里面）→ 把自己的检查逐笔记账；返回记录条目列表（数据证据随之回填）。"""
+    entries = run_profile(dossier, con, manual=manual if manual is not None else reference_manual(dossier))
     for c in MODEL_CHECKS:
         entries.append(ovc.make_check(dossier, c["purpose"], c["sql"], [run_sql(con, c["sql"])],
                                       fields=c["fields"], kind=c["kind"], claim=c["claim"]))
@@ -119,6 +127,7 @@ def main() -> None:
     log_all_checks(dossier, con)
     grain = static["row"]["grain_fields"]
     assert ovc.grain_status(dossier, grain)["holds"] is True
+    (expected / "profile_report.md").write_text(ovc.render_profile_report(dossier, static), encoding="utf-8")
     (expected / "verification_report.md").write_text(
         ovc.render_verification_report(dossier, grain), encoding="utf-8")
 
