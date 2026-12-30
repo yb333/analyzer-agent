@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "2.1",
   "objects": [
     {
       "name": "机会点",
@@ -31,6 +31,7 @@
         {
           "asset": "DWB_OPP_PLAN_D",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "reliable": true,
           "issue": "",
@@ -42,7 +43,7 @@
           "notes": [],
           "object": "机会点",
           "role_shown": "所属机会点",
-          "to": "opp_id",
+          "to_given": true,
           "home": "DWB_OPP_INFO_D",
           "verification": "data",
           "stats": {
@@ -54,11 +55,13 @@
             "match_rate": 1.0,
             "sid": "S001"
           },
+          "weak": [],
           "duplicate_of": null
         },
         {
           "asset": "DWB_OPP_FCST_M",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "reliable": true,
           "issue": "",
@@ -71,9 +74,9 @@
           ],
           "object": "机会点",
           "role_shown": "所属机会点",
-          "to": "opp_id",
+          "to_given": true,
           "home": "DWB_OPP_INFO_D",
-          "verification": "data_warn",
+          "verification": "data_ok",
           "stats": {
             "row_cnt": 663.0,
             "notnull_cnt": 663.0,
@@ -83,11 +86,13 @@
             "match_rate": 0.9955,
             "sid": "S001"
           },
+          "weak": [],
           "duplicate_of": null
         },
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "转化后的机会点",
           "reliable": true,
           "issue": "",
@@ -100,7 +105,7 @@
           ],
           "object": "机会点",
           "role_shown": "转化后的机会点",
-          "to": "opp_id",
+          "to_given": true,
           "home": "DWB_OPP_INFO_D",
           "verification": "data",
           "stats": {
@@ -112,6 +117,7 @@
             "match_rate": 1.0,
             "sid": "S001"
           },
+          "weak": [],
           "duplicate_of": null
         }
       ],
@@ -170,7 +176,7 @@
           ],
           "evidence": [
             "DWB_OPP_INFO_D 的说明书：apply_no 为空表示不是审批转来的",
-            "O005 apply_no 为空（直接创建）62 个"
+            "O007 apply_no 为空（直接创建）62 个"
           ],
           "confirmation": "data"
         }
@@ -358,6 +364,7 @@
             {
               "asset": "DWB_OPP_APPROVAL_D",
               "column": "opp_id",
+              "to": "opp_id",
               "role": "转化后的机会点",
               "reliable": true,
               "issue": "",
@@ -370,7 +377,7 @@
               ],
               "object": "机会点",
               "role_shown": "转化后的机会点",
-              "to": "opp_id",
+              "to_given": true,
               "home": "DWB_OPP_INFO_D",
               "verification": "data",
               "stats": {
@@ -382,6 +389,7 @@
                 "match_rate": 1.0,
                 "sid": "S001"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "审批单"
@@ -402,6 +410,7 @@
             {
               "asset": "DWB_OPP_FCST_M",
               "column": "opp_id",
+              "to": "opp_id",
               "role": "所属机会点",
               "reliable": true,
               "issue": "",
@@ -414,9 +423,9 @@
               ],
               "object": "机会点",
               "role_shown": "所属机会点",
-              "to": "opp_id",
+              "to_given": true,
               "home": "DWB_OPP_INFO_D",
-              "verification": "data_warn",
+              "verification": "data_ok",
               "stats": {
                 "row_cnt": 663.0,
                 "notnull_cnt": 663.0,
@@ -426,13 +435,14 @@
                 "match_rate": 0.9955,
                 "sid": "S001"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "机会点"
               ]
             }
           ],
-          "verification": "data_warn",
+          "verification": "data_ok",
           "multiplicity": {
             "from": "0..N",
             "to": "1"
@@ -446,6 +456,7 @@
             {
               "asset": "DWB_OPP_PLAN_D",
               "column": "opp_id",
+              "to": "opp_id",
               "role": "所属机会点",
               "reliable": true,
               "issue": "",
@@ -457,7 +468,7 @@
               "notes": [],
               "object": "机会点",
               "role_shown": "所属机会点",
-              "to": "opp_id",
+              "to_given": true,
               "home": "DWB_OPP_INFO_D",
               "verification": "data",
               "stats": {
@@ -469,6 +480,7 @@
                 "match_rate": 1.0,
                 "sid": "S001"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "机会点"
@@ -510,6 +522,7 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "所属客户",
           "reliable": true,
           "issue": "",
@@ -521,7 +534,7 @@
           "notes": [],
           "object": "客户",
           "role_shown": "所属客户",
-          "to": "cust_id",
+          "to_given": true,
           "home": "DIM_CUSTOMER",
           "verification": "data",
           "stats": {
@@ -533,11 +546,13 @@
             "match_rate": 1.0,
             "sid": "S002"
           },
+          "weak": [],
           "duplicate_of": null
         },
         {
           "asset": "DWB_OPP_PLAN_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "建方案时的客户",
           "reliable": true,
           "issue": "",
@@ -548,7 +563,7 @@
           "notes": [],
           "object": "客户",
           "role_shown": "建方案时的客户",
-          "to": "cust_id",
+          "to_given": true,
           "home": "DIM_CUSTOMER",
           "verification": "data",
           "stats": {
@@ -560,11 +575,13 @@
             "match_rate": 1.0,
             "sid": "S002"
           },
+          "weak": [],
           "duplicate_of": null
         },
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "申请客户",
           "reliable": true,
           "issue": "",
@@ -575,7 +592,7 @@
           "notes": [],
           "object": "客户",
           "role_shown": "申请客户",
-          "to": "cust_id",
+          "to_given": true,
           "home": "DIM_CUSTOMER",
           "verification": "data",
           "stats": {
@@ -587,6 +604,7 @@
             "match_rate": 1.0,
             "sid": "S002"
           },
+          "weak": [],
           "duplicate_of": null
         }
       ],
@@ -616,6 +634,7 @@
             {
               "asset": "DWB_OPP_APPROVAL_D",
               "column": "cust_id",
+              "to": "cust_id",
               "role": "申请客户",
               "reliable": true,
               "issue": "",
@@ -626,7 +645,7 @@
               "notes": [],
               "object": "客户",
               "role_shown": "申请客户",
-              "to": "cust_id",
+              "to_given": true,
               "home": "DIM_CUSTOMER",
               "verification": "data",
               "stats": {
@@ -638,6 +657,7 @@
                 "match_rate": 1.0,
                 "sid": "S002"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "审批单"
@@ -658,6 +678,7 @@
             {
               "asset": "DWB_OPP_INFO_D",
               "column": "cust_id",
+              "to": "cust_id",
               "role": "所属客户",
               "reliable": true,
               "issue": "",
@@ -669,7 +690,7 @@
               "notes": [],
               "object": "客户",
               "role_shown": "所属客户",
-              "to": "cust_id",
+              "to_given": true,
               "home": "DIM_CUSTOMER",
               "verification": "data",
               "stats": {
@@ -681,6 +702,7 @@
                 "match_rate": 1.0,
                 "sid": "S002"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "机会点"
@@ -701,6 +723,7 @@
             {
               "asset": "DWB_OPP_PLAN_D",
               "column": "cust_id",
+              "to": "cust_id",
               "role": "建方案时的客户",
               "reliable": true,
               "issue": "",
@@ -711,7 +734,7 @@
               "notes": [],
               "object": "客户",
               "role_shown": "建方案时的客户",
-              "to": "cust_id",
+              "to_given": true,
               "home": "DIM_CUSTOMER",
               "verification": "data",
               "stats": {
@@ -723,6 +746,7 @@
                 "match_rate": 1.0,
                 "sid": "S002"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "机会点"
@@ -758,6 +782,7 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "apply_no",
+          "to": "apply_no",
           "role": "来源审批单",
           "reliable": true,
           "issue": "",
@@ -770,7 +795,7 @@
           ],
           "object": "审批单",
           "role_shown": "来源审批单",
-          "to": "apply_no",
+          "to_given": true,
           "home": "DWB_OPP_APPROVAL_D",
           "verification": "data",
           "stats": {
@@ -782,6 +807,7 @@
             "match_rate": 1.0,
             "sid": "S003"
           },
+          "weak": [],
           "duplicate_of": null
         }
       ],
@@ -789,13 +815,13 @@
       "count": 100,
       "evidence": [
         "DWB_OPP_APPROVAL_D 的资产说明书：主体为「机会点审批单」，粒度键 apply_no + data_date（已验证）",
-        "O006 拆分为多个机会点的审批单 3 张"
+        "O008 拆分为多个机会点的审批单 3 张"
       ],
       "confirmation": "static",
       "properties": [],
       "notes": [],
       "cited": [
-        "O006"
+        "O008"
       ],
       "status": "verified",
       "why": [],
@@ -811,6 +837,7 @@
             {
               "asset": "DWB_OPP_INFO_D",
               "column": "apply_no",
+              "to": "apply_no",
               "role": "来源审批单",
               "reliable": true,
               "issue": "",
@@ -823,7 +850,7 @@
               ],
               "object": "审批单",
               "role_shown": "来源审批单",
-              "to": "apply_no",
+              "to_given": true,
               "home": "DWB_OPP_APPROVAL_D",
               "verification": "data",
               "stats": {
@@ -835,6 +862,7 @@
                 "match_rate": 1.0,
                 "sid": "S003"
               },
+              "weak": [],
               "duplicate_of": null,
               "member_of": [
                 "机会点"
@@ -863,6 +891,7 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "prod_code",
+          "to": "prod_code",
           "role": "针对的产品",
           "reliable": true,
           "issue": "",
@@ -872,15 +901,26 @@
           "notes": [],
           "object": "产品",
           "role_shown": "针对的产品",
-          "to": "",
+          "to_given": true,
           "home": "",
-          "verification": "static",
+          "verification": "weak",
           "stats": null,
+          "weak": [
+            {
+              "partner": "DWB_OPP_APPROVAL_D.prod_code",
+              "both_cnt": 5.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S004"
+            }
+          ],
           "duplicate_of": null
         },
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "prod_code",
+          "to": "prod_code",
           "role": "申请的产品",
           "reliable": true,
           "issue": "",
@@ -890,10 +930,20 @@
           "notes": [],
           "object": "产品",
           "role_shown": "申请的产品",
-          "to": "",
+          "to_given": true,
           "home": "",
-          "verification": "static",
+          "verification": "weak",
           "stats": null,
+          "weak": [
+            {
+              "partner": "DWB_OPP_INFO_D.prod_code",
+              "both_cnt": 5.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S004"
+            }
+          ],
           "duplicate_of": null
         }
       ],
@@ -909,7 +959,7 @@
       "cited": [],
       "status": "dangling",
       "why": [
-        "网里没有它的主表：不画边，指向它的列只能凭名字 / 血缘认，没法做指向检查"
+        "没有主表（没做过资产分析的维度）：不做指向检查；2 组指向两两对照都对得上（弱验证）"
       ],
       "holders": [
         "DWB_OPP_INFO_D",
@@ -931,6 +981,7 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "manager_id",
+          "to": "manager_id",
           "role": "机会点的客户经理",
           "reliable": true,
           "issue": "",
@@ -940,15 +991,26 @@
           "notes": [],
           "object": "客户经理",
           "role_shown": "机会点的客户经理",
-          "to": "",
+          "to_given": true,
           "home": "",
-          "verification": "static",
+          "verification": "weak",
           "stats": null,
+          "weak": [
+            {
+              "partner": "DIM_CUSTOMER.manager_id",
+              "both_cnt": 8.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S005"
+            }
+          ],
           "duplicate_of": null
         },
         {
           "asset": "DIM_CUSTOMER",
           "column": "manager_id",
+          "to": "manager_id",
           "role": "客户的客户经理",
           "reliable": true,
           "issue": "",
@@ -958,10 +1020,20 @@
           "notes": [],
           "object": "客户经理",
           "role_shown": "客户的客户经理",
-          "to": "",
+          "to_given": true,
           "home": "",
-          "verification": "static",
+          "verification": "weak",
           "stats": null,
+          "weak": [
+            {
+              "partner": "DWB_OPP_INFO_D.manager_id",
+              "both_cnt": 8.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S005"
+            }
+          ],
           "duplicate_of": null
         }
       ],
@@ -977,7 +1049,7 @@
       "cited": [],
       "status": "dangling",
       "why": [
-        "网里没有它的主表：不画边，指向它的列只能凭名字 / 血缘认，没法做指向检查"
+        "没有主表（没做过资产分析的维度）：不做指向检查；2 组指向两两对照都对得上（弱验证）"
       ],
       "holders": [
         "DWB_OPP_INFO_D",
@@ -999,6 +1071,7 @@
         {
           "asset": "DIM_CUSTOMER",
           "column": "region_id",
+          "to": "region_id",
           "role": "所属区域",
           "reliable": true,
           "issue": "",
@@ -1008,10 +1081,11 @@
           "notes": [],
           "object": "区域",
           "role_shown": "所属区域",
-          "to": "",
+          "to_given": true,
           "home": "",
           "verification": "static",
           "stats": null,
+          "weak": [],
           "duplicate_of": null
         }
       ],
@@ -1025,7 +1099,7 @@
       "cited": [],
       "status": "dangling",
       "why": [
-        "网里没有它的主表：不画边，指向它的列只能凭名字 / 血缘认，没法做指向检查"
+        "网里没有它的主表：不做指向检查，指向它的列只能凭名字 / 血缘认（只有一组指向，弱验证也做不了）"
       ],
       "holders": [
         "DIM_CUSTOMER"
@@ -1059,13 +1133,13 @@
       "confirmation": "data",
       "evidence": [
         "DWB_OPP_APPROVAL_D 的说明书：族「审批结果」记了审批状态与审批日期；「回写的机会点编号」只在通过后回写",
-        "O006 拆分为多个机会点的审批单 3 张"
+        "O008 拆分为多个机会点的审批单 3 张"
       ],
       "notes": [
         "一张审批单可拆分为多个机会点（3 张各 2 个）；审批表仅回写首个"
       ],
       "cited": [
-        "O006"
+        "O008"
       ]
     },
     {
@@ -1084,13 +1158,13 @@
       "confirmation": "data",
       "evidence": [
         "DWB_OPP_INFO_D 的说明书：apply_no 为空表示这个机会点不是审批转来的",
-        "O005 apply_no 为空 62 个"
+        "O007 apply_no 为空 62 个"
       ],
       "notes": [
         "无独立记录列；以 apply_no 为空识别，共 62 个"
       ],
       "cited": [
-        "O005"
+        "O007"
       ]
     },
     {
@@ -1192,13 +1266,13 @@
       "basis": "数据推断",
       "confirmation": "data",
       "evidence": [
-        "O007 方案表冗余客户号与机会点当前客户号不一致 16 行，涉及 5 个机会点，不成立"
+        "O009 方案表冗余客户号与机会点当前客户号不一致 16 行，涉及 5 个机会点，不成立"
       ],
       "notes": [
         "无直接记录；由方案表冗余客户号与机会点当前客户号的不一致推断：5 个机会点发生转派，其 16 个方案的冗余客户号未同步"
       ],
       "cited": [
-        "O007"
+        "O009"
       ]
     }
   ],
@@ -1210,7 +1284,7 @@
         "机会点"
       ],
       "evidence": [
-        "O004：orphan_rate=0.0045；指向检查 S001"
+        "O006：orphan_rate=0.0045；指向检查 S001"
       ]
     },
     {
@@ -1221,7 +1295,7 @@
         "客户转派"
       ],
       "evidence": [
-        "O007：diff_cnt=16"
+        "O009：diff_cnt=16"
       ]
     },
     {
@@ -1232,7 +1306,7 @@
         "审批通过并转化"
       ],
       "evidence": [
-        "O006：multi_cnt=3"
+        "O008：multi_cnt=3"
       ]
     }
   ],
@@ -1271,13 +1345,15 @@
         {
           "object": "客户经理",
           "column": "manager_id",
+          "to": "manager_id",
           "role": "客户的客户经理",
           "reliable": true,
-          "verification": "static"
+          "verification": "weak"
         },
         {
           "object": "区域",
           "column": "region_id",
+          "to": "region_id",
           "role": "所属区域",
           "reliable": true,
           "verification": "static"
@@ -1287,18 +1363,21 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "所属客户",
           "verification": "data"
         },
         {
           "asset": "DWB_OPP_PLAN_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "建方案时的客户",
           "verification": "data"
         },
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "申请客户",
           "verification": "data"
         }
@@ -1340,6 +1419,7 @@
         {
           "object": "机会点",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "转化后的机会点",
           "reliable": true,
           "verification": "data"
@@ -1347,6 +1427,7 @@
         {
           "object": "客户",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "申请客户",
           "reliable": true,
           "verification": "data"
@@ -1354,15 +1435,17 @@
         {
           "object": "产品",
           "column": "prod_code",
+          "to": "prod_code",
           "role": "申请的产品",
           "reliable": true,
-          "verification": "static"
+          "verification": "weak"
         }
       ],
       "pointers_in": [
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "apply_no",
+          "to": "apply_no",
           "role": "来源审批单",
           "verification": "data"
         }
@@ -1410,9 +1493,10 @@
         {
           "object": "机会点",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "reliable": true,
-          "verification": "data_warn"
+          "verification": "data_ok"
         }
       ],
       "pointers_in": [],
@@ -1453,6 +1537,7 @@
         {
           "object": "客户",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "所属客户",
           "reliable": true,
           "verification": "data"
@@ -1460,6 +1545,7 @@
         {
           "object": "审批单",
           "column": "apply_no",
+          "to": "apply_no",
           "role": "来源审批单",
           "reliable": true,
           "verification": "data"
@@ -1467,34 +1553,39 @@
         {
           "object": "产品",
           "column": "prod_code",
+          "to": "prod_code",
           "role": "针对的产品",
           "reliable": true,
-          "verification": "static"
+          "verification": "weak"
         },
         {
           "object": "客户经理",
           "column": "manager_id",
+          "to": "manager_id",
           "role": "机会点的客户经理",
           "reliable": true,
-          "verification": "static"
+          "verification": "weak"
         }
       ],
       "pointers_in": [
         {
           "asset": "DWB_OPP_PLAN_D",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "verification": "data"
         },
         {
           "asset": "DWB_OPP_FCST_M",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
-          "verification": "data_warn"
+          "verification": "data_ok"
         },
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "转化后的机会点",
           "verification": "data"
         }
@@ -1541,6 +1632,7 @@
         {
           "object": "机会点",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "reliable": true,
           "verification": "data"
@@ -1548,6 +1640,7 @@
         {
           "object": "客户",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "建方案时的客户",
           "reliable": true,
           "verification": "data"
@@ -1577,6 +1670,7 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "apply_no",
+          "to": "apply_no",
           "role": "来源审批单",
           "reliable": true,
           "issue": "",
@@ -1589,7 +1683,7 @@
           ],
           "object": "审批单",
           "role_shown": "来源审批单",
-          "to": "apply_no",
+          "to_given": true,
           "home": "DWB_OPP_APPROVAL_D",
           "verification": "data",
           "stats": {
@@ -1601,6 +1695,7 @@
             "match_rate": 1.0,
             "sid": "S003"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "机会点"
@@ -1621,6 +1716,7 @@
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "申请客户",
           "reliable": true,
           "issue": "",
@@ -1631,7 +1727,7 @@
           "notes": [],
           "object": "客户",
           "role_shown": "申请客户",
-          "to": "cust_id",
+          "to_given": true,
           "home": "DIM_CUSTOMER",
           "verification": "data",
           "stats": {
@@ -1643,6 +1739,7 @@
             "match_rate": 1.0,
             "sid": "S002"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "审批单"
@@ -1663,6 +1760,7 @@
         {
           "asset": "DWB_OPP_INFO_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "所属客户",
           "reliable": true,
           "issue": "",
@@ -1674,7 +1772,7 @@
           "notes": [],
           "object": "客户",
           "role_shown": "所属客户",
-          "to": "cust_id",
+          "to_given": true,
           "home": "DIM_CUSTOMER",
           "verification": "data",
           "stats": {
@@ -1686,6 +1784,7 @@
             "match_rate": 1.0,
             "sid": "S002"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "机会点"
@@ -1706,6 +1805,7 @@
         {
           "asset": "DWB_OPP_PLAN_D",
           "column": "cust_id",
+          "to": "cust_id",
           "role": "建方案时的客户",
           "reliable": true,
           "issue": "",
@@ -1716,7 +1816,7 @@
           "notes": [],
           "object": "客户",
           "role_shown": "建方案时的客户",
-          "to": "cust_id",
+          "to_given": true,
           "home": "DIM_CUSTOMER",
           "verification": "data",
           "stats": {
@@ -1728,6 +1828,7 @@
             "match_rate": 1.0,
             "sid": "S002"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "机会点"
@@ -1748,6 +1849,7 @@
         {
           "asset": "DWB_OPP_APPROVAL_D",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "转化后的机会点",
           "reliable": true,
           "issue": "",
@@ -1760,7 +1862,7 @@
           ],
           "object": "机会点",
           "role_shown": "转化后的机会点",
-          "to": "opp_id",
+          "to_given": true,
           "home": "DWB_OPP_INFO_D",
           "verification": "data",
           "stats": {
@@ -1772,6 +1874,7 @@
             "match_rate": 1.0,
             "sid": "S001"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "审批单"
@@ -1792,6 +1895,7 @@
         {
           "asset": "DWB_OPP_FCST_M",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "reliable": true,
           "issue": "",
@@ -1804,9 +1908,9 @@
           ],
           "object": "机会点",
           "role_shown": "所属机会点",
-          "to": "opp_id",
+          "to_given": true,
           "home": "DWB_OPP_INFO_D",
-          "verification": "data_warn",
+          "verification": "data_ok",
           "stats": {
             "row_cnt": 663.0,
             "notnull_cnt": 663.0,
@@ -1816,13 +1920,14 @@
             "match_rate": 0.9955,
             "sid": "S001"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "机会点"
           ]
         }
       ],
-      "verification": "data_warn",
+      "verification": "data_ok",
       "multiplicity": {
         "from": "0..N",
         "to": "1"
@@ -1836,6 +1941,7 @@
         {
           "asset": "DWB_OPP_PLAN_D",
           "column": "opp_id",
+          "to": "opp_id",
           "role": "所属机会点",
           "reliable": true,
           "issue": "",
@@ -1847,7 +1953,7 @@
           "notes": [],
           "object": "机会点",
           "role_shown": "所属机会点",
-          "to": "opp_id",
+          "to_given": true,
           "home": "DWB_OPP_INFO_D",
           "verification": "data",
           "stats": {
@@ -1859,6 +1965,7 @@
             "match_rate": 1.0,
             "sid": "S001"
           },
+          "weak": [],
           "duplicate_of": null,
           "member_of": [
             "机会点"
@@ -1870,6 +1977,177 @@
         "from": "0..N",
         "to": "1"
       }
+    }
+  ],
+  "links": [
+    {
+      "from": "DWB_OPP_PLAN_D",
+      "to": "DWB_OPP_INFO_D",
+      "object": "机会点",
+      "kind": "home",
+      "column": "opp_id",
+      "to_column": "opp_id",
+      "role": "所属机会点",
+      "verification": "data",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_FCST_M",
+      "to": "DWB_OPP_INFO_D",
+      "object": "机会点",
+      "kind": "home",
+      "column": "opp_id",
+      "to_column": "opp_id",
+      "role": "所属机会点",
+      "verification": "data_ok",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_APPROVAL_D",
+      "to": "DWB_OPP_INFO_D",
+      "object": "机会点",
+      "kind": "home",
+      "column": "opp_id",
+      "to_column": "opp_id",
+      "role": "转化后的机会点",
+      "verification": "data",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_INFO_D",
+      "to": "DIM_CUSTOMER",
+      "object": "客户",
+      "kind": "home",
+      "column": "cust_id",
+      "to_column": "cust_id",
+      "role": "所属客户",
+      "verification": "data",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_PLAN_D",
+      "to": "DIM_CUSTOMER",
+      "object": "客户",
+      "kind": "home",
+      "column": "cust_id",
+      "to_column": "cust_id",
+      "role": "建方案时的客户",
+      "verification": "data",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_APPROVAL_D",
+      "to": "DIM_CUSTOMER",
+      "object": "客户",
+      "kind": "home",
+      "column": "cust_id",
+      "to_column": "cust_id",
+      "role": "申请客户",
+      "verification": "data",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_INFO_D",
+      "to": "DWB_OPP_APPROVAL_D",
+      "object": "审批单",
+      "kind": "home",
+      "column": "apply_no",
+      "to_column": "apply_no",
+      "role": "来源审批单",
+      "verification": "data",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_INFO_D",
+      "to": "obj:产品",
+      "object": "产品",
+      "kind": "virtual",
+      "column": "prod_code",
+      "to_column": "prod_code",
+      "role": "针对的产品",
+      "verification": "weak",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_APPROVAL_D",
+      "to": "obj:产品",
+      "object": "产品",
+      "kind": "virtual",
+      "column": "prod_code",
+      "to_column": "prod_code",
+      "role": "申请的产品",
+      "verification": "weak",
+      "reliable": true
+    },
+    {
+      "from": "DWB_OPP_INFO_D",
+      "to": "obj:客户经理",
+      "object": "客户经理",
+      "kind": "virtual",
+      "column": "manager_id",
+      "to_column": "manager_id",
+      "role": "机会点的客户经理",
+      "verification": "weak",
+      "reliable": true
+    },
+    {
+      "from": "DIM_CUSTOMER",
+      "to": "obj:客户经理",
+      "object": "客户经理",
+      "kind": "virtual",
+      "column": "manager_id",
+      "to_column": "manager_id",
+      "role": "客户的客户经理",
+      "verification": "weak",
+      "reliable": true
+    },
+    {
+      "from": "DIM_CUSTOMER",
+      "to": "obj:区域",
+      "object": "区域",
+      "kind": "virtual",
+      "column": "region_id",
+      "to_column": "region_id",
+      "role": "所属区域",
+      "verification": "static",
+      "reliable": true
+    }
+  ],
+  "virtual_nodes": [
+    {
+      "id": "obj:产品",
+      "object": "产品",
+      "definition": "业务产品：机会点针对它、审批单申请它；本次输入没有它的主表，只有代码列。",
+      "holders": [
+        "DWB_OPP_INFO_D",
+        "DWB_OPP_APPROVAL_D"
+      ],
+      "pointers": 2,
+      "weak": 2,
+      "weak_warn": 0
+    },
+    {
+      "id": "obj:客户经理",
+      "object": "客户经理",
+      "definition": "负责机会点或客户的员工；本次输入没有员工表，只有编号列。",
+      "holders": [
+        "DWB_OPP_INFO_D",
+        "DIM_CUSTOMER"
+      ],
+      "pointers": 2,
+      "weak": 2,
+      "weak_warn": 0
+    },
+    {
+      "id": "obj:区域",
+      "object": "区域",
+      "definition": "客户所属的区域；本次输入没有区域表，只有编码列。",
+      "holders": [
+        "DIM_CUSTOMER"
+      ],
+      "pointers": 1,
+      "weak": 0,
+      "weak_warn": 0
     }
   ],
   "direct_joins": {
@@ -1909,13 +2187,13 @@
         "DWB_OPP_FCST_M",
         "DWB_OPP_APPROVAL_D"
       ],
-      "purpose": "指向「机会点」的列都能在主表 DWB_OPP_INFO_D 里找到吗（每组指向一行）",
+      "purpose": "指向「机会点」的列都能在主表 DWB_OPP_INFO_D 里找到吗（每组指向一行；按 列 = 主表的 to 列 关联）",
       "claim": "all(match_rate >= 0.99)",
       "holds": true,
-      "sql": "SELECT 'DWB_OPP_PLAN_D' AS src, 'opp_id' AS col, COUNT(*) AS row_cnt, COUNT(t.opp_id) AS notnull_cnt, COUNT(DISTINCT t.opp_id) AS distinct_cnt, COUNT(h.opp_id) AS matched_cnt, CASE WHEN COUNT(t.opp_id) = 0 THEN 1 ELSE ROUND(COUNT(h.opp_id) * 1.0 / COUNT(t.opp_id), 4) END AS match_rate\nFROM (SELECT opp_id, data_date FROM dws.dwb_opp_plan_d WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') h\n  ON t.opp_id = h.opp_id AND t.data_date = h.data_date\nUNION ALL\nSELECT 'DWB_OPP_FCST_M' AS src, 'opp_id' AS col, COUNT(*) AS row_cnt, COUNT(t.opp_id) AS notnull_cnt, COUNT(DISTINCT t.opp_id) AS distinct_cnt, COUNT(h.opp_id) AS matched_cnt, CASE WHEN COUNT(t.opp_id) = 0 THEN 1 ELSE ROUND(COUNT(h.opp_id) * 1.0 / COUNT(t.opp_id), 4) END AS match_rate\nFROM (SELECT opp_id, data_date FROM dws.dwb_opp_fcst_m WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') h\n  ON t.opp_id = h.opp_id AND t.data_date = h.data_date\nUNION ALL\nSELECT 'DWB_OPP_APPROVAL_D' AS src, 'opp_id' AS col, COUNT(*) AS row_cnt, COUNT(t.opp_id) AS notnull_cnt, COUNT(DISTINCT t.opp_id) AS distinct_cnt, COUNT(h.opp_id) AS matched_cnt, CASE WHEN COUNT(t.opp_id) = 0 THEN 1 ELSE ROUND(COUNT(h.opp_id) * 1.0 / COUNT(t.opp_id), 4) END AS match_rate\nFROM (SELECT opp_id, data_date FROM dws.dwb_opp_approval_d WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') h\n  ON t.opp_id = h.opp_id AND t.data_date = h.data_date",
+      "sql": "SELECT 'DWB_OPP_PLAN_D' AS src, 'opp_id' AS col, 'opp_id' AS to_col, COUNT(*) AS row_cnt, COUNT(t.opp_id) AS notnull_cnt, COUNT(DISTINCT t.opp_id) AS distinct_cnt, COUNT(h.opp_id) AS matched_cnt, CASE WHEN COUNT(t.opp_id) = 0 THEN 1 ELSE ROUND(COUNT(h.opp_id) * 1.0 / COUNT(t.opp_id), 4) END AS match_rate\nFROM (SELECT opp_id, data_date FROM dws.dwb_opp_plan_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_plan_d)) t\nLEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) h\n  ON t.opp_id = h.opp_id AND t.data_date = h.data_date\nUNION ALL\nSELECT 'DWB_OPP_FCST_M' AS src, 'opp_id' AS col, 'opp_id' AS to_col, COUNT(*) AS row_cnt, COUNT(t.opp_id) AS notnull_cnt, COUNT(DISTINCT t.opp_id) AS distinct_cnt, COUNT(h.opp_id) AS matched_cnt, CASE WHEN COUNT(t.opp_id) = 0 THEN 1 ELSE ROUND(COUNT(h.opp_id) * 1.0 / COUNT(t.opp_id), 4) END AS match_rate\nFROM (SELECT opp_id, data_date FROM dws.dwb_opp_fcst_m WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_fcst_m)) t\nLEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) h\n  ON t.opp_id = h.opp_id AND t.data_date = h.data_date\nUNION ALL\nSELECT 'DWB_OPP_APPROVAL_D' AS src, 'opp_id' AS col, 'opp_id' AS to_col, COUNT(*) AS row_cnt, COUNT(t.opp_id) AS notnull_cnt, COUNT(DISTINCT t.opp_id) AS distinct_cnt, COUNT(h.opp_id) AS matched_cnt, CASE WHEN COUNT(t.opp_id) = 0 THEN 1 ELSE ROUND(COUNT(h.opp_id) * 1.0 / COUNT(t.opp_id), 4) END AS match_rate\nFROM (SELECT opp_id, data_date FROM dws.dwb_opp_approval_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_approval_d)) t\nLEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) h\n  ON t.opp_id = h.opp_id AND t.data_date = h.data_date",
       "scope": "",
       "claim_type": "threshold",
-      "result": "src=DWB_OPP_PLAN_D, col=opp_id, row_cnt=180, notnull_cnt=180, distinct_cnt=92, matched_cnt=180, match_rate=1.0"
+      "result": "src=DWB_OPP_PLAN_D, col=opp_id, to_col=opp_id, row_cnt=180, notnull_cnt=180, distinct_cnt=92, matched_cnt=180, match_rate=1.0"
     },
     {
       "id": "O002",
@@ -1926,13 +2204,13 @@
         "DWB_OPP_PLAN_D",
         "DWB_OPP_APPROVAL_D"
       ],
-      "purpose": "指向「客户」的列都能在主表 DIM_CUSTOMER 里找到吗（每组指向一行）",
+      "purpose": "指向「客户」的列都能在主表 DIM_CUSTOMER 里找到吗（每组指向一行；按 列 = 主表的 to 列 关联）",
       "claim": "all(matched_cnt = notnull_cnt)",
       "holds": true,
-      "sql": "SELECT 'DWB_OPP_INFO_D' AS src, 'cust_id' AS col, COUNT(*) AS row_cnt, COUNT(t.cust_id) AS notnull_cnt, COUNT(DISTINCT t.cust_id) AS distinct_cnt, COUNT(h.cust_id) AS matched_cnt, CASE WHEN COUNT(t.cust_id) = 0 THEN 1 ELSE ROUND(COUNT(h.cust_id) * 1.0 / COUNT(t.cust_id), 4) END AS match_rate\nFROM (SELECT cust_id FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id\nUNION ALL\nSELECT 'DWB_OPP_PLAN_D' AS src, 'cust_id' AS col, COUNT(*) AS row_cnt, COUNT(t.cust_id) AS notnull_cnt, COUNT(DISTINCT t.cust_id) AS distinct_cnt, COUNT(h.cust_id) AS matched_cnt, CASE WHEN COUNT(t.cust_id) = 0 THEN 1 ELSE ROUND(COUNT(h.cust_id) * 1.0 / COUNT(t.cust_id), 4) END AS match_rate\nFROM (SELECT cust_id FROM dws.dwb_opp_plan_d WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id\nUNION ALL\nSELECT 'DWB_OPP_APPROVAL_D' AS src, 'cust_id' AS col, COUNT(*) AS row_cnt, COUNT(t.cust_id) AS notnull_cnt, COUNT(DISTINCT t.cust_id) AS distinct_cnt, COUNT(h.cust_id) AS matched_cnt, CASE WHEN COUNT(t.cust_id) = 0 THEN 1 ELSE ROUND(COUNT(h.cust_id) * 1.0 / COUNT(t.cust_id), 4) END AS match_rate\nFROM (SELECT cust_id FROM dws.dwb_opp_approval_d WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id",
+      "sql": "SELECT 'DWB_OPP_INFO_D' AS src, 'cust_id' AS col, 'cust_id' AS to_col, COUNT(*) AS row_cnt, COUNT(t.cust_id) AS notnull_cnt, COUNT(DISTINCT t.cust_id) AS distinct_cnt, COUNT(h.cust_id) AS matched_cnt, CASE WHEN COUNT(t.cust_id) = 0 THEN 1 ELSE ROUND(COUNT(h.cust_id) * 1.0 / COUNT(t.cust_id), 4) END AS match_rate\nFROM (SELECT cust_id FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) t\nLEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id\nUNION ALL\nSELECT 'DWB_OPP_PLAN_D' AS src, 'cust_id' AS col, 'cust_id' AS to_col, COUNT(*) AS row_cnt, COUNT(t.cust_id) AS notnull_cnt, COUNT(DISTINCT t.cust_id) AS distinct_cnt, COUNT(h.cust_id) AS matched_cnt, CASE WHEN COUNT(t.cust_id) = 0 THEN 1 ELSE ROUND(COUNT(h.cust_id) * 1.0 / COUNT(t.cust_id), 4) END AS match_rate\nFROM (SELECT cust_id FROM dws.dwb_opp_plan_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_plan_d)) t\nLEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id\nUNION ALL\nSELECT 'DWB_OPP_APPROVAL_D' AS src, 'cust_id' AS col, 'cust_id' AS to_col, COUNT(*) AS row_cnt, COUNT(t.cust_id) AS notnull_cnt, COUNT(DISTINCT t.cust_id) AS distinct_cnt, COUNT(h.cust_id) AS matched_cnt, CASE WHEN COUNT(t.cust_id) = 0 THEN 1 ELSE ROUND(COUNT(h.cust_id) * 1.0 / COUNT(t.cust_id), 4) END AS match_rate\nFROM (SELECT cust_id FROM dws.dwb_opp_approval_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_approval_d)) t\nLEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id",
       "scope": "",
       "claim_type": "identity",
-      "result": "src=DWB_OPP_INFO_D, col=cust_id, row_cnt=120, notnull_cnt=120, distinct_cnt=53, matched_cnt=120, match_rate=1.0"
+      "result": "src=DWB_OPP_INFO_D, col=cust_id, to_col=cust_id, row_cnt=120, notnull_cnt=120, distinct_cnt=53, matched_cnt=120, match_rate=1.0"
     },
     {
       "id": "O003",
@@ -1941,16 +2219,46 @@
         "DWB_OPP_APPROVAL_D",
         "DWB_OPP_INFO_D"
       ],
-      "purpose": "指向「审批单」的列都能在主表 DWB_OPP_APPROVAL_D 里找到吗（每组指向一行）",
+      "purpose": "指向「审批单」的列都能在主表 DWB_OPP_APPROVAL_D 里找到吗（每组指向一行；按 列 = 主表的 to 列 关联）",
       "claim": "all(matched_cnt = notnull_cnt)",
       "holds": true,
-      "sql": "SELECT 'DWB_OPP_INFO_D' AS src, 'apply_no' AS col, COUNT(*) AS row_cnt, COUNT(t.apply_no) AS notnull_cnt, COUNT(DISTINCT t.apply_no) AS distinct_cnt, COUNT(h.apply_no) AS matched_cnt, CASE WHEN COUNT(t.apply_no) = 0 THEN 1 ELSE ROUND(COUNT(h.apply_no) * 1.0 / COUNT(t.apply_no), 4) END AS match_rate\nFROM (SELECT apply_no, data_date FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') t\nLEFT JOIN (SELECT DISTINCT apply_no, data_date FROM dws.dwb_opp_approval_d WHERE data_date = '<数据日期>') h\n  ON t.apply_no = h.apply_no AND t.data_date = h.data_date",
+      "sql": "SELECT 'DWB_OPP_INFO_D' AS src, 'apply_no' AS col, 'apply_no' AS to_col, COUNT(*) AS row_cnt, COUNT(t.apply_no) AS notnull_cnt, COUNT(DISTINCT t.apply_no) AS distinct_cnt, COUNT(h.apply_no) AS matched_cnt, CASE WHEN COUNT(t.apply_no) = 0 THEN 1 ELSE ROUND(COUNT(h.apply_no) * 1.0 / COUNT(t.apply_no), 4) END AS match_rate\nFROM (SELECT apply_no, data_date FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) t\nLEFT JOIN (SELECT DISTINCT apply_no, data_date FROM dws.dwb_opp_approval_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_approval_d)) h\n  ON t.apply_no = h.apply_no AND t.data_date = h.data_date",
       "scope": "",
       "claim_type": "identity",
-      "result": "src=DWB_OPP_INFO_D, col=apply_no, row_cnt=120, notnull_cnt=58, distinct_cnt=55, matched_cnt=58, match_rate=1.0"
+      "result": "src=DWB_OPP_INFO_D, col=apply_no, to_col=apply_no, row_cnt=120, notnull_cnt=58, distinct_cnt=55, matched_cnt=58, match_rate=1.0"
     },
     {
       "id": "O004",
+      "kind": "弱验证",
+      "assets": [
+        "DWB_OPP_APPROVAL_D",
+        "DWB_OPP_INFO_D"
+      ],
+      "purpose": "指向「产品」的列两两对照：装的是同一批标识吗（每对一行）——没有主表，只能这样弱验证",
+      "claim": "all(both_cnt > 0)",
+      "holds": true,
+      "sql": "SELECT 'DWB_OPP_INFO_D' AS src_a, 'prod_code' AS col_a, 'DWB_OPP_APPROVAL_D' AS src_b, 'prod_code' AS col_b, (SELECT COUNT(*) FROM (SELECT DISTINCT prod_code AS v FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d) AND prod_code IS NOT NULL)) AS distinct_a, (SELECT COUNT(*) FROM (SELECT DISTINCT prod_code AS v FROM dws.dwb_opp_approval_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_approval_d) AND prod_code IS NOT NULL)) AS distinct_b, (SELECT COUNT(*) FROM (SELECT DISTINCT prod_code AS v FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d) AND prod_code IS NOT NULL) WHERE v IN (SELECT v FROM (SELECT DISTINCT prod_code AS v FROM dws.dwb_opp_approval_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_approval_d) AND prod_code IS NOT NULL))) AS both_cnt",
+      "scope": "",
+      "claim_type": "threshold",
+      "result": "src_a=DWB_OPP_INFO_D, col_a=prod_code, src_b=DWB_OPP_APPROVAL_D, col_b=prod_code, distinct_a=5, distinct_b=5, both_cnt=5"
+    },
+    {
+      "id": "O005",
+      "kind": "弱验证",
+      "assets": [
+        "DIM_CUSTOMER",
+        "DWB_OPP_INFO_D"
+      ],
+      "purpose": "指向「客户经理」的列两两对照：装的是同一批标识吗（每对一行）——没有主表，只能这样弱验证",
+      "claim": "all(both_cnt > 0)",
+      "holds": true,
+      "sql": "SELECT 'DWB_OPP_INFO_D' AS src_a, 'manager_id' AS col_a, 'DIM_CUSTOMER' AS src_b, 'manager_id' AS col_b, (SELECT COUNT(*) FROM (SELECT DISTINCT manager_id AS v FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d) AND manager_id IS NOT NULL)) AS distinct_a, (SELECT COUNT(*) FROM (SELECT DISTINCT manager_id AS v FROM dws.dim_customer WHERE manager_id IS NOT NULL)) AS distinct_b, (SELECT COUNT(*) FROM (SELECT DISTINCT manager_id AS v FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d) AND manager_id IS NOT NULL) WHERE v IN (SELECT v FROM (SELECT DISTINCT manager_id AS v FROM dws.dim_customer WHERE manager_id IS NOT NULL))) AS both_cnt",
+      "scope": "",
+      "claim_type": "threshold",
+      "result": "src_a=DWB_OPP_INFO_D, col_a=manager_id, src_b=DIM_CUSTOMER, col_b=manager_id, distinct_a=8, distinct_b=8, both_cnt=8"
+    },
+    {
+      "id": "O006",
       "kind": "引用完整性",
       "assets": [
         "DWB_OPP_FCST_M",
@@ -1965,7 +2273,7 @@
       "result": "orphan_rate=0.0045"
     },
     {
-      "id": "O005",
+      "id": "O007",
       "kind": "引用完整性",
       "assets": [
         "DWB_OPP_INFO_D",
@@ -1980,7 +2288,7 @@
       "result": "orphan_cnt=0, blank_cnt=62"
     },
     {
-      "id": "O006",
+      "id": "O008",
       "kind": "基数",
       "assets": [
         "DWB_OPP_INFO_D",
@@ -1995,7 +2303,7 @@
       "result": "multi_cnt=3"
     },
     {
-      "id": "O007",
+      "id": "O009",
       "kind": "冗余一致性",
       "assets": [
         "DWB_OPP_PLAN_D",
@@ -2010,7 +2318,7 @@
       "result": "diff_cnt=16, row_cnt=180, transferred_cnt=5"
     },
     {
-      "id": "O008",
+      "id": "O010",
       "kind": "基数",
       "assets": [
         "DWB_OPP_INFO_D",
@@ -2026,7 +2334,7 @@
       "result": "plans_per_opp=1.96, fcst_rows_per_opp=6.0"
     },
     {
-      "id": "O009",
+      "id": "O011",
       "kind": "基数",
       "assets": [
         "DWB_OPP_INFO_D",
@@ -2041,7 +2349,7 @@
       "result": "no_plan_cnt=28"
     },
     {
-      "id": "O010",
+      "id": "O012",
       "kind": "基数",
       "assets": [
         "DWB_OPP_INFO_D",
@@ -2060,9 +2368,11 @@
     "rows": [
       {
         "sid": "S001",
+        "kind": "pointers",
         "object": "机会点",
         "asset": "DWB_OPP_PLAN_D",
         "column": "opp_id",
+        "to": "opp_id",
         "row_cnt": 180.0,
         "notnull_cnt": 180.0,
         "distinct_cnt": 92.0,
@@ -2075,9 +2385,11 @@
       },
       {
         "sid": "S001",
+        "kind": "pointers",
         "object": "机会点",
         "asset": "DWB_OPP_FCST_M",
         "column": "opp_id",
+        "to": "opp_id",
         "row_cnt": 663.0,
         "notnull_cnt": 663.0,
         "distinct_cnt": 113.0,
@@ -2090,9 +2402,11 @@
       },
       {
         "sid": "S001",
+        "kind": "pointers",
         "object": "机会点",
         "asset": "DWB_OPP_APPROVAL_D",
         "column": "opp_id",
+        "to": "opp_id",
         "row_cnt": 100.0,
         "notnull_cnt": 55.0,
         "distinct_cnt": 55.0,
@@ -2105,9 +2419,11 @@
       },
       {
         "sid": "S002",
+        "kind": "pointers",
         "object": "客户",
         "asset": "DWB_OPP_INFO_D",
         "column": "cust_id",
+        "to": "cust_id",
         "row_cnt": 120.0,
         "notnull_cnt": 120.0,
         "distinct_cnt": 53.0,
@@ -2120,9 +2436,11 @@
       },
       {
         "sid": "S002",
+        "kind": "pointers",
         "object": "客户",
         "asset": "DWB_OPP_PLAN_D",
         "column": "cust_id",
+        "to": "cust_id",
         "row_cnt": 180.0,
         "notnull_cnt": 180.0,
         "distinct_cnt": 48.0,
@@ -2135,9 +2453,11 @@
       },
       {
         "sid": "S002",
+        "kind": "pointers",
         "object": "客户",
         "asset": "DWB_OPP_APPROVAL_D",
         "column": "cust_id",
+        "to": "cust_id",
         "row_cnt": 100.0,
         "notnull_cnt": 100.0,
         "distinct_cnt": 50.0,
@@ -2150,9 +2470,11 @@
       },
       {
         "sid": "S003",
+        "kind": "pointers",
         "object": "审批单",
         "asset": "DWB_OPP_INFO_D",
         "column": "apply_no",
+        "to": "apply_no",
         "row_cnt": 120.0,
         "notnull_cnt": 58.0,
         "distinct_cnt": 55.0,
@@ -2162,6 +2484,66 @@
         "identity": true,
         "holds": true,
         "claim": "all(matched_cnt = notnull_cnt)"
+      },
+      {
+        "sid": "S004",
+        "kind": "weak",
+        "object": "产品",
+        "asset": "DWB_OPP_INFO_D",
+        "column": "prod_code",
+        "partner": "DWB_OPP_APPROVAL_D.prod_code",
+        "to": "",
+        "distinct_cnt": 5.0,
+        "both_cnt": 5.0,
+        "a_in_b_rate": 1.0,
+        "b_in_a_rate": 1.0,
+        "holds": true,
+        "claim": "all(both_cnt > 0)"
+      },
+      {
+        "sid": "S004",
+        "kind": "weak",
+        "object": "产品",
+        "asset": "DWB_OPP_APPROVAL_D",
+        "column": "prod_code",
+        "partner": "DWB_OPP_INFO_D.prod_code",
+        "to": "",
+        "distinct_cnt": 5.0,
+        "both_cnt": 5.0,
+        "a_in_b_rate": 1.0,
+        "b_in_a_rate": 1.0,
+        "holds": true,
+        "claim": "all(both_cnt > 0)"
+      },
+      {
+        "sid": "S005",
+        "kind": "weak",
+        "object": "客户经理",
+        "asset": "DWB_OPP_INFO_D",
+        "column": "manager_id",
+        "partner": "DIM_CUSTOMER.manager_id",
+        "to": "",
+        "distinct_cnt": 8.0,
+        "both_cnt": 8.0,
+        "a_in_b_rate": 1.0,
+        "b_in_a_rate": 1.0,
+        "holds": true,
+        "claim": "all(both_cnt > 0)"
+      },
+      {
+        "sid": "S005",
+        "kind": "weak",
+        "object": "客户经理",
+        "asset": "DIM_CUSTOMER",
+        "column": "manager_id",
+        "partner": "DWB_OPP_INFO_D.manager_id",
+        "to": "",
+        "distinct_cnt": 8.0,
+        "both_cnt": 8.0,
+        "a_in_b_rate": 1.0,
+        "b_in_a_rate": 1.0,
+        "holds": true,
+        "claim": "all(both_cnt > 0)"
       }
     ],
     "logged_at": "2026-12-28 10:00:00"
@@ -2179,11 +2561,15 @@
     "unassigned": 0,
     "pointer_states": {
       "data": 6,
-      "data_warn": 1,
+      "data_ok": 1,
+      "data_warn": 0,
       "refuted": 0,
       "unchecked": 0,
-      "static": 5
-    }
+      "weak": 4,
+      "weak_warn": 0,
+      "static": 1
+    },
+    "by_threshold": 1
   },
   "reminders": {
     "gaps": [],

@@ -93,7 +93,8 @@ SPEC = [
 ]
 ITEMS = {
     "background": "每项 source（资料名）、readable（true/false）、used_for（用在了哪些信息上）",
-    "access_rules.must_filters": "每项 condition（条件原文）、why（为什么必带）、fields（涉及的列）、evidence",
+    "access_rules.must_filters": "每项 condition（条件：能直接拼进 WHERE 的 SQL 片段，如 data_date = '<数据日期>'——占位符只用 <数据日期>，"
+                                "工具执行时会换成实际日期；说明文字写在 why 里，不要混进 condition）、why（为什么必带）、fields（涉及的列）、evidence",
     "catalog.roles": "角色的意思：" + "；".join(f"{ROLE_LABELS[k]}＝{ROLE_DOC[k]}" for k in ROLES),
     "catalog.groups": "每项 id（P01…）、name（业务名）、aliases（同义说法）、meaning（这一族的含义）、"
                       "fields（成员列的字段编号；可以写模板编号 T01 代指它的全部成员）、axis（变化轴）、unit（单位）、"
@@ -313,6 +314,9 @@ def _mentioned_in_conflicts(manual, fid: str, value: str) -> bool:
     return False
 
 
+_NOT_SQL_RE = re.compile(r"[\u4e00-\u9fff]|--|/\*")     # condition 里不该有的：中文说明、注释
+
+
 def check_manual(manual, dossier: dict) -> dict:
     """对说明书做一遍检查，返回 {gaps, reminders, status, grain}。
 
@@ -406,6 +410,9 @@ def check_manual(manual, dossier: dict) -> dict:
         fids = ids_ok(fl.get("fields"), w + ".fields")
         if not cond:
             remind(w + ".condition", "必带条件没写条件原文")
+        elif _NOT_SQL_RE.search(cond.replace("<数据日期>", "")):
+            remind(w + ".condition", f"condition {cond!r} 里有说明文字或注释——它会被直接拼进 WHERE：只写 SQL 片段"
+                                     "（值用占位符 <数据日期>），说明放到 why")
         elif fids and not any(by[i]["name"] in cond.lower() for i in fids):
             remind(w, f"条件原文 {cond!r} 里没有出现所列的任何一列——条件和列对不上")
         if not str(fl.get("why") or "").strip():

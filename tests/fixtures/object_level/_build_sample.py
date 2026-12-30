@@ -193,11 +193,13 @@ def _build_object(root, con, assets) -> dict:
 
 
 def write_goldens(built: dict) -> None:
-    """黄金文件：schema.md（结构说明）、profile.sql（指向检查语句清单）、verification_report.txt（检查报告，打到屏幕的那份）。"""
+    """黄金文件：schema.md（结构说明）、facts.txt（跨表事实全文，inspect 打到屏幕的那份）、profile.sql（指向检查语句清单）、
+    verification_report.txt（检查报告，打到屏幕的那份）。"""
     EXPECTED.mkdir(parents=True, exist_ok=True)
     for old in EXPECTED.glob("*"):
         old.unlink()
     (EXPECTED / "schema.md").write_text(om.model_schema_doc(), encoding="utf-8")
+    (EXPECTED / "facts.txt").write_text(ov.render_facts(built["facts"]), encoding="utf-8")
     (EXPECTED / "profile.sql").write_text(
         re.sub(r"生成时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "生成时间：<T>", (ov.work_dir_of(built["root"]) / "profile.sql").read_text(encoding="utf-8")),
         encoding="utf-8")

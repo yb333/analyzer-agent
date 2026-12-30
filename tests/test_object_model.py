@@ -53,7 +53,7 @@ class TestSpecIsTheSingleSource:
         for path, *_ in om.OBJECT_SPEC:
             assert f"`objects[].{path}`" in doc, path
         assert set(sk) == {"schema_version", *(_p for _p, _k, *_r in om.TOP_SPEC[1:])} | set()
-        assert sk["schema_version"] == om.MODEL_SCHEMA_VERSION == "2.0" and sk["actions"] == sk["issues"] == sk["notes"] == []
+        assert sk["schema_version"] == om.MODEL_SCHEMA_VERSION == "2.1" and sk["actions"] == sk["issues"] == sk["notes"] == []
         for o in sk["objects"]:
             for path, kind, req, _doc in om.OBJECT_SPEC:
                 parent, key = om._locate(o, path)
@@ -94,7 +94,7 @@ class TestPutBlock:
         assert [o["name"] for o in model["objects"]] == ["甲", "乙", "丙", "丁"]
         model, placed = om.put_block(model, {"actions": [{"name": "a"}], "issues": "不是数组", "notes": ["n"]})
         assert [a["name"] for a in model["actions"]] == ["a"] and model["issues"] == [] and model["notes"] == ["n"]
-        assert model["schema_version"] == "2.0" and "actions 1 条" in placed and "notes 1 条" in placed
+        assert model["schema_version"] == "2.1" and "actions 1 条" in placed and "notes 1 条" in placed
 
     def test_bad_blocks_are_rejected(self, built):
         model = om.empty_model()
@@ -190,15 +190,18 @@ class TestDataHonesty:
         assert r["unchecked"] == ["机会点", "机会点", "机会点", "客户", "客户", "客户", "审批单"]          # 按对象顺序列出没验的指向
         by = {o["name"]: o for o in r["objects"]}
         assert by["机会点"]["status"] == "draft" and "指向未验证 3 条" in by["机会点"]["why"]
-        assert by["产品"]["status"] == "dangling" and "没法做指向检查" in by["产品"]["why"][0]      # 没有主表：不画边，也不算未验证
-        assert "产品" not in r["unchecked"] and by["产品"]["pointers"] == 2
+        assert by["产品"]["status"] == "dangling" and "不做指向检查" in by["产品"]["why"][0] and "还没跑" in by["产品"]["why"][0]   # 没有主表：不做指向检查，可以两两对照（弱验证）
+        assert "产品" not in r["unchecked"] and by["产品"]["pointers"] == 2 and by["产品"]["weak"] == 0
+        assert "弱验证也做不了" in by["区域"]["why"][0]                                              # 只有一组指向：连弱验证也做不了
 
     def test_verified_needs_every_pointer_checked_and_the_home_verified(self, built):
         r = om.check_model(built["model"], built["facts"], built["evidence"])
         assert r["status"] == "verified" and not r["unchecked"] and not r["gaps"] and not r["reminders"]
         by = {o["name"]: o for o in r["objects"]}
-        assert by["机会点"]["status"] == "verified" and (by["机会点"]["verified"], by["机会点"]["warned"]) == (2, 1)
+        assert by["机会点"]["status"] == "verified" and (by["机会点"]["verified"], by["机会点"]["by_threshold"], by["机会点"]["warned"]) == (3, 1, 0)   # 阈值内通过算通过，不是告警
         assert by["客户"]["status"] == "verified" and by["客户"]["verified"] == 3 and by["审批单"]["status"] == "verified"
+        assert by["产品"]["status"] == "dangling" and (by["产品"]["weak"], by["产品"]["weak_warn"]) == (2, 0) and "弱验证" in by["产品"]["why"][0]
+        assert by["区域"]["status"] == "dangling" and by["区域"]["weak"] == 0
         # 指向检查的结果作废（比如语句变了）：指进来的指向全成了未验证，对象回到草稿
         r = om.check_model(built["model"], built["facts"], None)
         assert r["status"] == "draft" and next(o for o in r["objects"] if o["name"] == "客户")["status"] == "draft"
@@ -272,8 +275,12 @@ class TestTheNetworkIsDerived:
         net = om.build_network(built["model"], built["facts"], built["evidence"])
         assert om.direct_joins(net)["机会点"] == [PLAN, FCST, APPL] and om.direct_joins(net)["产品"] == [INFO, APPL]
         states = {(p["object"], p["asset"]): p["verification"] for p in net["pointers"]}
-        assert states[("机会点", FCST)] == "data_warn" and states[("机会点", PLAN)] == "data" and states[("客户", INFO)] == "data"
-        assert states[("产品", INFO)] == "static" and states[("客户经理", CUST)] == "static"             # 悬空：做不了检查
+        assert states[("机会点", FCST)] == "data_ok" and states[("机会点", PLAN)] == "data" and states[("客户", INFO)] == "data"   # 阈值内通过 ≠ 含告警
+        assert states[("产品", INFO)] == "weak" and states[("客户经理", CUST)] == "weak"                # 没有主表：和别的指向两两对得上 = 弱验证
+        assert states[("区域", CUST)] == "static"                                                       # 只有一组指向：没得对照
+        lk = [(l["from"], l["to"], l["kind"], l["verification"]) for l in net["links"]]
+        assert (FCST, INFO, "home", "data_ok") in lk and (PLAN, INFO, "home", "data") in lk and (APPL, "obj:产品", "virtual", "weak") in lk and (CUST, "obj:区域", "virtual", "static") in lk and len(lk) == 12
+        assert {v["id"] for v in net["virtual"]} == {"obj:产品", "obj:客户经理", "obj:区域"} and next(v for v in net["virtual"] if v["object"] == "产品")["weak"] == 2
         assert not [e for e in net["edges"] if e["object"] in ("产品", "客户经理", "区域")]
         full = om.materialize(built["model"], built["facts"], built["evidence"], object_dir=str(built["root"]))
         node = next(n for n in full["nodes"] if n["asset"] == PLAN)
@@ -300,11 +307,13 @@ class TestMaterializeAndRender:
     def test_the_models_own_notes_survive_and_the_tool_adds_its_own_fields(self, built):
         full = om.materialize(built["model"], built["facts"], built["evidence"])
         assert full["notes"] == built["model"]["notes"] and full["actions"][0]["name"] == "审批通过并转化"
-        assert {"objects", "nodes", "edges", "direct_joins", "unassigned", "checks", "profile", "coverage", "status", "reminders", "generated_at"} <= set(full)
+        assert {"objects", "nodes", "edges", "links", "virtual_nodes", "direct_joins", "unassigned", "checks", "profile", "coverage", "status", "reminders", "generated_at"} <= set(full)
         assert full["coverage"] == {"assets": 5, "verified_manuals": 5, "objects": 6, "dangling": 3, "verified_objects": 3,
                                     "pointers": 12, "edges": 7, "unassigned": 0,
-                                    "pointer_states": {"data": 6, "data_warn": 1, "refuted": 0, "unchecked": 0, "static": 5}}
-        assert [c["id"] for c in full["checks"]] == [f"O{i:03d}" for i in range(1, 11)] and full["checks"][0]["kind"] == "指向检查"
+                                    "pointer_states": {"data": 6, "data_ok": 1, "data_warn": 0, "refuted": 0, "unchecked": 0, "weak": 4, "weak_warn": 0, "static": 1},
+                                    "by_threshold": 1}
+        assert [c["id"] for c in full["checks"]] == [f"O{i:03d}" for i in range(1, 13)] and full["checks"][0]["kind"] == "指向检查" and full["checks"][3]["kind"] == "弱验证"
+        assert len(full["links"]) == 12 and len(full["virtual_nodes"]) == 3
         obj = next(o for o in full["objects"] if o["name"] == "机会点")
         assert obj["status"] == "verified" and obj["holders"] == [PLAN, FCST, APPL] and obj["actions"] == ["审批通过并转化", "直接创建", "阶段推进", "赢单 / 输单", "客户转派"]
         assert obj["pointers"][1]["stats"]["orphan_cnt"] == 3 and "member_of" not in obj["pointers"][0]
@@ -322,7 +331,7 @@ class TestMaterializeAndRender:
 
     def test_the_static_model_is_a_draft_and_still_renders(self, built):
         full = om.materialize(built["static"], built["facts"], None, object_dir=str(built["root"]))
-        assert full["status"] == "draft" and full["coverage"]["pointer_states"] == {"data": 0, "data_warn": 0, "refuted": 0, "unchecked": 7, "static": 5}
+        assert full["status"] == "draft" and full["coverage"]["pointer_states"] == {"data": 0, "data_ok": 0, "data_warn": 0, "refuted": 0, "unchecked": 7, "weak": 0, "weak_warn": 0, "static": 5}
         assert sum(1 for o in full["objects"] if o["status"] == "draft") == 3
         html = om.render_html(full, built["facts"])
         assert "草稿" in html and "__PAYLOAD__" not in html

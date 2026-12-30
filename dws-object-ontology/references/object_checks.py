@@ -742,72 +742,183 @@ def _has_col(a: dict, name: str) -> bool:
     return any(c["name"].lower() == str(name or "").strip().lower() for c in a["columns"])
 
 
-def _where(a: dict) -> str:
-    w = " AND ".join(f["condition"] for f in a["must_filters"] if f.get("condition"))
+_DATE_RE = re.compile(r"'?\s*<\s*数据日期\s*>'?")                     # 必带条件里的占位符：<数据日期>、'<数据日期>'
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_NOTE_RE = re.compile(r"（[^（）]*）|\([^()]*\)|/\*.*?\*/")            # 条件里夹的说明：全角 / 半角括注、块注释
+
+
+def _clean_condition(cond: str) -> str:
+    """说明书里的必带条件原文 → 能直接拼进 WHERE 的片段：去掉行注释、括注里的说明文字、含中文的 AND 段（那些是写给人看的）。"""
+    s = str(cond or "").split("--")[0]
+    s = _NOTE_RE.sub(lambda m: m.group(0) if not _CJK_RE.search(m.group(0)) else "", s)
+    parts = [x.strip() for x in re.split(r"\s+AND\s+", s, flags=re.IGNORECASE) if x.strip()]
+    return " AND ".join(x for x in parts if not _CJK_RE.search(x.replace("<数据日期>", "")))
+
+
+def _fill_date(cond: str, a: dict, date: str) -> str:
+    """占位符 <数据日期> 换成能跑的值：给了 --date 就用它；没给就用这张表最新一个分区（分区列上的 MAX）。没有分区列可用就原样留着。"""
+    if not _DATE_RE.search(cond):
+        return cond
+    if date:
+        return _DATE_RE.sub("'" + str(date).strip().strip("'") + "'", cond)
+    parts = [p for p in a.get("partition_columns") or [] if _has_col(a, p)]
+    if not parts:
+        return cond
+    return _DATE_RE.sub("(SELECT MAX(" + _col(a, parts[0]) + ") FROM " + a["table"] + ")", cond)
+
+
+def _where(a: dict, date: str = "") -> str:
+    w = " AND ".join(_fill_date(_clean_condition(f["condition"]), a, date) for f in a["must_filters"] if f.get("condition"))
     return f" WHERE {w}" if w else ""
 
 
-def _sub(a: dict, cols: list, alias: str, distinct: bool = False) -> str:
-    return (f"(SELECT {'DISTINCT ' if distinct else ''}{', '.join(cols)} FROM {a['table']}{_where(a)}) {alias}")
+def _unfilled(a: dict, date: str) -> bool:
+    """必带条件里的占位符没换掉（没有 --date、也没有分区列可用）——执行前要人手改。"""
+    return any(_DATE_RE.search(_clean_condition(f["condition"])) and _DATE_RE.search(_fill_date(_clean_condition(f["condition"]), a, date))
+               for f in a["must_filters"] if f.get("condition"))
+
+
+_NUM_TYPE = re.compile(r"^(tiny|small|big)?int|^integer|^number|^numeric|^dec|^float|^double|^real|^serial|^money", re.IGNORECASE)
+_STR_TYPE = re.compile(r"^(var)?char|^varchar2|^nvarchar|^text|^string|^clob", re.IGNORECASE)
+
+
+def _type_of(a: dict, col: str) -> str:
+    """列的类型大类（按说明书里记的类型）：num 数值 / str 字符串 / date 日期时间 / other（空或认不出）。"""
+    tname = str(next((c.get("type") for c in a.get("columns") or [] if str(c.get("name") or "").lower() == str(col).lower()), "") or "")
+    if _NUM_TYPE.search(tname):
+        return "num"
+    if _STR_TYPE.search(tname):
+        return "str"
+    return "date" if re.search(r"date|time", tname, re.IGNORECASE) else "other"
+
+
+def _same_type(a: dict, c: str, b: dict, k: str) -> bool:
+    ta, tb = _type_of(a, c), _type_of(b, k)
+    return ta == tb and ta in ("num", "str")
+
+
+def _as_text(col: str) -> str:
+    return f"TRIM(CAST({col} AS VARCHAR))"            # 高斯 DWS：数值 / 日期 / 字符都能这样转成文本再比
+
+
+def _sub(a: dict, cols: list, alias: str, distinct: bool = False, date: str = "") -> str:
+    return (f"(SELECT {'DISTINCT ' if distinct else ''}{', '.join(cols)} FROM {a['table']}{_where(a, date)}) {alias}")
 
 
 def _q(text: str) -> str:
     return str(text).replace("'", "''")
 
 
-def pointer_statement(o: dict, pointers: list, assets: dict) -> dict:
+def pointer_statement(o: dict, pointers: list, assets: dict, date: str = "") -> dict:
     """一个有主表、有指向的对象 → 一条语句：每组指向一行（行数 / 非空值 / 去重 / 能在主表找到 / 匹配率）。
 
-    两边各自先过滤（必带条件写在各自的子查询里，列名不会撞），再左连接：指向列 = 主表的键，加上两边都有的分区列
-    （快照表之间的关联要带上数据日期）。主表那一边去重：主表的键即使不唯一也不会把行数乘多。
+    关联按模型写的指向来：这张表的 column = 主表里的 to（没写 to 按对象块的 key.column）——不看库里的主键，绝大多数表没有。
+    两边各自先过滤（必带条件写在各自的子查询里，列名不会撞；占位符 <数据日期> 已换成最新分区或 --date），再左连接，
+    加上两边都有的分区列（快照表之间的关联要带上数据日期）。主表那一边按关联列去重：主表的键即使不唯一也不会把行数乘多。
     """
     home = assets[str(o.get("source") or "").strip()]
-    key = _col(home, str(_obj(o.get("key")).get("column") or ""))
     shared = [p for p in home["partition_columns"] if p in {c["name"].lower() for c in home["columns"]}]
-    h_sub = _sub(home, [key] + [_col(home, p) for p in shared], "h", distinct=True)
-    parts, covered = [], []
+    parts, covered, casts = [], [], []
     for p in pointers:
         t = assets.get(str(p.get("asset") or "").strip())
         if not t or not t["table"]:
             continue
         c = _col(t, str(p.get("column") or ""))
+        key = _col(home, str(p.get("to") or _obj(o.get("key")).get("column") or ""))
+        if not key:
+            continue
+        h_sub = _sub(home, [key] + [_col(home, x) for x in shared], "h", distinct=True)
         both = [_col(t, x) for x in shared if _has_col(t, x)]
-        on = f"t.{c} = h.{key}" + "".join(f" AND t.{x} = h.{_col(home, s)}" for x, s in zip(both, [y for y in shared if _has_col(t, y)]))
+        lhs, rhs = (f"t.{c}", f"h.{key}") if _same_type(t, c, home, key) else (_as_text(f"t.{c}"), _as_text(f"h.{key}"))
+        on = f"{lhs} = {rhs}" + "".join(f" AND t.{x} = h.{_col(home, s)}" for x, s in zip(both, [y for y in shared if _has_col(t, y)]))
         parts.append(
-            f"SELECT '{_q(t['name'])}' AS src, '{_q(c)}' AS col, COUNT(*) AS row_cnt, COUNT(t.{c}) AS notnull_cnt, "
+            f"SELECT '{_q(t['name'])}' AS src, '{_q(c)}' AS col, '{_q(key)}' AS to_col, COUNT(*) AS row_cnt, COUNT(t.{c}) AS notnull_cnt, "
             f"COUNT(DISTINCT t.{c}) AS distinct_cnt, COUNT(h.{key}) AS matched_cnt, "
             f"CASE WHEN COUNT(t.{c}) = 0 THEN 1 ELSE ROUND(COUNT(h.{key}) * 1.0 / COUNT(t.{c}), 4) END AS match_rate\n"
-            f"FROM {_sub(t, [c] + both, 't')}\nLEFT JOIN {h_sub}\n  ON {on}")
-        covered.append([t["name"], c])
+            f"FROM {_sub(t, [c] + both, 't', date=date)}\nLEFT JOIN {h_sub}\n  ON {on}")
+        covered.append([t["name"], c, key])
+        if not _same_type(t, c, home, key):
+            casts.append(f"{t['name']}.{c}({_type_of(t, c)}) ↔ {home['name']}.{key}({_type_of(home, key)})：类型不同，两侧转成文本再比")
     if not parts:
         return {}
     return {"kind": "pointers", "key": o["name"], "object": o["name"], "asset": home["name"], "pointers": covered,
-            "purpose": f"指向「{o['name']}」的列都能在主表 {home['name']} 里找到吗（每组指向一行）",
+            "assets": [home["name"]] + [a for a, _c, _k in covered if a != home["name"]],
+            "casts": casts,
+            "where": {a["name"]: _where(a, date).strip() for a in [home] + [assets[x] for x, _c, _k in covered] if _where(a, date)},
+            "purpose": f"指向「{o['name']}」的列都能在主表 {home['name']} 里找到吗（每组指向一行；按 列 = 主表的 to 列 关联）",
             "claim": DEFAULT_POINTER_CLAIM, "sql": "\nUNION ALL\n".join(parts)}
 
 
-def build_profile_script(net: dict, facts: dict, prev: dict = None) -> dict:
-    """指向检查脚本：每个有主表、有指向的对象一条语句（每组指向一行）。
+DEFAULT_WEAK_CLAIM = "all(both_cnt > 0)"
+
+
+def weak_statement(o: dict, pointers: list, assets: dict, date: str = "") -> dict:
+    """没有主表、有两组以上指向的对象 → 一条弱验证语句：指向两两对照，每对一行（各自的去重数、共同的取值数、各自的命中率）。
+
+    没有主表就没法问"值在主表里有没有"，只能问"指着同一个对象的这些列，装的是不是同一批标识"：
+    两列有共同的取值 → 互相印证（弱验证通过）；一个共同值都没有 → 对不上，要么不是同一个对象，要么各自装的是不同的东西。
+    默认主张 all(both_cnt > 0)：每一对都有共同取值。命中率只作事实摆出来（两张表覆盖的范围不同，命中率低是正常的）。
+    """
+    ps = [p for p in pointers if assets.get(str(p.get("asset") or "").strip(), {}).get("table")]
+
+    def dist(p: dict, as_text: bool) -> str:
+        t = assets[str(p["asset"]).strip()]
+        c = _col(t, str(p.get("column") or ""))
+        w = _where(t, date)
+        expr = _as_text(c) if as_text else c
+        return f"(SELECT DISTINCT {expr} AS v FROM {t['table']}{w + ' AND' if w else ' WHERE'} {c} IS NOT NULL)"
+
+    parts, covered, casts = [], [], []
+    for i, a in enumerate(ps):
+        for b in ps[i + 1:]:
+            ta, tb = assets[str(a["asset"]).strip()], assets[str(b["asset"]).strip()]
+            ca, cb = _col(ta, str(a.get("column") or "")), _col(tb, str(b.get("column") or ""))
+            same = _same_type(ta, ca, tb, cb)
+            if not same:
+                casts.append(f"{ta['name']}.{ca}({_type_of(ta, ca)}) ↔ {tb['name']}.{cb}({_type_of(tb, cb)})：类型不同，两侧转成文本再比")
+            sa, sb = dist(a, not same), dist(b, not same)
+            parts.append(
+                f"SELECT '{_q(ta['name'])}' AS src_a, '{_q(ca)}' AS col_a, '{_q(tb['name'])}' AS src_b, '{_q(cb)}' AS col_b, "
+                f"(SELECT COUNT(*) FROM {sa}) AS distinct_a, (SELECT COUNT(*) FROM {sb}) AS distinct_b, "
+                f"(SELECT COUNT(*) FROM {sa} WHERE v IN (SELECT v FROM {sb})) AS both_cnt")
+            covered.append([ta["name"], ca, tb["name"], cb])
+    if not parts:
+        return {}
+    names = sorted({x for c in covered for x in (c[0], c[2])})
+    return {"kind": "weak", "key": o["name"], "object": o["name"], "asset": "", "pointers": covered, "assets": names, "casts": casts,
+            "where": {assets[n]["name"]: _where(assets[n], date).strip() for n in names if _where(assets[n], date)},
+            "purpose": f"指向「{o['name']}」的列两两对照：装的是同一批标识吗（每对一行）——没有主表，只能这样弱验证",
+            "claim": DEFAULT_WEAK_CLAIM, "sql": "\nUNION ALL\n".join(parts)}
+
+
+def build_profile_script(net: dict, facts: dict, prev: dict = None, date: str = "") -> dict:
+    """指向检查脚本：每个有主表、有指向的对象一条语句（每组指向一行）；没有主表但有两组以上指向的对象一条弱验证语句（两两对照）。
 
     语句编号跟着对象走、只增不减：脚本重新生成后同一个对象沿用旧编号——SQL 没变的结果不用重跑；指向增减了 SQL 变、
-    换新指纹，旧结果作废、重跑这一条。删掉的对象编号不给别的用。
+    换新指纹，旧结果作废、重跑这一条。删掉的对象编号不给别的用。--date 记在脚本里：之后记结果时没带 --date 也按同一个日期起草，指纹才对得上。
     """
     assets = {a["name"]: a for a in facts["assets"]}
+    date = str(date or "").strip() or str((prev or {}).get("date") or "").strip()
     stmts, skipped = [], []
     for o in net["objects"]:
         source = str(o.get("source") or "").strip()
+        ps = [p for p in (net["by_object"].get(o["name"]) or []) if p["asset"] in assets and assets[p["asset"]]["table"]]
         if not source or source.lower() == "null":
+            if len(ps) >= 2:
+                s = weak_statement(o, ps, assets, date)
+                if s:
+                    stmts.append(s)
+            elif ps:
+                skipped.append(f"{o['name']}（没有主表，只有一组指向：指向检查、弱验证都做不了）")
             continue
         if source not in assets or not assets[source]["table"]:
             skipped.append(o["name"])
             continue
-        ps = net["by_object"].get(o["name"]) or []
         if not ps:
             continue
-        if any(p["asset"] not in assets or not assets[p["asset"]]["table"] for p in ps):
-            skipped.append(o["name"])
-            continue
-        s = pointer_statement(o, ps, assets)
+        if len(ps) < len(net["by_object"].get(o["name"]) or []):
+            skipped.append(f"{o['name']}（有指向的表没有目标表，那几组没起草）")
+        s = pointer_statement(o, ps, assets, date)
         if s:
             stmts.append(s)
     prev_map = {(s.get("kind"), s.get("key") or ""): s["id"] for s in (prev or {}).get("statements") or [] if s.get("id")}
@@ -824,8 +935,9 @@ def build_profile_script(net: dict, facts: dict, prev: dict = None) -> dict:
     stmts.sort(key=lambda s: s["id"])
     for s in stmts:
         s["fingerprint"] = statement_fingerprint(s["id"], s["sql"])
-    return {"schema_version": "2.0", "kind": "profile", "script_id": "object_pointers",
-            "generated_at": _now(), "statements": stmts, "skipped": sorted(set(skipped))}
+    return {"schema_version": "2.0", "kind": "profile", "script_id": "object_pointers", "date": date,
+            "generated_at": _now(), "statements": stmts, "skipped": sorted(set(skipped)),
+            "unfilled": sorted({a["name"] for s in stmts for a in [assets[x] for x in s.get("assets") or []] if _unfilled(a, date)})}
 
 
 def render_script_sql(script: dict) -> str:
@@ -834,15 +946,22 @@ def render_script_sql(script: dict) -> str:
     lines = ["-- 指向检查脚本：对象级数据验证",
              f"-- 生成时间：{script['generated_at']}",
              "-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），",
-             "-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果（dbkit 的 JSON 输出，原样存）按编号存成 profile/results/编号.json，",
-             "-- 再 --stage log-profile --result-file profile/results 记下",
+             "-- 必带条件里的 <数据日期> 已经换好了（--date 指定的日期；没指定就是各表最新的一个分区），结果（dbkit 的 JSON 输出，原样存）",
+             "-- 按编号存成 profile/results/编号.json，再 --stage log-profile --result-file profile/results 记下",
+             (f"-- 数据日期：{script['date']}" if script.get("date") else "-- 数据日期：各表最新分区（要指定就 --stage check --date YYYY-MM-DD 重新起草）"),
              ""]
     for s in script["statements"]:
         lines.append(f"-- [{s['id']}] {s['purpose']}" + (f"  默认主张：{s['claim']}" if s.get("claim") else ""))
+        for a, w in (s.get("where") or {}).items():
+            lines.append(f"--   {a} 的必带条件：{w}")
+        for c in s.get("casts") or []:
+            lines.append(f"--   [类型] {c}")
         lines.append(s["sql"].rstrip() + ";")
         lines.append("")
     if script.get("skipped"):
-        lines.append(f"-- 没有目标表、无法检查的对象：{'、'.join(script['skipped'])}")
+        lines.append(f"-- 没法检查的对象：{'、'.join(script['skipped'])}")
+    if script.get("unfilled"):
+        lines.append(f"-- [注意] 这些表的必带条件里还有 <数据日期> 占位符（没有分区列可用）：{'、'.join(script['unfilled'])}——执行前手动替换，或 --date 指定")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -947,8 +1066,19 @@ def _statement_rows(sid: str, s: dict, e: dict, claim: str) -> list:
     rows = []
     for r in e.get("rows") or []:
         rec = dict(zip(cols, [_cell(v) for v in r]))
-        row = {"sid": sid, "object": s.get("object", "") if s["kind"] == "pointers" else "", "asset": str(rec.get("src", s.get("asset", ""))),
-               "column": str(rec.get("col", ""))}
+        if s["kind"] == "weak":                         # 弱验证：一对指向两行（各看自己那一侧的命中率），结论一样
+            both, da, db = (_float(rec.get(k)) for k in ("both_cnt", "distinct_a", "distinct_b"))
+            holds = evaluate_claim(claim, {"columns": e.get("columns") or [], "rows": [r]}) if claim else None
+            for me, mine, other, d_me, d_other in ((0, "a", "b", da, db), (1, "b", "a", db, da)):
+                rows.append({"sid": sid, "kind": "weak", "object": s.get("object", ""), "asset": str(rec.get(f"src_{mine}", "")),
+                             "column": str(rec.get(f"col_{mine}", "")), "partner": f"{rec.get(f'src_{other}', '')}.{rec.get(f'col_{other}', '')}",
+                             "to": "", "distinct_cnt": d_me, "both_cnt": both,
+                             "a_in_b_rate": round(both / d_me, 4) if both is not None and d_me else None,
+                             "b_in_a_rate": round(both / d_other, 4) if both is not None and d_other else None,
+                             "holds": holds, "claim": claim})
+            continue
+        row = {"sid": sid, "kind": s.get("kind", ""), "object": s.get("object", "") if s["kind"] == "pointers" else "",
+               "asset": str(rec.get("src", s.get("asset", ""))), "column": str(rec.get("col", "")), "to": str(rec.get("to_col", ""))}
         row.update({k: _float(rec.get(k)) for k in ("row_cnt", "notnull_cnt", "distinct_cnt")})
         if s["kind"] == "pointers":
             row.update({k: _float(rec.get(k)) for k in ("matched_cnt", "match_rate")})
@@ -997,9 +1127,9 @@ def judge(entries: list, known: dict = None, script: dict = None) -> dict:
         try:
             claim = str(e.get("claim") or s.get("claim") or "")        # 记结果时带的主张优先（想表达"基本匹配"就带阈值）
             rows += _statement_rows(sid, s, e, claim)
-            if s["kind"] == "pointers":
+            if s["kind"] in ("pointers", "weak"):
                 ex = explain_claim(claim, {"columns": e.get("columns") or [], "rows": e.get("rows") or []})
-                check = {"kind": "指向检查", "assets": [s.get("asset", "")] + [a for a, _c in s.get("pointers") or [] if a != s.get("asset")],
+                check = {"kind": "指向检查" if s["kind"] == "pointers" else "弱验证", "assets": list(dict.fromkeys(s.get("assets") or [])),
                          "purpose": s.get("purpose", ""), "scope": "", "sql": s.get("sql", ""), "claim": claim,
                          "columns": list(e.get("columns") or []), "rows": list(e.get("rows") or []), "holds": ex["holds"],
                          "note": f"语句 {sid}" if ex["holds"] is not None else ex["note"], "actual": ex["actual"],
@@ -1072,10 +1202,12 @@ def _rate(v) -> str:
 
 
 def row_verdict(r: dict) -> str:
+    if r.get("kind") == "weak":
+        return {True: "对得上", False: "对不上"}.get(r.get("holds"), "判不了" if r.get("claim") else "只留证")
     if r.get("identity") is True:
         return "全部匹配"
     if r.get("holds") is True:
-        return "阈值内"
+        return "阈值内通过"
     if r.get("holds") is False:
         return "不成立"
     return "判不了" if r.get("claim") else "只留证"
@@ -1083,18 +1215,29 @@ def row_verdict(r: dict) -> str:
 
 def render_verification_report(evidence: dict, title: str = "") -> str:
     checks = (evidence or {}).get("checks") or []
-    rows = ((evidence or {}).get("profile") or {}).get("rows") or []
+    rows = [r for r in ((evidence or {}).get("profile") or {}).get("rows") or [] if r.get("kind") != "weak"]
+    weak = [r for r in ((evidence or {}).get("profile") or {}).get("rows") or [] if r.get("kind") == "weak"]
     held = sum(1 for c in checks if c["holds"] is True)
     failed = sum(1 for c in checks if c["holds"] is False)
     L = [f"# 数据检查报告：{title}" if title else "# 数据检查报告", "",
          f"- 检查 {len(checks)} 笔" + (f"：成立 {held}｜不成立 {failed}｜其余只留证或判不了" if checks else "")]
     if rows:
-        L += ["", "## 指向检查", "", "| 语句 | 对象 | 表 | 列 | 行数 | 非空值 | 去重 | 能在主表找到 | 匹配率 | 结论 |", "|---|---|---|---|---|---|---|---|---|---|"]
-        L += [f"| {r.get('sid', '')} | {r.get('object', '')} | {r.get('asset', '')} | {r.get('column', '')} | "
+        L += ["", "## 指向检查", "", "| 语句 | 对象 | 表 | 列 → 主表的列 | 行数 | 非空值 | 去重 | 能在主表找到 | 匹配率 | 结论 |", "|---|---|---|---|---|---|---|---|---|---|"]
+        L += [f"| {r.get('sid', '')} | {r.get('object', '')} | {r.get('asset', '')} | {r.get('column', '')} → {r.get('to', '')} | "
               f"{_n(r.get('row_cnt'))} | {_n(r.get('notnull_cnt'))} | {_n(r.get('distinct_cnt'))} | {_n(r.get('matched_cnt'))} | "
               f"{_rate(r.get('match_rate'))} | {row_verdict(r) if r.get('object') else '只留证'} |" for r in rows]
     else:
         L += ["", "## 指向检查", "", "- 还没有记录"]
+    L += ["", "## 弱验证（没有主表的对象：指向两两对照）", ""]
+    if weak:
+        L += ["| 语句 | 对象 | 列 | 对照的列 | 去重 | 共同取值 | 命中率 | 结论 |", "|---|---|---|---|---|---|---|---|"]
+        L += [f"| {r.get('sid', '')} | {r.get('object', '')} | {r.get('asset', '')}.{r.get('column', '')} | {r.get('partner', '')} | "
+              f"{_n(r.get('distinct_cnt'))} | {_n(r.get('both_cnt'))} | {_rate(r.get('a_in_b_rate'))} | {row_verdict(r)} |" for r in weak]
+        L += ["", "没有主表就没法查「值在主表里有没有」，只能问「指着同一个对象的这些列，装的是不是同一批标识」："
+              "有共同取值就互相印证（弱验证），一个共同值都没有就是对不上——确认是不是同一个对象，不是就分开建、或标 reliable: false 并写 issue。"
+              "命中率低不一定是问题（两张表覆盖的范围可以不同）。"]
+    else:
+        L += ["- 还没有记录"]
     L += ["", "## 检查记录"]
     if checks:
         L += ["| 编号 | 类型 | 涉及的表 | 目的 | 主张 | 结论 |", "|---|---|---|---|---|---|"]
@@ -1112,8 +1255,12 @@ def render_verification_report(evidence: dict, title: str = "") -> str:
         L += ["", "## 没全部匹配的指向", "",
               "每个指向的结论：全部匹配 / 阈值内 / 不成立。不成立的要有下文——这组键不能用于取数就在指向上标 `reliable: false` 并写 `issue`；"
               "指向错了就改；想表达「基本能匹配、有少数例外」就 log-profile 时带阈值主张（如 `all(match_rate >= 0.99)`）。", ""]
-        L += [f"- {r['sid']} {r['object']} ← {r['asset']}.{r['column']}：{row_verdict(r)}，非空 {_n(r.get('notnull_cnt'))}、找到 {_n(r.get('matched_cnt'))}，"
-              f"匹配率 {_rate(r.get('match_rate'))}" for r in failed_rows]
+        L += [f"- {r['sid']} {r['object']} ← {r['asset']}.{r['column']}（→ 主表的 {r.get('to', '')}）：{row_verdict(r)}，非空 {_n(r.get('notnull_cnt'))}、"
+              f"找到 {_n(r.get('matched_cnt'))}，匹配率 {_rate(r.get('match_rate'))}" for r in failed_rows]
+    weak_bad = [r for r in weak if r.get("holds") is False]
+    if weak_bad:
+        L += ["", "## 弱验证对不上的指向", ""] + [f"- {r['sid']} {r['object']}：{r['asset']}.{r['column']} 和 {r['partner']} 没有共同取值"
+                                                  f"（各自去重 {_n(r.get('distinct_cnt'))}）" for r in weak_bad]
     failed = [c for c in checks if c["holds"] is False]
     if failed:
         L += ["", "## 不成立的检查要有下文",

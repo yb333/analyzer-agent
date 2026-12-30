@@ -282,12 +282,13 @@ class TestPutAndCheck:
         assert [o["name"] for o in model["objects"]] == ["机会点", "客户", "审批单", "产品", "客户经理", "区域"]   # 照 put 的顺序
         r = flow["check_static"]
         assert r.returncode == 0 and "状态: draft（对象 6 个：已验证 0、草稿 3、未接入主表 3）" in r.stdout
-        assert "  - 机会点：草稿（指向未验证 3 条）｜指向 3 条：通过 0、含告警 0、未通过 0、未验证 3" in r.stdout
-        assert "  - 产品：未接入主表（网里没有它的主表：不画边，指向它的列只能凭名字 / 血缘认，没法做指向检查）" in r.stdout
+        assert "  - 机会点：草稿（指向未验证 3 条）｜指向 3 条：通过 0、含告警 0、未通过 0、弱验证 0、未验证 3" in r.stdout
+        assert "  - 产品：未接入主表（没有主表：不做指向检查；2 组指向可以两两对照（弱验证），还没跑）" in r.stdout
+        assert "  - 区域：未接入主表（网里没有它的主表：不做指向检查" in r.stdout
         work = _work(flow["obj"])
         one = sorted((work / "profile").glob("*.sql"))
-        assert [f.name for f in one] == ["01_S001.sql", "02_S002.sql", "03_S003.sql"] and all(f.read_text(encoding="utf-8").startswith("SELECT") for f in one)
-        assert "检查语句: " in r.stdout and "还没跑的：S001、S002、S003" in r.stdout
+        assert [f.name for f in one] == ["01_S001.sql", "02_S002.sql", "03_S003.sql", "04_S004.sql", "05_S005.sql"] and all(f.read_text(encoding="utf-8").startswith("SELECT") for f in one)
+        assert "检查语句: " in r.stdout and "还没跑的：S001、S002、S003、S004、S005" in r.stdout and "<数据日期>" not in "".join(f.read_text(encoding="utf-8") for f in one)
         assert "log-profile" in r.stdout and "all(match_rate >= 0.99)" in r.stdout and "--stage render" in r.stdout
         assert _norm(_read(work / "profile.sql")) == _read(EXPECTED / "profile.sql")
 
@@ -298,8 +299,29 @@ class TestPutAndCheck:
         f = tmp_path / "again.json"
         f.write_text(json.dumps({"object": model["objects"][0]}, ensure_ascii=False), encoding="utf-8")
         r = _at(obj, "--stage", "put", "--file", str(f))
-        assert r.returncode == 0 and [o["id"] for o in json.loads(_read(_work(obj) / "profile_script.json"))["statements"]] == ["S001", "S002", "S003"]
+        assert r.returncode == 0 and [o["id"] for o in json.loads(_read(_work(obj) / "profile_script.json"))["statements"]] == ["S001", "S002", "S003", "S004", "S005"]
         assert [o["name"] for o in json.loads(_read(_work(obj) / "model.json"))["objects"]] == [o["name"] for o in model["objects"]]
+
+    def test_drop_removes_a_block_and_ids_are_not_reused(self, flow, tmp_path):
+        """--stage drop --object 名：删掉那块、自动 check；删掉的语句编号不给别的用。"""
+        obj = flow["obj"]
+        before = json.loads(_read(_work(obj) / "model.json"))
+        r = _at(obj, "--stage", "drop")
+        assert r.returncode == 2 and "--object 对象名" in r.stderr
+        r = _at(obj, "--stage", "drop", "--object", "不存在")
+        assert r.returncode == 1 and "网里没有对象「不存在」" in r.stderr
+        r = _at(obj, "--stage", "drop", "--object", "区域")
+        assert r.returncode == 0 and "已删对象「区域」（它圈着的 0 张表" in r.stdout and "状态:" in r.stdout, r.stdout + r.stderr
+        after = json.loads(_read(_work(obj) / "model.json"))
+        assert [o["name"] for o in after["objects"]] == [n for n in (o["name"] for o in before["objects"]) if n != "区域"]
+        r = _at(obj, "--stage", "drop", "--action", "直接创建")
+        assert r.returncode == 0 and "已删动作「直接创建」" in r.stdout
+        assert "直接创建" not in [a["name"] for a in json.loads(_read(_work(obj) / "model.json"))["actions"]]
+        # 删掉的对象重新 put 回来：编号另起，不沿用
+        block = next(o for o in before["objects"] if o["name"] == "区域")
+        f = tmp_path / "region.json"
+        f.write_text(json.dumps({"object": block}, ensure_ascii=False), encoding="utf-8")
+        assert _at(obj, "--stage", "put", "--file", str(f)).returncode == 0
 
     def test_static_model_is_a_draft_and_still_renders(self, flow):
         r = flow["render_static"]
@@ -308,7 +330,8 @@ class TestPutAndCheck:
         full = json.loads(_read(flow["obj"] / "object_model.json"))
         assert full["status"] == "draft" and len(full["nodes"]) == 5 and len(full["edges"]) == 7
         assert sum(1 for o in full["objects"] if o["status"] == "draft") == 3                 # 对象未验证 3 个
-        assert full["coverage"]["pointer_states"] == {"data": 0, "data_warn": 0, "refuted": 0, "unchecked": 7, "static": 5}
+        assert full["coverage"]["pointer_states"] == {"data": 0, "data_ok": 0, "data_warn": 0, "refuted": 0, "unchecked": 7, "weak": 0, "weak_warn": 0, "static": 5}
+        assert len(full["links"]) == 12 and len(full["virtual_nodes"]) == 3
         html = _read(flow["obj"] / "object_model.html")
         assert "__PAYLOAD__" not in html and "const DATA = JSON.parse" in html
 
@@ -330,15 +353,16 @@ class TestPutAndCheck:
 
 class TestDataChecks:
     def test_profile_goes_through_the_dbkit_stand_in_and_is_logged_per_statement(self, flow):
-        assert [r.returncode for r in flow["dbkit"]] == [0, 0, 0], [r.stderr for r in flow["dbkit"]]
+        assert [r.returncode for r in flow["dbkit"]] == [0] * 5, [r.stderr for r in flow["dbkit"]]
         r = flow["log_profile"]
         assert r.returncode == 0, r.stderr
-        assert "已记下 3 条语句的结果：S001、S002、S003（指向检查共 7 行，每个指向一行）" in r.stdout
-        assert "  S001 指向「机会点」的列都能在主表 DWB_OPP_INFO_D 里找到吗（每组指向一行）：3 行——全部匹配 2｜阈值内 0｜没对上 1" in r.stdout
+        assert "已记下 5 条语句的结果：S001、S002、S003、S004、S005（指向检查 7 行、弱验证 4 行）" in r.stdout
+        assert "  S001 指向「机会点」的列都能在主表 DWB_OPP_INFO_D 里找到吗（每组指向一行；按 列 = 主表的 to 列 关联）：3 行——全部匹配 2｜阈值内 0｜没对上 1" in r.stdout
         assert "    - DWB_OPP_FCST_M.opp_id：非空 663、在主表找到 660、匹配率 99.6%" in r.stdout
+        assert "  S004 指向「产品」的列两两对照：装的是同一批标识吗（每对一行）——没有主表，只能这样弱验证：2 行——对得上 2｜对不上 0" in r.stdout
         assert "没对上的指向要有下文" in r.stdout and "--claim" in r.stdout and "检查报告" in r.stdout
         r = flow["log_profile_again"]
-        assert r.returncode == 0 and "结果没变（3 条语句记过了），没有重复记" in r.stdout
+        assert r.returncode == 0 and "结果没变（5 条语句记过了），没有重复记" in r.stdout
         r = flow["log_profile_threshold"]
         assert r.returncode == 0 and "已记下 1 条语句的结果：S001" in r.stdout
         assert "3 行——全部匹配 2｜阈值内 1｜没对上 0" in r.stdout
@@ -346,9 +370,9 @@ class TestDataChecks:
     def test_each_check_prints_its_id_and_verdict(self, flow):
         verdicts = [r.stdout.split(" → ")[1].split("\n")[0].split("（")[0] for r in flow["log"]]
         assert [r.returncode for r in flow["log"]] == [0] * 7
-        assert "已记录 O004 引用完整性（DWB_OPP_FCST_M、DWB_OPP_INFO_D） → 成立（orphan_rate=0.0045）" in flow["log"][0].stdout
-        assert "已记录 O007 冗余一致性" in flow["log"][3].stdout and "不成立" in flow["log"][3].stdout
-        assert "O008 基数" in flow["log"][4].stdout and "只留证，不判" in flow["log"][4].stdout
+        assert "已记录 O006 引用完整性（DWB_OPP_FCST_M、DWB_OPP_INFO_D） → 成立（orphan_rate=0.0045）" in flow["log"][0].stdout
+        assert "已记录 O009 冗余一致性" in flow["log"][3].stdout and "不成立" in flow["log"][3].stdout
+        assert "O010 基数" in flow["log"][4].stdout and "只留证，不判" in flow["log"][4].stdout
         assert verdicts == ["成立", "成立", "成立", "不成立", "只留证，不判", "不成立", "不成立"]
 
     def test_try_evaluates_without_recording(self, flow, tmp_path):
@@ -371,7 +395,7 @@ class TestDataChecks:
 
     def test_report_rejudges_everything_and_matches_the_golden(self, flow):
         r = flow["report"]
-        assert r.returncode == 0 and "已重判 10 笔检查：成立 6｜不成立 3｜其余只留证或判不了" in r.stdout and "指向检查：7 行（每个指向一行）" in r.stdout
+        assert r.returncode == 0 and "已重判 12 笔检查：成立 8｜不成立 3｜其余只留证或判不了" in r.stdout and "指向检查：7 行、弱验证：4 行" in r.stdout
         assert r.stdout.endswith(_read(EXPECTED / "verification_report.txt"))          # 报告打到屏幕，不落文件
         assert not (_work(flow["obj"]) / "verification_report.md").exists()
 
@@ -399,7 +423,8 @@ class TestVerifiedModel:
         assert [r.returncode for r in verified["puts"]] == [0] * 7
         r = verified["check"]
         assert r.returncode == 0 and "没有提醒" in r.stdout and "状态: verified（没有缺口；有主表的对象都已验证）" in r.stdout
-        assert "  - 机会点：已验证｜指向 3 条：通过 2、含告警 1、未通过 0、未验证 0" in r.stdout
+        assert "  - 机会点：已验证｜指向 3 条：通过 3（其中阈值内 1）、含告警 0、未通过 0、弱验证 0、未验证 0" in r.stdout
+        assert "  - 产品：未接入主表（没有主表（没做过资产分析的维度）：不做指向检查；2 组指向两两对照都对得上（弱验证））" in r.stdout
         assert "都记过了" in r.stdout and "--stage render" in r.stdout
 
     def test_render_writes_json_and_html_only(self, verified):
@@ -411,7 +436,7 @@ class TestVerifiedModel:
         full = json.loads(_read(verified["obj"] / "object_model.json"))
         payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))
         assert payload["model"]["objects"] == full["objects"] and payload["model"]["edges"] == full["edges"]   # HTML 只从 JSON 渲染
-        assert full["status"] == "verified" and len(full["checks"]) == 10
+        assert full["status"] == "verified" and len(full["checks"]) == 12
         assert {o["name"]: o["status"] for o in full["objects"]} == {"机会点": "verified", "客户": "verified", "审批单": "verified",
                                                                     "产品": "dangling", "客户经理": "dangling", "区域": "dangling"}
         assert [n["manual_html"] for n in full["nodes"]] == [f"{a}/asset_manual.html" for a in ASSETS]   # 资产目录就在网目录下

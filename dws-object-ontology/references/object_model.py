@@ -32,15 +32,16 @@ from pathlib import Path
 from object_checks import CLAIM_DOC, check_map, cited_ids
 from object_view import ROLE_LABELS
 
-MODEL_SCHEMA_VERSION = "2.0"
+MODEL_SCHEMA_VERSION = "2.1"
 
 CONFIRMATIONS = ("static", "data")
 CONFIRMATION_LABELS = {"static": "从资产说明书里的事实得出", "data": "数据验证过"}
 CONF_DOC = ("确认程度：static（从各表说明书里的事实得出）或 data（数据验证过，evidence 里要引用检查编号，"
             "如 O003；成立或不成立都算）；不写按 static")
-VERIFICATION_LABELS = {"data": "验证通过", "data_warn": "验证通过（含告警）",
-                       "refuted": "验证未通过", "static": "未做数据验证", "unchecked": "未验证"}
-VERIFIED_STATES = ("data", "data_warn")
+VERIFICATION_LABELS = {"data": "验证通过", "data_ok": "验证通过（阈值内）", "data_warn": "含告警（真有问题、已交代）",
+                       "refuted": "验证未通过", "static": "未做数据验证", "unchecked": "未验证",
+                       "weak": "弱验证（没有主表，和别的指向对得上）", "weak_warn": "弱验证没过"}
+VERIFIED_STATES = ("data", "data_ok")
 RULE_DOC = ("**怎么取数**：指向同一个对象的任意两组键可以直接相等 join，不必经过主表（少一张表，孤儿行也不丢）；"
             "要用到对象的属性或靠它过滤时再经过主表。画出来的边只到主表——同一个对象的表之间不直接连线。")
 
@@ -66,7 +67,7 @@ OBJECT_SPEC = [
     ("time_basis", "str", False, "时间口径"),
     ("count", "num", False, "现有多少个（查过数据才填）"),
     ("members", "obj[]", True, "成员：归这个对象的表（主表也列进来）；一张表只归一个对象"),
-    ("pointers", "obj[]", False, "指进来的指向：哪些表的哪一列装的是这个对象的标识——网的底料，边和直连都从它推出来"),
+    ("pointers", "obj[]", False, "指进来的指向：哪些表的哪一列装的是这个对象的标识、对到对象的哪一列——网的底料，边和直连都从它推出来"),
     ("properties", "obj[]", False, "属性，按组：对象自己有的东西"),
     ("evidence", "str[]", False, "依据：指向各表说明书里的事实；数据验证过的写检查编号（如 O003）"),
     ("confirmation", "str", False, CONF_DOC),
@@ -77,7 +78,9 @@ ITEMS = {
              "flow（流转，用 → 写成一行，分叉用 |，如「进行中 → 已赢 | 已输」）、note、evidence、confirmation",
     "classifications": "每项 name、by（asset、column）、values（每项 value、count）、evidence、confirmation",
     "members": "每项 asset（资产名）、role（这张表在对象里是什么：主表 / 明细 / 观察记录 / 同一对象的另一份数据 …随手写）、note",
-    "pointers": "每项 asset、column（哪张表的哪一列）、role（角色名：这列在这张表里叫什么，如 所属机会点 / 审批人 / 客户经理——"
+    "pointers": "每项 asset、column（哪张表的哪一列）、to（指到对象的哪一列：有主表就是主表里装这个对象标识的列，"
+                "如 opp_id；没有主表就写逻辑列名，如 emp_id。不写按对象块的 key.column——绝大多数表在库里没有主键，"
+                "这一列由你按说明书和跨表事实来定，不要指望库里的主键）、role（角色名：这列在这张表里叫什么，如 所属机会点 / 审批人 / 客户经理——"
                 "取数时按它挑键）、reliable（false = 这组键不能用于取数，要在 issue 里写一句原因）、issue、evidence、notes。"
                 "指向同一对象的多组列都记进来（一张表对一个对象只有一条边，边里带几组键）",
     "properties": "每项 name（组名）、items（每项 name、source（asset、family 族的编号、column）、measure（度量的口径）、"
@@ -118,10 +121,14 @@ def model_schema_doc() -> str:
           "- 再归表：每张表问一句「它的行离开哪个身份就没意义」——离开机会点就没意义的（方案、预测、审批产品）归机会点的 members；"
           "自己有身份、被多个对象引用的（客户、产品）独立成对象；粒度键和某张老家表相同的，多半是同一对象的另一份数据。",
           "- 后起名：对象名用业务叫法，定义、状态、分类照各表说明书里的事实写。一张表只归一个对象；圈画大画小不影响边。",
-          "- 没有主表的对象（网里只有指向它的列、没有以它为键的表）：照样建对象，`source` 写 null、`key.column` 可空，"
-          "把指向它的列记进 pointers——网里不画边，但指向它的两组键可以直接 join。", "",
+          "- 没有主表的对象（网里只有指向它的列、没有以它为键的表——比如员工、组织这种没做过资产分析的维度）：照样建对象，"
+          "`source` 写 null、`key.column` 可空，把指向它的列记进 pointers（to 写逻辑列名）。网里它是一个虚节点：指着它的表都连到它上面；"
+          "它有两组以上指向时工具起草两两对照的弱验证（这些列装的是不是同一批标识）。", "",
           "## 指向怎么写", "",
-          "- 指向记在**被指向的对象**里：`DWB_OPP_PLAN_D.opp_id` 指向机会点，就写在机会点块的 pointers 里。指向同一对象的表各自一条边到主表。",
+          "- 指向记在**被指向的对象**里：`DWB_OPP_PLAN_D.opp_id` 指向机会点，就写在机会点块的 pointers 里（to 写机会点主表里的 opp_id）。"
+          "指向同一对象的表各自一条边到主表。",
+          "- to 是「对到对象的哪一列」：绝大多数表在库里没有主键，别指望它——按各表说明书里的粒度键分析、跨表事实里的同名列 / 血缘同源来定；"
+          "不同表可能指到对象的不同列（有的存编号、有的存代码），所以 to 记在每条指向上，不写在对象上。",
           "- 一张表里有好几列指向同一个对象（创建人 / 审批人 / 客户经理都指向员工）：都记进来，各带角色名——边只有一条，键有几组。",
           "- 角色名取那列的中文名（资产说明书里写好的），不合适就改；取数时按角色名挑键。",
           "- 同名不同义的列（机会点的 manager_id 和客户的 manager_id）不要硬凑成一个对象：各建各的，或者只记一个、另一个写进 issues。", "",
@@ -154,7 +161,7 @@ def model_skeleton(facts: dict) -> dict:
              "grain": f"每个{h['subject'] or h['asset']}一行" if h["subject"] else "",
              "state": [], "classifications": [], "time_basis": a["time_basis"], "count": h.get("rows"),
              "members": [{"asset": h["asset"], "role": "主表", "note": ""}],
-             "pointers": [{"asset": c["asset"], "column": c["column"], "role": c["comment"] or c["column"],
+             "pointers": [{"asset": c["asset"], "column": c["column"], "to": h["column"], "role": c["comment"] or c["column"],
                            "reliable": True, "issue": "", "evidence": list(c["evidence"].values()), "notes": []}
                           for c in cands],
              "properties": [], "evidence": [f"{h['asset']} 的资产说明书：主体「{h['subject']}」，粒度键 {', '.join(h['grain'])}"
@@ -287,15 +294,24 @@ def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
     """从模型推网。全是推导，不含判断：
 
     member_of   {资产名: [对象名…]}                 归属（正常只有一个）
-    pointers    所有指向的扁平列表，带 object / to（主表里的键列）/ verification
+    pointers    所有指向的扁平列表，带 object / to（对到对象的哪一列）/ verification
     by_object   {对象名: [指向…]}  out_of  {资产名: [指向…]}  holders {对象名: [资产名…]}
     edges       边：一张表对一个对象一条，只到主表，带几组键
+    links       画网用的每一条连线：表 → 主表（kind home）或 表 → 没主表对象的虚节点（kind virtual）
+    virtual     没主表、但有指向的对象 → 虚节点 [{id: "obj:名", …}]
     unassigned  关系列里没归指向、也不是自己身份的列 [(资产, 列)]
     """
     assets = {a["name"]: a for a in facts["assets"]}
     cols = {n: {_lc(c["name"]): c for c in a["columns"]} for n, a in assets.items()}
-    rows = {(str(r.get("object") or ""), str(r.get("asset") or ""), _lc(r.get("column"))): r
-            for r in ((evidence or {}).get("profile") or {}).get("rows") or [] if isinstance(r, dict)}
+    rows, weak = {}, {}
+    for r in ((evidence or {}).get("profile") or {}).get("rows") or []:
+        if not isinstance(r, dict):
+            continue
+        k = (str(r.get("object") or ""), str(r.get("asset") or ""), _lc(r.get("column")))
+        if r.get("kind") == "weak":                               # 弱验证：同一指向可能和好几列对照过，行都留着
+            weak.setdefault(k, []).append(r)
+        else:
+            rows[k] = r
     objs = objects_of(model)
     names = [o["name"] for o in objs]
     member_of = {a: [] for a in assets}
@@ -309,14 +325,17 @@ def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
         source, key = str(o.get("source") or "").strip(), _lc(_obj(o.get("key")).get("column"))
         for p in _items(o, "pointers"):
             asset, column = str(p.get("asset") or "").strip(), str(p.get("column") or "").strip()
+            given = _lc(p.get("to"))
             row = rows.get((o["name"], asset, _lc(column)))
+            wk = weak.get((o["name"], asset, _lc(column))) or []
             dup = seen.get((asset, _lc(column)))
             pointers.append({**p, "object": o["name"], "asset": asset, "column": column,
                              "role_shown": str(p.get("role") or "").strip() or (cols.get(asset, {}).get(_lc(column), {}).get("comment") or column),
-                             "to": key if source else "", "home": source,
-                             "verification": _pointer_state(p, row, dangling=not source),
+                             "to": given or (key if source else ""), "to_given": bool(given), "home": source,
+                             "verification": _pointer_state(p, row, dangling=not source, weak=wk),
                              "stats": {k: row.get(k) for k in ("row_cnt", "notnull_cnt", "distinct_cnt", "matched_cnt", "orphan_cnt", "match_rate", "sid")}
                              if row else None,
+                             "weak": [{k: w.get(k) for k in ("partner", "both_cnt", "a_in_b_rate", "b_in_a_rate", "holds", "sid")} for w in wk],
                              "duplicate_of": dup, "member_of": member_of.get(asset, [])})
             seen.setdefault((asset, _lc(column)), o["name"])
     by_object, out_of, holders = {}, {}, {}
@@ -338,6 +357,15 @@ def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
         edge_list.append({**e, "verification": _combine(states),
                           "multiplicity": {"from": _side_multiplicity(e["from"], e["keys"], assets), "to": "1" if e["keys"][0]["home"] else "?"}})
     edge_list.sort(key=lambda e: (e["object"], e["from"]))
+    links = [{"from": p["asset"], "to": p["home"] or f"obj:{p['object']}", "object": p["object"],
+              "kind": "home" if p["home"] else "virtual", "column": p["column"], "to_column": p["to"],
+              "role": p["role_shown"], "verification": p["verification"], "reliable": p.get("reliable") is not False}
+             for p in pointers]
+    virtual = [{"id": f"obj:{o['name']}", "object": o["name"], "definition": str(o.get("definition") or ""),
+                "holders": list(holders.get(o["name"], [])), "pointers": len(by_object.get(o["name"], [])),
+                "weak": sum(1 for x in by_object.get(o["name"], []) if x["verification"] == "weak"),
+                "weak_warn": sum(1 for x in by_object.get(o["name"], []) if x["verification"] == "weak_warn")}
+               for o in objs if not str(o.get("source") or "").strip() and by_object.get(o["name"])]
     assigned = {(_lc(p["asset"]), _lc(p["column"])) for p in pointers}
     unassigned = []
     for a in facts["assets"]:
@@ -346,19 +374,26 @@ def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
             if c["role"] == "relation" and _lc(c["name"]) not in core and (a["name"].lower(), _lc(c["name"])) not in assigned:
                 unassigned.append({"asset": a["name"], "column": c["name"], "comment": c["comment"]})
     return {"objects": objs, "names": names, "member_of": member_of, "pointers": pointers, "by_object": by_object,
-            "out_of": out_of, "holders": holders, "edges": edge_list, "unassigned": unassigned}
+            "out_of": out_of, "holders": holders, "edges": edge_list, "links": links, "virtual": virtual, "unassigned": unassigned}
 
 
-def _pointer_state(p: dict, row: dict, dangling: bool = False) -> str:
-    """指向的验证状态由工具算：按指向检查里那一行算。没有主表的对象做不了指向检查，算未做数据验证。"""
+def _pointer_state(p: dict, row: dict, dangling: bool = False, weak: list = None) -> str:
+    """指向的验证状态由工具算：按指向检查里那一行算。没有主表的对象做不了指向检查：有和别的指向两两对照的弱验证结果就按它算
+    （weak 对得上 / weak_warn 对不上），没有就是未做数据验证（static）。"""
     unreliable = p.get("reliable") is False
     explained = unreliable and bool(str(p.get("issue") or "").strip())
+    if dangling:
+        if any(w.get("holds") is False for w in weak or []):
+            return "weak_warn"
+        return "weak" if any(w.get("holds") is True for w in weak or []) else "static"
     if not row:
-        return "static" if (explained or dangling) else "unchecked"
-    if row.get("identity") is True:
-        return "data_warn" if unreliable else "data"
-    if row.get("holds") is True or explained:
+        return "static" if explained else "unchecked"
+    if explained:                                    # 真有问题、已标失效并写了原因：含告警
         return "data_warn"
+    if row.get("identity") is True:                  # 每个值都在主表里找到：通过
+        return "data"
+    if row.get("holds") is True:                     # 有找不到的，但落在阈值内（模型带阈值记的）：通过（阈值内），不是告警
+        return "data_ok"
     return "refuted"
 
 
@@ -368,9 +403,15 @@ def _combine(states: list) -> str:
         return "unchecked"
     if any(s == "unchecked" for s in states):
         return "unchecked"
+    if any(s == "weak_warn" for s in states):
+        return "weak_warn"
+    if any(s == "data_warn" for s in states):
+        return "data_warn"
+    if any(s == "data_ok" for s in states):
+        return "data_ok"
     if any(s == "refuted" for s in states):
         return "refuted"
-    if any(s in ("static", "data_warn") for s in states):
+    if any(s == "static" for s in states):
         return "data_warn"
     return "data"
 
@@ -506,7 +547,7 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
         if source.lower() == "null":
             remind(w + ".source", f"对象「{nm}」的 source 写成了字符串 \"null\"——没有主表就写 JSON 的 null（或不写）")
         info = {"name": nm, "dangling": dangling, "column": key, "in_grain": None, "source_status": "", "pointers": 0,
-                "verified": 0, "warned": 0, "refuted": 0, "unchecked": 0}
+                "verified": 0, "by_threshold": 0, "warned": 0, "refuted": 0, "unchecked": 0, "weak": 0, "weak_warn": 0}
         ps = net["by_object"].get(nm, [])
         info["pointers"] = len(ps)
         if not dangling:
@@ -563,6 +604,10 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
                               and _lc(_obj(x.get("key")).get("column")) == _lc(p["column"])), "")
             if other_key:
                 gap(pw, f"{tag}：这一列是对象「{other_key}」主表的键——一列只能指向一个对象")
+            if p["home"] and p["to_given"]:
+                column_ok(str(o.get("source") or "").strip(), p["to"], pw + ".to")   # 指到主表的哪一列：指向检查按它关联
+            if p["home"] and not p["to"]:
+                gap(pw, f"{tag}：指到主表的哪一列没写（to），对象块也没写 key.column——指向检查按 列 = 主表的那一列 关联，没它起草不了")
             if column_ok(p["asset"], p["column"], pw):
                 c = next((x for x in assets[p["asset"]]["columns"] if _lc(x["name"]) == _lc(p["column"])), None)
                 if c and c["role"] not in ("relation", "dimension"):
@@ -591,6 +636,15 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
                         "这组键不能用于取数就标 reliable: false 并在 issue 里写原因；指向错了就改")
             elif st == "data_warn":
                 info["warned"] += 1
+            elif st == "data_ok":
+                info["verified"] += 1
+                info["by_threshold"] += 1
+            elif st == "weak":
+                info["weak"] += 1
+            elif st == "weak_warn":
+                info["weak_warn"] += 1
+                remind(pw, f"{tag}：对象「{nm}」没有主表，和指向它的其它列两两对照对不上（没有共同的取值）——确认这几列装的是同一个对象的标识；"
+                           "不是就分开建对象，或标 reliable: false 并写 issue")
             else:
                 info["verified"] += 1
             if not _strs(p.get("evidence")):
@@ -601,7 +655,14 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
         info = key_info[o["name"]]
         if info["dangling"]:
             info["status"] = "dangling"
-            info["why"] = ["网里没有它的主表：不画边，指向它的列只能凭名字 / 血缘认，没法做指向检查"]
+            if info["weak"] and not info["weak_warn"]:
+                info["why"] = [f"没有主表（没做过资产分析的维度）：不做指向检查；{info['weak']} 组指向两两对照都对得上（弱验证）"]
+            elif info["weak_warn"]:
+                info["why"] = [f"没有主表：不做指向检查；{info['weak_warn']} 组指向和别的指向对不上（弱验证没过）"]
+            elif info["pointers"] >= 2:
+                info["why"] = [f"没有主表：不做指向检查；{info['pointers']} 组指向可以两两对照（弱验证），还没跑"]
+            else:
+                info["why"] = ["网里没有它的主表：不做指向检查，指向它的列只能凭名字 / 血缘认（只有一组指向，弱验证也做不了）"]
         elif info["in_grain"] is not True or info["refuted"] or info["unchecked"] or info["source_status"] != "verified":
             info["status"] = "draft"
             info["why"] = ([] if info["in_grain"] is True else [f"标识列 {info['column'] or '（没写）'} 不在主表的粒度键里"]) + \
@@ -764,9 +825,9 @@ def enrich_nodes(net: dict, facts: dict, object_dir="") -> list:
                     "grain": ", ".join(a["grain"]), "grain_core": list(a["grain_core"]), "partition_columns": list(a["partition_columns"]),
                     "one_sentence": a["one_sentence"], "subject": a["subject"], "rows": a.get("rows"), "table": a["table"],
                     "time_basis": _short_time(a["time_basis"]), "manual_status": a["status"], "manual_html": link,
-                    "pointers_out": [{"object": p["object"], "column": p["column"], "role": p["role_shown"],
+                    "pointers_out": [{"object": p["object"], "column": p["column"], "to": p["to"], "role": p["role_shown"],
                                       "reliable": p.get("reliable") is not False, "verification": p["verification"]} for p in outs],
-                    "pointers_in": [{"asset": p["asset"], "column": p["column"], "role": p["role_shown"],
+                    "pointers_in": [{"asset": p["asset"], "column": p["column"], "to": p["to"], "role": p["role_shown"],
                                      "verification": p["verification"]} for o in net["objects"] if str(o.get("source") or "").strip() == name
                                     for p in net["by_object"].get(o["name"], [])],
                     "direct": direct, "same_as": twins.get(name, []), "same_grain_as": twins.get(name + "#grain", [])})
@@ -795,6 +856,8 @@ def materialize(model: dict, facts: dict, evidence: dict = None, object_dir="") 
         a["cited"] = cited_ids(a.get("evidence"))
     out["nodes"] = enrich_nodes(net, facts, object_dir)
     out["edges"] = net["edges"]
+    out["links"] = net["links"]                       # 画网用：每条指向一条连线（表 → 主表，或表 → 没主表对象的虚节点）
+    out["virtual_nodes"] = net["virtual"]             # 没主表、有指向的对象：网里的虚节点
     out["direct_joins"] = direct_joins(net)
     out["unassigned"] = net["unassigned"]
     ev = evidence or {}
@@ -812,7 +875,8 @@ def materialize(model: dict, facts: dict, evidence: dict = None, object_dir="") 
            "pointers": len(net["pointers"]), "edges": len(net["edges"]),
            "unassigned": len(net["unassigned"]),
            "pointer_states": {s: sum(1 for p in net["pointers"] if p["verification"] == s)
-                             for s in ("data", "data_warn", "refuted", "unchecked", "static")}}
+                             for s in ("data", "data_ok", "data_warn", "refuted", "unchecked", "weak", "weak_warn", "static")},
+           "by_threshold": sum(1 for p in net["pointers"] if p["verification"] == "data_ok")}
     out["coverage"] = cov
     out["reminders"] = {"gaps": result["gaps"], "reminders": result["reminders"]}   # notes 是模型写的说明，别占这个名字
     return out

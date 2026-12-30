@@ -140,8 +140,9 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
     def member(asset, role, note=""):
         return {"asset": asset, "role": role, "note": note}
 
-    def pointer(asset, column, role, evidence, notes=(), reliable=True, issue=""):
-        return {"asset": asset, "column": column, "role": role, "reliable": reliable, "issue": issue,
+    def pointer(asset, column, role, evidence, notes=(), reliable=True, issue="", to=""):
+        """一条指向：asset.column 装的是对象的标识，对到对象的 to 列（这组样例里各表都存同名列）。"""
+        return {"asset": asset, "column": column, "to": to or column, "role": role, "reliable": reliable, "issue": issue,
                 "evidence": evidence, "notes": list(notes)}
 
     def pointer_ev(sid_key, asset, column, extra=()):
@@ -296,7 +297,7 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
          "affects": ["审批单", "审批通过并转化"], "evidence": [f"{C_MULTI}：multi_cnt={n_split}"]},
     ]
     return {
-        "schema_version": "2.0",
+        "schema_version": "2.1",
         "objects": objects, "actions": actions,
         "issues": issues if data else [],
         "notes": [

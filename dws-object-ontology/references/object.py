@@ -14,6 +14,7 @@
     python run.py --object-dir {网目录} --stage inspect --object 键列名 | --asset 表名 | --column 列名 | --search 关键字
     python run.py --stage schema                                           # 模型的结构 + 怎么记检查（不用带 --object-dir）
     python run.py --object-dir {网目录} --stage put --file 块.json           # 把一块（一个对象 / 动作与问题）合并进网
+    python run.py --object-dir {网目录} --stage drop --object 名 | --action 名   # 删一块（删完自动 check；编号不复用）
     python run.py --object-dir {网目录} --stage check                        # 提醒 + 按指向起草检查语句（profile/ 每条一个文件）
     python run.py --object-dir {网目录} --stage log-profile --result-file _internal/object/profile/results
     python run.py --object-dir {网目录} --stage log [--try] --purpose "…" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.json
@@ -49,7 +50,7 @@ import object_checks as oc  # noqa: E402
 import object_model as om  # noqa: E402
 import object_view as ov  # noqa: E402
 
-STAGES = ("prepare", "inspect", "schema", "put", "check", "log-profile", "log", "report", "render")
+STAGES = ("prepare", "inspect", "schema", "put", "drop", "check", "log-profile", "log", "report", "render")
 STAGES_WITHOUT_DIR = ("schema",)
 
 
@@ -153,7 +154,7 @@ def _pipeline(args, facts: dict, model: dict) -> tuple:
         except json.JSONDecodeError:
             prev = {}
     net = om.build_network(model, facts, None)
-    script = oc.build_profile_script(net, facts, prev)
+    script = oc.build_profile_script(net, facts, prev, date=getattr(args, "date", ""))
     ev = oc.judge(oc.read_log(work / "data_log.jsonl"), known=old.get("ids") or {}, script=script)
     oc.save_evidence(ev, work)
     (work / "profile_script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -239,7 +240,9 @@ def _print_check(args, result: dict, script: dict, ev: dict) -> None:
     for o in cov:
         tag = {"verified": "已验证", "draft": "草稿", "dangling": "未接入主表"}[o["status"]]
         print(f"  - {o['name']}：{tag}" + (f"（{'；'.join(o['why'])}）" if o.get("why") else "")
-              + f"｜指向 {o['pointers']} 条：通过 {o['verified']}、含告警 {o['warned']}、未通过 {o['refuted']}、未验证 {o['unchecked']}")
+              + f"｜指向 {o['pointers']} 条：通过 {o['verified']}" + (f"（其中阈值内 {o['by_threshold']}）" if o.get("by_threshold") else "")
+              + f"、含告警 {o['warned']}、未通过 {o['refuted']}、弱验证 {o['weak']}"
+                + (f"、弱验证没过 {o['weak_warn']}" if o["weak_warn"] else "") + f"、未验证 {o['unchecked']}")
     work = _work(args.object_dir)
     done = {r["sid"] for r in (ev.get("profile") or {}).get("rows") or []}
     pending = [s for s in script["statements"] if s["id"] not in done]
@@ -248,14 +251,21 @@ def _print_check(args, result: dict, script: dict, ev: dict) -> None:
         print(f"检查语句: {work / 'profile'}（每条语句一个文件，第一行就是 SELECT）" + (f"；还没跑的：{'、'.join(s['id'] for s in pending)}" if pending else "；都记过了"))
     for s in stale_lines(ev):
         print(f"  [对不上] {s}", file=sys.stderr)
+    for s in script["statements"]:
+        for c in s.get("casts") or []:
+            print(f"  [类型] {s['id']} {c}")
+    if script.get("unfilled"):
+        print(f"  [注意] {'、'.join(script['unfilled'])} 的必带条件里还有 <数据日期> 占位符（没有分区列可用）：执行前手动替换，"
+              f"或 `--stage check --date YYYY-MM-DD` 重新起草", file=sys.stderr)
     if result["gaps"]:
         _next("按上面的「缺口」改块，`--stage put --file 块.json`，再 `--stage check`")
         return
     lines = []
     if pending:
-        lines.append(f"用 dbkit 逐个执行 profile/ 下的这些文件：{'、'.join(s['id'] for s in pending)}（<数据日期> 换成实际值），"
+        lines.append(f"用 dbkit 逐个执行 profile/ 下的这些文件：{'、'.join(s['id'] for s in pending)}（必带条件里的数据日期已经换好了："
+                     + (f"{script['date']}" if script.get("date") else "各表最新分区") + "；要换日期就 `--stage check --date YYYY-MM-DD` 重新起草），"
                      "结果选 JSON 输出、原样存进 profile/results/编号.json，`--stage log-profile --result-file _internal/object/profile/results` 记下"
-                     "（默认主张是全部匹配；想表达基本匹配就带 --claim \"all(match_rate >= 0.99)\"）")
+                     "（指向检查默认主张是全部匹配，想表达基本匹配就带 --claim \"all(match_rate >= 0.99)\"；弱验证默认主张是每对都有共同取值）")
     for o in cov:
         if o["refuted"]:
             lines.append(f"对象「{o['name']}」有 {o['refuted']} 条指向数据没对上（见缺口）：不能用于取数就在那一条上标 reliable: false 并写 issue；"
@@ -297,6 +307,42 @@ def stage_put(args) -> None:
 def stage_check(args) -> None:
     facts = _open(args)[0]
     model = _load_model(args)
+    ev, script, result = _pipeline(args, facts, model)
+    _write_script(args, script)
+    _print_check(args, result, script, ev)
+
+
+def stage_drop(args) -> None:
+    """删一块：--object 名（对象块，连带它的指向）/ --action 名。删完自动 check；删掉对象的语句编号不给别的用。"""
+    facts = _open(args)[0]
+    p = _model_path(args)
+    model = _load_model(args)
+    name = (args.object or "").strip()
+    aname = (args.action or "").strip()
+    if not name and not aname:
+        print("错误: drop 要带 --object 对象名 或 --action 动作名", file=sys.stderr)
+        sys.exit(2)
+    if name:
+        names = [str(o.get("name") or "").strip() for o in om.objects_of(model)]
+        hit = next((n for n in names if n == name), "") or next((n for n in names if n.lower() == name.lower()), "")
+        if not hit:
+            print(f"错误: 网里没有对象「{name}」（现有：{'、'.join(names) or '空'}）", file=sys.stderr)
+            sys.exit(1)
+        block = next(o for o in om.objects_of(model) if o["name"] == hit)
+        gone = [str(m.get("asset") or "") for m in om._items(block, "members")]
+        model["objects"] = [o for o in om._items(model, "objects") if str(o.get("name") or "").strip() != hit]
+        print(f"已删对象「{hit}」（它圈着的 {len(gone)} 张表要重新归到别的对象：{'、'.join(gone) or '无'}）")
+    if aname:
+        acts = om._items(model, "actions")
+        names_a = [str(a.get("name") or "").strip() for a in acts]
+        hit = next((n for n in names_a if n == aname), "") or next((n for n in names_a if n.lower() == aname.lower()), "")
+        if not hit:
+            print(f"错误: 网里没有动作「{aname}」（现有：{'、'.join(names_a) or '空'}）", file=sys.stderr)
+            sys.exit(1)
+        model["actions"] = [a for a in acts if str(a.get("name") or "").strip() != hit]
+        print(f"已删动作「{hit}」")
+    om.save_model(model, p)
+    print(f"model: {p}")
     ev, script, result = _pipeline(args, facts, model)
     _write_script(args, script)
     _print_check(args, result, script, ev)
@@ -380,11 +426,18 @@ def stage_log_profile(args) -> None:
     ev = oc.judge(oc.read_log(log), known=ev_old.get("ids") or {}, script=script)
     oc.save_evidence(ev, work)
     rows = ev["profile"]["rows"] if ev.get("profile") else []
-    print(f"已记下 {len(noted)} 条语句的结果：{'、'.join(noted)}（指向检查共 {len(rows)} 行，每个指向一行）")
+    n_weak = sum(1 for r in rows if r.get("kind") == "weak")
+    print(f"已记下 {len(noted)} 条语句的结果：{'、'.join(noted)}（指向检查 {len(rows) - n_weak} 行、弱验证 {n_weak} 行）")
     for sid in noted:
         s = next(x for x in script["statements"] if x["id"] == sid)
         rs = [r for r in rows if r["sid"] == sid]
-        if s["kind"] == "pointers":
+        if s["kind"] == "weak":
+            ok = sum(1 for r in rs if r.get("holds") is True)
+            bad = [r for r in rs if r.get("holds") is not True]
+            print(f"  {sid} {s['purpose']}：{len(rs)} 行——对得上 {ok}｜对不上 {len(bad)}")
+            for r in bad:
+                print(f"    - {r['asset']}.{r['column']} ↔ {r['partner']}：共同取值 {_n(r.get('both_cnt'))}、去重 {_n(r.get('distinct_cnt'))}")
+        elif s["kind"] == "pointers":
             ok = sum(1 for r in rs if r.get("identity") is True)
             warn = sum(1 for r in rs if r.get("identity") is not True and r.get("holds") is True)
             bad = [r for r in rs if r.get("identity") is not True and r.get("holds") is not True]
@@ -513,7 +566,7 @@ def stage_report(args) -> None:
     held = sum(1 for c in ev["checks"] if c["holds"] is True)
     rows = (ev.get("profile") or {}).get("rows") or []
     print(f"已重判 {len(ev['checks'])} 笔检查：成立 {held}｜不成立 {sum(1 for c in ev['checks'] if c['holds'] is False)}｜其余只留证或判不了")
-    print(f"指向检查：{len(rows)} 行（每个指向一行）" if rows else "指向检查：还没记录")
+    print(f"指向检查：{sum(1 for r in rows if r.get('kind') != 'weak')} 行、弱验证：{sum(1 for r in rows if r.get('kind') == 'weak')} 行" if rows else "指向检查：还没记录")
     for e in ev.get("errors") or []:
         print(f"  [判不了] {e.get('id', '')}: {e['error']}", file=sys.stderr)
     for st in stale_lines(ev):
@@ -552,12 +605,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--search", default="", help="inspect：关键字（列名 / 中文名 / 族名）")
     p.add_argument("--limit", type=int, default=60, help="inspect --search：最多列出多少条")
     p.add_argument("--file", default="", help="put：一块 JSON 文件（{\"object\": {…}}，或带 actions / issues / notes 的那块）")
+    p.add_argument("--action", default="", help="drop：要删的动作名（--object 是要删的对象名）")
     # log
     p.add_argument("--purpose", default="", help="log：这次检查想确认什么")
     p.add_argument("--kind", default="", help="log：检查类型，随手填一个词（引用完整性/基数/冗余一致性…），只用于展示")
     p.add_argument("--tables", default="", help="log：这次检查涉及哪些表（资产名，逗号分隔，可省；只用于展示）")
     p.add_argument("--claim", default="", help="log：一句能判真假的主张，如 \"orphan_cnt = 0\"；log-profile：覆盖语句的默认主张；不写只留证")
     p.add_argument("--scope", default="", help="log：检查范围（如 data_date = '2026-12-18'），只用于展示")
+    p.add_argument("--date", default="", help="check：数据日期（如 2026-12-18）——必带条件里的 <数据日期> 换成它；不写就用各表最新的一个分区")
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
     p.add_argument("--result", default="", help="log/log-profile：查询结果文本（内联）")
@@ -579,7 +634,7 @@ def main():
     if args.stage == "schema":
         print(om.model_schema_doc(), end="")
         return
-    {"prepare": stage_prepare, "inspect": stage_inspect, "put": stage_put, "check": stage_check,
+    {"prepare": stage_prepare, "inspect": stage_inspect, "put": stage_put, "drop": stage_drop, "check": stage_check,
      "log-profile": stage_log_profile, "log": stage_log, "report": stage_report, "render": stage_render}[args.stage](args)
 
 

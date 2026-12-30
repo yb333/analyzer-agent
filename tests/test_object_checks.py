@@ -12,6 +12,7 @@
 """
 
 import ast
+import copy
 import sys
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def facts(opp_dir):
 
 @pytest.fixture(scope="module")
 def script(facts):
-    """按参考模型的静态版起草的脚本：三个有主表、有指向的对象各一条语句。"""
+    """按参考模型的静态版起草的脚本：三个有主表、有指向的对象各一条指向检查，两个没主表但有两级指向的对象各一条弱验证。"""
     model = reference_model(facts)
     return oc.build_profile_script(om.build_network(model, facts, None), facts, None)
 
@@ -98,22 +99,28 @@ class TestSharedWithTheAssetSkill:
 class TestPointerScript:
     def test_one_statement_per_object_with_pointers_one_row_per_pointer(self, facts, script):
         keys = [s["key"] for s in script["statements"]]
-        assert keys == ["机会点", "客户", "审批单"] and [s["id"] for s in script["statements"]] == ["S001", "S002", "S003"]
+        assert keys == ["机会点", "客户", "审批单", "产品", "客户经理"] and [s["id"] for s in script["statements"]] == ["S001", "S002", "S003", "S004", "S005"]
         s1 = script["statements"][0]
         assert s1["kind"] == "pointers" and s1["asset"] == INFO and s1["claim"] == "all(matched_cnt = notnull_cnt)"
-        assert s1["pointers"] == [[PLAN, "opp_id"], [FCST, "opp_id"], [APPL, "opp_id"]]
-        assert s1["sql"].count("UNION ALL") == 2 and s1["sql"].startswith("SELECT 'DWB_OPP_PLAN_D' AS src, 'opp_id' AS col")
+        assert s1["pointers"] == [[PLAN, "opp_id", "opp_id"], [FCST, "opp_id", "opp_id"], [APPL, "opp_id", "opp_id"]]   # 表、列 → 主表的 to 列
+        assert s1["sql"].count("UNION ALL") == 2 and s1["sql"].startswith("SELECT 'DWB_OPP_PLAN_D' AS src, 'opp_id' AS col, 'opp_id' AS to_col")
         for col in ("row_cnt", "notnull_cnt", "distinct_cnt", "matched_cnt", "match_rate"):
             assert f"AS {col}" in s1["sql"]
-        assert script["skipped"] == []
+        assert set(s1["where"]) == {INFO, PLAN, FCST, APPL} and s1["where"][INFO] == "WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)" and s1["casts"] == []
+        s4 = script["statements"][3]                                   # 没主表的对象：两两对照的弱验证（产品：机会点表的 prod_code ↔ 审批表的 prod_code）
+        assert s4["kind"] == "weak" and s4["claim"] == "all(both_cnt > 0)" and s4["pointers"] == [[INFO, "prod_code", APPL, "prod_code"]]
+        assert "AS distinct_a" in s4["sql"] and "AS distinct_b" in s4["sql"] and "AS both_cnt" in s4["sql"] and " IN (SELECT v FROM" in s4["sql"]
+        assert script["skipped"] == ["区域（没有主表，只有一组指向：指向检查、弱验证都做不了）"] and script["unfilled"] == []
 
     def test_each_side_filters_itself_then_left_joins_on_key_and_partition(self, script):
         s2 = script["statements"][1]                       # 客户：主表没有分区列，指向方各自带数据日期
-        assert "FROM (SELECT cust_id FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') t" in s2["sql"]   # 主表没有分区列，关联键就不带数据日期
+        # 说明书里的占位符 <数据日期> 已经换成各表最新一个分区（没带 --date）；SQL 里没有留占位符
+        assert "FROM (SELECT cust_id FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) t" in s2["sql"]
         assert "LEFT JOIN (SELECT DISTINCT cust_id FROM dws.dim_customer) h\n  ON t.cust_id = h.cust_id" in s2["sql"]
         s1 = script["statements"][0]                       # 机会点：两边都是快照表，关联键带上数据日期
-        assert ("LEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = '<数据日期>') h\n"
+        assert ("LEFT JOIN (SELECT DISTINCT opp_id, data_date FROM dws.dwb_opp_info_d WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d)) h\n"
                 "  ON t.opp_id = h.opp_id AND t.data_date = h.data_date") in s1["sql"]
+        assert all("<数据日期>" not in s["sql"] for s in script["statements"])          # 占位符都换掉了，执行前不用人手改
 
     def test_statements_run_on_the_fake_db_and_separate_matched_from_orphans(self, script):
         con = make_db()
@@ -136,18 +143,44 @@ class TestPointerScript:
                  "pointers": [{"asset": APPL, "column": "cust_id"}]}
         script2 = oc.build_profile_script(om.build_network({**model, "objects": [extra] + model["objects"]}, facts, None), facts, script)
         by_key = {s["key"]: s["id"] for s in script2["statements"]}
-        assert by_key == {"临时对象": "S004", "机会点": "S001", "客户": "S002", "审批单": "S003"}
+        assert by_key == {"临时对象": "S006", "机会点": "S001", "客户": "S002", "审批单": "S003", "产品": "S004", "客户经理": "S005"}
         script3 = oc.build_profile_script(om.build_network({**model, "objects": [extra] + model["objects"][1:]}, facts, None), facts, script2)
         ids3 = [s["id"] for s in script3["statements"]]
-        assert [s["id"] for s in script3["statements"] if s["kind"] == "pointers"] == ["S002", "S003", "S004"]
+        assert [s["id"] for s in script3["statements"] if s["kind"] == "pointers"] == ["S002", "S003", "S006"]
         assert "S001" not in ids3 and ids3 == sorted(ids3)                           # 机会点删了，它的指向列变成还没归指向的列、另起新编号；S001 不给别的用
 
     def test_an_object_without_pointers_or_without_a_home_has_no_statement(self, facts):
         model = reference_model(facts)
         script = oc.build_profile_script(om.build_network(model, facts, None), facts, None)
-        assert [s["key"] for s in script["statements"]] == ["机会点", "客户", "审批单"]      # 没主表的对象（产品…）做不了指向检查
+        assert [s["kind"] for s in script["statements"]] == ["pointers"] * 3 + ["weak"] * 2   # 没主表的对象做不了指向检查，两组以上指向的做弱验证
         model2 = {**model, "objects": [{**o, "pointers": []} for o in model["objects"]]}
         assert oc.build_profile_script(om.build_network(model2, facts, None), facts, script)["statements"] == []
+
+    def test_date_placeholders_follow_the_date_flag_and_the_flag_is_remembered(self, facts, script):
+        """--date 指定就用它；没指定用各表最新分区。--date 记在脚本里：之后记结果没带 --date 也按同一个日期起草，指纹才对得上。"""
+        model = reference_model(facts)
+        net = om.build_network(model, facts, None)
+        d = oc.build_profile_script(net, facts, None, date="2026-12-18")
+        assert d["date"] == "2026-12-18" and "WHERE data_date = '2026-12-18'" in d["statements"][0]["sql"] and d["statements"][0]["where"][INFO] == "WHERE data_date = '2026-12-18'"
+        again = oc.build_profile_script(net, facts, d)                        # 记结果时：没带 --date，沿用脚本里记着的日期
+        assert again["date"] == "2026-12-18" and [s["fingerprint"] for s in again["statements"]] == [s["fingerprint"] for s in d["statements"]]
+        no_date = oc.build_profile_script(net, facts, None)
+        assert no_date["date"] == "" and "(SELECT MAX(data_date)" in no_date["statements"][0]["sql"]
+
+    def test_condition_prose_is_stripped_and_types_are_aligned(self, facts):
+        """必带条件里夹的说明文字不进 WHERE；两侧类型不同的指向，两侧都转成文本再比（高斯 DWS：CAST(... AS VARCHAR)），并在语句里注明。"""
+        model = reference_model(facts)
+        f2 = copy.deepcopy(facts)
+        info = next(a for a in f2["assets"] if a["name"] == INFO)
+        info["must_filters"][0]["condition"] += " -- 按日分区必带"                     # 模型把说明写进了 condition
+        info["must_filters"].append({"condition": "del_flag = 'N'（有效记录）", "why": "说明"})
+        next(c for c in info["columns"] if c["name"] == "opp_id")["type"] = "NUMBER(20)"      # 机会点主表的键是数值，方案表的 opp_id 是字符
+        s = oc.build_profile_script(om.build_network(model, f2, None), f2, None)["statements"][0]
+        assert s["where"][INFO] == "WHERE data_date = (SELECT MAX(data_date) FROM dws.dwb_opp_info_d) AND del_flag = 'N'"
+        assert "ON TRIM(CAST(t.opp_id AS VARCHAR)) = TRIM(CAST(h.opp_id AS VARCHAR))" in s["sql"]
+        assert s["casts"] == [f"{PLAN}.opp_id(str) ↔ {INFO}.opp_id(num)：类型不同，两侧转成文本再比", f"{FCST}.opp_id(str) ↔ {INFO}.opp_id(num)：类型不同，两侧转成文本再比",
+                              f"{APPL}.opp_id(str) ↔ {INFO}.opp_id(num)：类型不同，两侧转成文本再比"]
+        assert oc._clean_condition("data_date = '<数据日期>' AND del_flag = 'N' AND 状态有效 /* 注释 */") == "data_date = '<数据日期>' AND del_flag = 'N'"
 
     def test_a_changed_statement_keeps_its_id_but_gets_a_new_fingerprint(self, facts, script):
         """对象里加了一条指向：编号不变，SQL 变了、指纹变——旧结果作废，要重跑这一条。"""
@@ -163,12 +196,14 @@ class TestLogAndJudge:
     def test_each_pointer_gets_a_row_with_identity_and_the_claims_verdict(self, script):
         ev = oc.judge(_statement_entries(script), script=script)
         rows = {(r["object"], r["asset"], r["column"]): r for r in ev["profile"]["rows"]}
-        assert len(rows) == 7 and not ev["errors"] and not ev["stale"]
+        assert len(rows) == 11 and not ev["errors"] and not ev["stale"]           # 7 条指向检查的行 + 4 行弱验证（两对、每对两行）
         plan, fcst, cust = rows[("机会点", PLAN, "opp_id")], rows[("机会点", FCST, "opp_id")], rows[("客户", INFO, "cust_id")]
-        assert plan["identity"] is True and plan["holds"] is True and plan["orphan_cnt"] == 0 and plan["sid"] == "S001"
+        assert plan["identity"] is True and plan["holds"] is True and plan["orphan_cnt"] == 0 and plan["sid"] == "S001" and plan["to"] == "opp_id"
         assert fcst["identity"] is False and fcst["holds"] is False and fcst["orphan_cnt"] == 3   # 默认主张是全部匹配：预测表 3 行没对上
         assert cust["identity"] is True and cust["sid"] == "S002"
-        assert [c["kind"] for c in ev["checks"]] == ["指向检查"] * 3 and [c["holds"] for c in ev["checks"]] == [False, True, True]
+        wk = rows[("产品", INFO, "prod_code")]
+        assert wk["kind"] == "weak" and wk["partner"] == f"{APPL}.prod_code" and wk["both_cnt"] == 5 and wk["a_in_b_rate"] == 1 and wk["holds"] is True and wk["sid"] == "S004"
+        assert [c["kind"] for c in ev["checks"]] == ["指向检查"] * 3 + ["弱验证"] * 2 and [c["holds"] for c in ev["checks"]] == [False, True, True, True, True]
         assert ev["checks"][0]["id"] == "O001" and ev["checks"][0]["sid"] == "S001" and ev["checks"][0]["claim_type"] == "identity"
 
     def test_a_threshold_claim_logged_with_the_result_wins_and_the_last_log_wins(self, script):
@@ -177,15 +212,15 @@ class TestLogAndJudge:
         ev = oc.judge(entries, script=script)
         fcst = next(r for r in ev["profile"]["rows"] if r["asset"] == FCST and r["object"] == "机会点")
         assert fcst["identity"] is False and fcst["holds"] is True and fcst["claim"] == "all(match_rate >= 0.99)"
-        assert [c["holds"] for c in ev["checks"]] == [True, True, True] and ev["checks"][0]["claim_type"] == "threshold"
+        assert [c["holds"] for c in ev["checks"]] == [True, True, True, True, True] and ev["checks"][0]["claim_type"] == "threshold"
 
     def test_checks_are_numbered_by_content_and_bad_records_are_isolated(self, script):
         good = {"type": "check", "purpose": "p", "check_kind": "基数", "sql": "SELECT 1 AS n", "claim": "n = 1",
                 "columns": ["n"], "rows": [[1]], "logged_at": "2026-12-30 00:00:00"}
         entries = _statement_entries(script) + [good, {"type": "check", "purpose": "没结果"}, "不是对象", {"type": "x"}]
         ev = oc.judge(entries, script=script)
-        assert [c["id"] for c in ev["checks"]] == ["O001", "O002", "O003", "O004", "O005"]
-        assert ev["checks"][3]["holds"] is True and ev["checks"][4]["holds"] is None    # 没结果的记成判不了，不拖垮别的
+        assert [c["id"] for c in ev["checks"]] == ["O001", "O002", "O003", "O004", "O005", "O006", "O007"]
+        assert ev["checks"][5]["holds"] is True and ev["checks"][6]["holds"] is None    # 没结果的记成判不了，不拖垮别的
         assert len(ev["errors"]) == 2                                                 # 不是对象 / 认不出类型的记录隔离
         ids = [c["id"] for c in ev["checks"]]
         again = oc.judge(entries + [dict(good, logged_at="2026-12-30 01:00:00")], known=ev["ids"], script=script)
@@ -195,7 +230,7 @@ class TestLogAndJudge:
         entries = _statement_entries(script)
         changed = {**script, "statements": [{**s, "fingerprint": "deadbeef0000"} if s["id"] == "S002" else s for s in script["statements"]]}
         ev = oc.judge(entries, script=changed)
-        assert any("S002" in s and "语句变了" in s for s in ev["stale"]) and {r["sid"] for r in ev["profile"]["rows"]} == {"S001", "S003"}
+        assert any("S002" in s and "语句变了" in s for s in ev["stale"]) and {r["sid"] for r in ev["profile"]["rows"]} == {"S001", "S003", "S004", "S005"}
         ev = oc.judge(entries, script={**script, "statements": script["statements"][1:]})
         assert any("S001" in s and "已经没有" in s for s in ev["stale"])
 
@@ -235,8 +270,9 @@ class TestReportAndCited:
     def test_report_lists_pointers_checks_mismatches_and_stale_results(self, script):
         entries = _statement_entries(script)
         text = oc.render_verification_report(oc.judge(entries, script=script), "网")
-        assert "## 指向检查" in text and "| S001 | 机会点 | DWB_OPP_FCST_M | opp_id | 663 | 663 | 113 | 660 | 99.6% | 不成立 |" in text
-        assert "## 没全部匹配的指向" in text and "S001 机会点 ← DWB_OPP_FCST_M.opp_id：不成立，非空 663、找到 660，匹配率 99.6%" in text
+        assert "## 指向检查" in text and "| S001 | 机会点 | DWB_OPP_FCST_M | opp_id → opp_id | 663 | 663 | 113 | 660 | 99.6% | 不成立 |" in text
+        assert "## 没全部匹配的指向" in text and "S001 机会点 ← DWB_OPP_FCST_M.opp_id（→ 主表的 opp_id）：不成立，非空 663、找到 660，匹配率 99.6%" in text
+        assert "## 弱验证（没有主表的对象：指向两两对照）" in text and "| S004 | 产品 | DWB_OPP_INFO_D.prod_code | DWB_OPP_APPROVAL_D.prod_code | 5 | 5 | 100.0% | 对得上 |" in text
         assert "## 检查记录" in text and "| O001 | 指向检查 |" in text
         stale = oc.judge(entries, script={**script, "statements": script["statements"][1:]})
         assert "## 对不上的结果" in oc.render_verification_report(stale, "网")

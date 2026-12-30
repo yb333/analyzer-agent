@@ -13,7 +13,7 @@ docs/samples/object_level 本身就是一个网目录：object_model.* 在根，
     只存指向      模型里没有取数路径；对象与动作用名字引用、不设编号；边、直连、悬空都是工具从指向推出来的
     数据说话      埋的三处问题被查出；"28 个机会点没方案、10 个没预测"让成员说明里写的是事实；
                   静态版里想当然的"每个机会点都有方案"被数据改掉；数据推断出来的「客户转派」只在数据版里有；
-                  预测表 3 行孤儿让那条指向成了"含告警"而不是"验证通过"
+                  预测表 3 行孤儿按阈值记成"通过（阈值内）"，不是"含告警"；没主表的对象靠两两对照做弱验证
 运行:
     pytest tests/test_object_level_sample.py -v
 """
@@ -114,7 +114,7 @@ class TestCommittedSample:
 class TestTheModelItself:
     def test_it_stores_pointers_not_paths_or_ids_and_the_tool_derives_the_rest(self, built):
         m = built["model"]
-        assert set(m) == {"schema_version", "objects", "actions", "issues", "notes"} and m["schema_version"] == "2.0"
+        assert set(m) == {"schema_version", "objects", "actions", "issues", "notes"} and m["schema_version"] == "2.1"
         assert [o["name"] for o in m["objects"]] == ["机会点", "客户", "审批单", "产品", "客户经理", "区域"]
         assert not any("id" in o for o in m["objects"]) and not any("id" in a for a in m["actions"])
         for o in m["objects"]:
@@ -143,11 +143,13 @@ class TestTheModelItself:
     def test_data_spoke_and_the_model_listened(self, built):
         model, static, checks, full = built["model"], built["static"], built["evidence"]["checks"], built["full"]
         holds = {c["id"]: c["holds"] for c in checks}
-        assert holds == {"O001": True, "O002": True, "O003": True, "O004": True, "O005": True, "O006": True, "O007": False,
-                         "O008": None, "O009": False, "O010": False}
-        assert [c["kind"] for c in checks[:3]] == ["指向检查"] * 3 and checks[0]["claim"] == "all(match_rate >= 0.99)"
+        assert holds == {"O001": True, "O002": True, "O003": True, "O004": True, "O005": True, "O006": True, "O007": True, "O008": True,
+                         "O009": False, "O010": None, "O011": False, "O012": False}
+        assert [c["kind"] for c in checks[:5]] == ["指向检查"] * 3 + ["弱验证"] * 2 and checks[0]["claim"] == "all(match_rate >= 0.99)"
         states = {(o["name"], p["asset"]): p["verification"] for o in full["objects"] for p in o["pointers"]}
-        assert states[("机会点", FCST)] == "data_warn" and states[("机会点", PLAN)] == "data"      # 3 行孤儿：含告警，不是验证通过
+        assert states[("机会点", FCST)] == "data_ok" and states[("机会点", PLAN)] == "data"       # 3 行孤儿、阈值内：通过（阈值内），不是含告警
+        assert states[("产品", INFO)] == "weak" and states[("区域", CUST)] == "static"            # 没主表的对象：两组指向两两对得上 = 弱验证；一组指向没得对照
+        assert all(p["to"] for o in full["objects"] for p in o["pointers"])                      # 每条指向都写了对到对象的哪一列
         assert {o["name"]: o["status"] for o in full["objects"]} == {"机会点": "verified", "客户": "verified", "审批单": "verified",
                                                                     "产品": "dangling", "客户经理": "dangling", "区域": "dangling"}
         static_states = {o["name"]: o["status"] for o in om_objects(built, static)}

@@ -18,7 +18,7 @@
 | `row.evidence` | 否 | 依据：指向概要 / 列清单里的事实；数据验证过的写检查编号（如 C003） |
 | `row.confirmation` | 否 | 确认程度：static（从草稿里的事实得出）或 data（数据验证过，evidence 里要引用检查编号，如 C003；成立或不成立都算）；不写按 static |
 | `access_rules` | 是 | 取数规则 |
-| `access_rules.must_filters` | 否 | 必带条件。每项 condition（条件原文）、why（为什么必带）、fields（涉及的列）、evidence |
+| `access_rules.must_filters` | 否 | 必带条件。每项 condition（条件：能直接拼进 WHERE 的 SQL 片段，如 data_date = '<数据日期>'——占位符只用 <数据日期>，工具执行时会换成实际日期；说明文字写在 why 里，不要混进 condition）、why（为什么必带）、fields（涉及的列）、evidence |
 | `access_rules.partition` | 否 | 分区 |
 | `access_rules.partition.column` | 否 | 分区列（字段编号） |
 | `access_rules.partition.how_to_pick_latest` | 否 | 怎么取最新一期 |

@@ -26,9 +26,11 @@ description: |-
 ## 网长什么样（三句话）
 
 - **节点是表，对象是一圈表 + 定义。** 关系按数据画，对象按业务圈：审批产品归在机会点这一圈里，但它的边连到审批，不硬凑到主表。
-- **底料是"指向"：哪张表的哪一列装的是哪个对象的标识**（带角色名：所属机会点 / 审批人 / 客户经理）。边只到主表（老家：一行一个对象的那张表）；
+- **底料是"指向"：哪张表的哪一列装的是哪个对象的标识、对到对象的哪一列 `to`**（带角色名：所属机会点 / 审批人 / 客户经理）。
+  绝大多数表在库里没有主键，`to` 由你按说明书和跨表事实来定，别指望库里的主键。边只到主表（老家：一行一个对象的那张表）；
   同一个对象的任意两组键可以直接 join、不必经过主表——这一条工具替你算，不存路径。
-- **一个身份好几列**（创建人、审批人、客户经理都指向员工）是一条边、几组键；没有主表的对象（网里只有指向它的列）悬空、不画边。
+- **一个身份好几列**（创建人、审批人、客户经理都指向员工）是一条边、几组键；没有主表的对象（员工、组织这类没做过资产分析的维度）
+  是网上的虚节点：指着它的表都连上去，有两组以上指向时工具起草两两对照的弱验证。
 
 ## 三步走
 
@@ -67,7 +69,8 @@ python {skill_dir}/run.py --object-dir {网目录} --stage schema               
 
 1. **先找锚**：老家 = 粒度键去掉分区列后只剩一列的表，那一列是一个身份的键；被别的表指着的锚多半是一个对象（概要里的老家表）。
 2. **再归表**：每张表问一句"它的行离开哪个身份就没意义"——离开机会点就没意义的（方案、预测、审批产品）归机会点的 `members`；自己有身份、被多个对象引用的（客户、产品）独立成对象。一张表只归一个对象。
-3. **认指向**：指着它的列（候选按 加工里已关联 > 血缘同源 > 同名 排）哪些真的装的是它的标识，写进它的 `pointers`，各带角色名（默认取列的中文名）。同名不同义的（机会点的 manager_id 和客户的 manager_id）不要硬凑。
+3. **认指向**：指着它的列（候选按 加工里已关联 > 血缘同源 > 同名 排）哪些真的装的是它的标识，写进它的 `pointers`，各带角色名（默认取列的中文名）、
+   `to` 写对到对象的哪一列（有主表就是主表里那一列；没有主表写逻辑列名）。同名不同义的（机会点的 manager_id 和客户的 manager_id）不要硬凑。
 4. **后起名**：对象名用业务叫法，定义、状态、分类照各表说明书里的事实写。没有主表的对象照样建（`source` 写 null）。
 5. **一块一块放进网**：把 `model_skeleton.json` 里那一块复制出来改（或照 `inspect --object` 打出的预填块改），存成块.json：
 
@@ -76,6 +79,7 @@ python {skill_dir}/run.py --object-dir {网目录} --stage schema               
    ```
 
    动作、问题、说明另写一块 `{"actions": […], "issues": […], "notes": […]}`，同样 put。**对象与动作用名字互相引用，不设编号。**
+   删一块：`--stage drop --object 名`（或 `--action 名`），删完自动 check；删掉的语句编号不给别的用。
 
 每条信息写上依据 `evidence` 和确认程度 `confirmation`：`static`（从各表说明书的事实得出）或 `data`（数据验证过，evidence 里写检查编号，如 O003）。
 
@@ -86,14 +90,16 @@ python {skill_dir}/run.py --object-dir {网目录} --stage render     # 出 obje
 
 ### 第 2 步：查数据（必做）
 
-1. **指向检查**（工具起草）：`check` 之后 `_internal/object/profile/` 下每个有主表、有指向的对象一个文件，每组指向一行（行数 / 非空值 / 去重 / 能在主表找到 / 匹配率）。
-   用 **dbkit** 逐个执行，`<数据日期>` 换成实际值，**结果选 JSON 输出、原样存成** `profile/results/编号.json`，记下：
+1. **指向检查**（工具起草）：`check` 之后 `_internal/object/profile/` 下每个有主表、有指向的对象一个文件，每组指向一行（行数 / 非空值 / 去重 / 能在主表找到 / 匹配率），
+   按 `列 = 主表的 to 列` 关联；没有主表、有两组以上指向的对象一个文件做弱验证（两两对照：共同的取值数、命中率）。必带条件里的 `<数据日期>` 已经换好
+   （各表最新分区；要指定就 `--stage check --date YYYY-MM-DD`），两侧类型不同的按文本比。用 **dbkit** 逐个执行，**结果选 JSON 输出、原样存成** `profile/results/编号.json`，记下：
 
    ```bash
    python {skill_dir}/run.py --object-dir {网目录} --stage log-profile --result-file _internal/object/profile/results
    ```
 
-   默认主张是全部匹配。想表达"基本能匹配、有少数例外"，重记那一条并带阈值：`--result-file …/S001.json --claim "all(match_rate >= 0.99)"`。
+   默认主张是全部匹配（每个值都在主表里）。想表达"基本能匹配、有少数例外"，重记那一条并带阈值：`--result-file …/S001.json --claim "all(match_rate >= 0.99)"`
+   ——阈值内算**通过**，不是告警；真有问题（这组键不能用于取数）才标 `reliable: false` 并写 `issue`，那才是含告警。
 2. **自己的疑问**：画像答不了的问题（反向基数、冗余副本一不一致、回写全不全），写 SQL，结果 JSON 存成 `r1.json`。**先试算再落账**：
 
    ```bash
@@ -115,11 +121,11 @@ python {skill_dir}/run.py --object-dir {网目录} --stage render     # 出 obje
   "objects": [
     {"name": "机会点", "definition": "一个可能成交的销售机会……", "source": "DWB_OPP_INFO_D", "key": {"name": "机会点编号", "column": "opp_id"},
      "grain": "每个机会点一行", "members": [{"asset": "DWB_OPP_INFO_D", "role": "主表"}, {"asset": "DWB_OPP_PLAN_D", "role": "方案明细"}],
-     "pointers": [{"asset": "DWB_OPP_PLAN_D", "column": "opp_id", "role": "所属机会点", "reliable": true, "evidence": ["方案表的加工里关联过…"]}],
+     "pointers": [{"asset": "DWB_OPP_PLAN_D", "column": "opp_id", "to": "opp_id", "role": "所属机会点", "reliable": true, "evidence": ["方案表的加工里关联过…"]}],
      "state": [], "classifications": [], "evidence": ["…"], "confirmation": "static"},
     {"name": "客户", "source": "DIM_CUSTOMER", "key": {"column": "cust_id"}, "members": [{"asset": "DIM_CUSTOMER", "role": "主表"}],
      "pointers": [{"asset": "DWB_OPP_INFO_D", "column": "cust_id", "role": "所属客户"}, {"asset": "DWB_OPP_PLAN_D", "column": "cust_id", "role": "建方案时的客户"}]},
-    {"name": "产品", "source": null, "key": {"column": "prod_code"}, "members": [], "pointers": [{"asset": "DWB_OPP_INFO_D", "column": "prod_code", "role": "针对的产品"}]}
+    {"name": "产品", "source": null, "key": {"column": "prod_code"}, "members": [], "pointers": [{"asset": "DWB_OPP_INFO_D", "column": "prod_code", "to": "prod_code", "role": "针对的产品"}]}
   ],
   "actions": [{"name": "审批通过并转化", "acts_on": "机会点", "effect": "创建对象，并把机会点指向来源审批单",
                "recorded_in": [{"asset": "DWB_OPP_APPROVAL_D", "columns": ["approve_date", "opp_id"]}], "basis": "事件记录", "evidence": ["…"]}],
@@ -131,6 +137,7 @@ python {skill_dir}/run.py --object-dir {网目录} --stage render     # 出 obje
 
 - **每张表都有归属，且依据是校验过的**：每张表恰好归进一个对象的 `members`；每张表的资产说明书都已验证；表名、列名、对象名、动作名都要真存在，对象名不能重，一列只能指向一个对象，主表的键要在主表的粒度键里。
 - **查没查数据要如实**：对象升到「已验证」要求主表的说明书已验证、指进来的每个指向都有一笔有结论的指向检查（全部匹配、阈值内、或标了失效并写了原因）；写了 `data` 的其它信息要引用一笔有结论的检查。
+  没有主表的对象不做这道门槛：它们是虚节点，弱验证（多列指向互相对照）跑不跑都不拦。
 
 其余都只是**提醒**，写在说明书抬头，不影响出稿：成员表没直接连到主表、关系列还没归指向、角色名没写、没写依据、没写基数。
 

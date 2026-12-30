@@ -183,6 +183,19 @@
   svg.diagram .grain { font-size:11.5px; fill:var(--ink-2); }
   svg.diagram .tbl { cursor:pointer; }
   svg.diagram .ln.orphan { fill:none; stroke:#c5cdd8; stroke-width:1.3; stroke-dasharray:2 4; }
+  /* 全网（画布） */
+  .nw-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin:0 0 8px; }
+  .nw-q { flex:1 1 220px; min-width:180px; max-width:360px; padding:5px 10px; border:1px solid var(--line-2); border-radius:7px; font:13px inherit; color:var(--ink); background:#fff; }
+  .nw-q:focus { outline:none; border-color:var(--navy); box-shadow:0 0 0 3px var(--navy-soft); }
+  .nw-btns { display:inline-flex; gap:12px; font-size:12.5px; }
+  .nw-wrap { position:relative; height:max(480px, calc(100vh - 410px)); border:1px solid var(--line); border-radius:8px; background:#fbfcfe; overflow:hidden; }
+  canvas.nw { display:block; width:100%; height:100%; cursor:grab; }
+  .nw-hint { position:absolute; left:12px; bottom:10px; font-size:11.5px; color:var(--mute); background:rgba(255,255,255,.86); border-radius:6px; padding:2px 8px; pointer-events:none; }
+  .nw-chip { cursor:pointer; padding:2px 9px; border:1px solid var(--line-2); border-radius:999px; background:#fff; }
+  .nw-chip:hover { border-color:var(--navy); color:var(--navy); }
+  .nw-chip.on { background:var(--navy-soft); border-color:var(--navy); color:var(--navy); font-weight:600; }
+  .nw-chip.off { opacity:.45; text-decoration:line-through; }
+  .nw-fallback { font-size:13px; line-height:1.9; color:var(--ink-2); }
   /* 线路图 */
   .rail-note { font-size:12.5px; color:var(--ink-2); margin:0 0 10px; }
   /* 悬停提示 */
@@ -203,7 +216,7 @@
       <div class="sub">底层 object_model.json，本页只是视图</div>
     </div>
     <nav class="nav" id="nav"></nav>
-    <div class="side-foot">节点是表，按对象成组；连线只到主表。<br>悬停一张表：能和它直连的表亮起来。<br>点表名看列，点连线看依据。</div>
+    <div class="side-foot">节点是表，箭头是指向；同色是同一个对象。<br>悬停一张表：能和它直连的表亮起来。<br>点表名看列，点连线看依据。</div>
   </aside>
   <main class="main">
     <header class="head" id="head"></header>
@@ -251,7 +264,7 @@ const itemsOf = (o) => objs(o.properties).filter((g) => 'items' in g || 'group' 
 const BASIS = {'事件记录': 't-green', '状态快照': 't-amber', '数据推断': 't-violet'};
 const BASIS_WHY = {'事件记录': '有专门的事件记录', '状态快照': '只保留当前状态，无历史流水', '数据推断': '无直接记录，由数据不一致推断'};
 const OBJ_STATUS = {verified: ['已验证', 't-green'], draft: ['草稿', 't-amber'], dangling: ['未接入主表', 't-gray']};
-const PV = {data: ['验证通过', 't-green'], data_warn: ['含告警', 't-amber'], refuted: ['未通过', 't-red'], unchecked: ['未验证', 't-gray'], static: ['未做数据验证', 't-gray']};
+const PV = {data: ['验证通过', 't-green'], data_ok: ['通过（阈值内）', 't-green'], data_warn: ['含告警', 't-amber'], refuted: ['未通过', 't-red'], unchecked: ['未验证', 't-gray'], weak: ['弱验证', 't-teal'], weak_warn: ['弱验证没过', 't-amber'], static: ['未做数据验证', 't-gray']};
 const LINEAGE = {pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'};
 const ROLE = {identity: '标识', descriptive: '描述', measure: '度量', category: '分类', technical: '技术', flag: '标志', time: '时间', reference: '引用',
               relation: '关系', dimension: '维度', label: '标签', attribute: '属性', audit: '审计'};
@@ -474,99 +487,297 @@ function markChips(node, width) {
   return out;
 }
 
-// ── 全网：节点是表，按对象成组；连线只到主表 ──
-let NW = null;
-function buildNetwork() {
-  const groups = OBJS.map((o) => ({object: o.name, home: o.source || '', tables: NODES.filter((n) => n.object === o.name)}));
-  const loose = NODES.filter((n) => !n.object || !objByName(n.object));
-  if (loose.length) groups.push({object: '', home: '', tables: loose});
-  const ROW = 48, GW = 252, GX = 64, GY = 28, HEAD = 46;
-  const maxW = Math.max(900, (($('p-network').clientWidth || 1200)) - 40);
-  let x = 16, y = 16, rowH = 0, W = 0;
-  groups.forEach((g) => {                        // 分组排成几行：按容器宽度换行；每组是一列（对象名 + 成员表）
-    g.h = HEAD + Math.max(1, g.tables.length) * ROW + 10; g.w = GW;
-    if (x + g.w > maxW && x > 16) { x = 16; y += rowH + GY; rowH = 0; }
-    g.x = x; g.y = y; x += g.w + GX; rowH = Math.max(rowH, g.h); W = Math.max(W, x - GX + 16);
+// ── 全网：一张真正的网——节点是表（没主表的对象是虚节点），箭头是指向；力导向布局按对象成簇，缩放分级标注 ──
+let NV = null;                                                   // 全网页的状态：节点、连线、布局、视口
+const NW_FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+const nwRaf = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : setTimeout(f, 16));
+const mulberry32 = (a) => () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const hexA = (hex, a) => { const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
+function buildNetwork(reseed) {
+  const nodes = [], byId = {};
+  const add = (n) => { if (n.id && !byId[n.id]) { byId[n.id] = n; nodes.push(n); } };
+  NODES.forEach((n) => add({id: n.asset, kind: 'table', asset: n.asset, object: n.object || '', home: arr(n.home_of), degree: 0, x: 0, y: 0, r: 6}));
+  objs(M.virtual_nodes).forEach((v) => add({id: String(v.id || ''), kind: 'virtual', object: String(v.object || ''), home: [], degree: 0, x: 0, y: 0, r: 16}));
+  const links = [];
+  const push = (l) => {
+    if (!l || !l.from || !l.to) return;
+    const a = byId[l.from], b = byId[l.to] || byId['obj:' + l.object];
+    if (!a || !b || a === b) return;
+    links.push({...l, target: b.id, a, b, verification: l.verification || 'unchecked', bow: 0}); a.degree += 1; b.degree += 1;
+  };
+  if (arr(M.links).length) arr(M.links).forEach(push);              // 工具推好的每条连线（表 → 主表，或表 → 虚节点）
+  else NODES.forEach((n) => objs(n.pointers_out).forEach((p) => {   // 老版本 JSON：从节点的指向现推
+    const o = objByName(p.object);
+    push({from: n.asset, to: o && o.source ? o.source : 'obj:' + p.object, object: p.object, column: p.column, to_column: p.to, role: p.role, verification: p.verification, kind: o && o.source ? 'home' : 'virtual'});
+  }));
+  nodes.sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));      // 顺序稳定：同一份数据每次画得一样
+  nodes.forEach((n, i) => { n.i = i; n.r = (n.kind === 'virtual' ? 15 : 5) + Math.min(11, 2.4 * Math.sqrt(n.degree)); });
+  const pairKey = {};                                                 // 同两张表之间的几条连线扇开，不叠在一起
+  links.forEach((l) => { const k = [l.a.id, l.target].sort().join('|'); pairKey[k] = (pairKey[k] || 0) + 1; });
+  links.forEach((l) => { const k = [l.a.id, l.target].sort().join('|'), n = pairKey[k]; pairKey[k] = n + 1; l.bow = l.kind === 'virtual' ? 0 : ((n % 2) ? 1 : -1) * 22 * Math.ceil(n / 2); });
+  const seed = ((nodes.map((n) => n.id).join('|').length * 2654435761) ^ nodes.length) >>> 0;
+  const rnd = mulberry32((seed + (reseed || 0) * 7919) || 1), objects = OBJS.map((o) => o.name), ang = {};
+  objects.forEach((o, i) => { ang[o] = (i / Math.max(1, objects.length)) * Math.PI * 2; });
+  const R = 68 * Math.sqrt(nodes.length);
+  nodes.forEach((n) => {                                              // 初始位置：对象按顺序摊在圆周上，成员在它那个角度附近撒开
+    const spread = (2 * Math.PI) / Math.max(1, objects.length);
+    const a = ang[n.object] == null ? rnd() * Math.PI * 2 : ang[n.object] + (rnd() - 0.5) * spread * 0.9;
+    const r = n.kind === 'virtual' ? R * 0.5 : n.home.length ? R * (0.95 + rnd() * 0.1) : R * (0.7 + rnd() * 0.5);
+    n.x = Math.cos(a) * r * (n.kind === 'virtual' ? 1 : 1.6); n.y = Math.sin(a) * r * 0.8; n.ax = n.x; n.ay = n.y;   // 椭圆：画布比高宽，横着摊开
   });
-  const H = y + rowH + 16;
-  groups.forEach((g) => {
-    g.tables.sort((a, b) => (b.asset === g.home ? 1 : 0) - (a.asset === g.home ? 1 : 0));
-    g.tables.forEach((n, i) => { n._x = g.x + 8; n._y = g.y + HEAD + i * ROW + 4; n._w = g.w - 16; n._h = ROW - 8; });
-  });
-  const byAsset = {}; NODES.forEach((n) => { byAsset[n.asset] = n; });
-  NW = {groups, W, H, HEAD, byAsset, edges: EDGES.map((e) => ({e, a: byAsset[e.from], b: byAsset[e.to]})).filter((x) => x.a && x.b)};
+  const n = nodes.length, L = n <= 12 ? 150 : n <= 60 ? 125 : n <= 150 ? 112 : 96;
+  NV = {nodes, byId, links, linkLen: L, temp: L / 2, tick: 0, total: 420, scale: 1, cx: 0, cy: 0, w: 800, h: 600,
+        hover: null, hoverLink: null, sel: null, focus: new Set(), hidden: new Set(), query: '', labels: 'auto', running: false, ready: false, canvas: null, ctx: null, reseed: reseed || 0, boxes: {}};
 }
-function networkInfo(key) {
-  const none = {near: new Set()};
-  if (!NW || !key) return none;
-  if (key.startsWith('t:')) {
-    const n = nodeBy(key.slice(2)); if (!n) return none;
-    const near = new Set([key]);
-    objs(n.pointers_out).forEach((p) => { near.add('e:' + n.asset + '→' + p.object); arr(dict(n.direct)[p.object]).forEach((a) => near.add('t:' + a));
-      const o = objByName(p.object); if (o && o.source) near.add('t:' + o.source); near.add('g:' + p.object); });
-    objs(n.pointers_in).forEach((p) => { near.add('e:' + p.asset + '→' + ((n.home_of || [])[0] || n.object)); near.add('t:' + p.asset); });
-    arr(n.home_of).forEach((o) => near.add('g:' + o)); near.add('g:' + n.object);
-    const direct = Object.entries(dict(n.direct)).map(([o, list]) => `<div><b>${esc(o)}</b>　${arr(list).length ? arr(list).map((a) => `<span class="k">${esc(a)}</span>`).join('、') : '<span class="mute">网里只有它自己</span>'}</div>`).join('');
-    return {near, tip: `<div class="tip-h"><b class="k">${esc(n.asset)}</b>${n.role ? badge(n.role, 't-gray') : ''}${arr(n.home_of).length ? badge('主表', 't-navy') : ''}</div>
-      <div>${esc(n.one_sentence || '')}</div><div class="tip-s">可直接连接（指向同一个对象，不必经过主表）</div>${direct || '<div>没有</div>'}
-      <div class="tip-f">点表名看这张表；点对象名看这一圈</div>`};
-  }
-  if (key.startsWith('e:')) {
-    const [a, o] = key.slice(2).split('→'), e = EDGES.find((x) => x.from === a && x.object === o);
-    if (!e) return none;
-    const ks = objs(e.keys).map((k) => `<div><span class="k">${esc(k.column)}</span> <span class="mute">${esc(k.role_shown || k.role)}</span> ${pBadge(k.verification)}</div>`).join('');
-    return {near: new Set([key, 't:' + e.from, 't:' + e.to]), tip: `<div class="tip-h"><b class="k">${esc(e.from)}</b> 指向 <b>${esc(o)}</b></div><div class="tip-s">这条边里的键</div>${ks}
-      <div class="tip-f">点击看依据与能直连谁</div>`};
-  }
-  const g = NW.groups.find((x) => x.object === key.slice(2)); if (!g) return none;
-  const o = objByName(g.object), near = new Set([key]);
-  g.tables.forEach((n) => near.add('t:' + n.asset));
-  return {near, tip: `<div class="tip-h"><b>${esc(g.object || '未归属')}</b>${o ? badge(objStatus(o)[0], objStatus(o)[1]) : ''}</div>
-    <div>${esc((o || {}).definition || '')}</div><div class="tip-s">成员表 ${g.tables.length} 张${g.home ? ' · 主表 ' + esc(g.home) : ''}</div><div class="tip-f">点对象名看这一圈</div>`};
+function nwPairs(fn) {                                               // 每对节点走一遍：节点少就两两走，多了只在邻近的格子里走
+  const {nodes, linkLen} = NV, n = nodes.length;
+  if (n <= 320) { for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) fn(nodes[i], nodes[j]); return; }
+  const cell = linkLen, grid = {};
+  nodes.forEach((a) => { const k = Math.floor(a.x / cell) + ',' + Math.floor(a.y / cell); (grid[k] = grid[k] || []).push(a); });
+  nodes.forEach((a) => { const cx = Math.floor(a.x / cell), cy = Math.floor(a.y / cell);
+    for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) (grid[gx + ',' + gy] || []).forEach((b) => { if (b.i > a.i) fn(a, b); }); });
 }
-function drawNetworkSvg() {
-  const {groups, edges, W, H} = NW, parts = [];
-  edges.forEach(({e, a, b}) => {                   // 连线：从指向方的表到主表（颜色跟着被指向的对象走）
-    const C = colorOf(e.object), v = e.verification || 'unchecked';
-    const same = a._x === b._x && a._y > b._y, left = same || a._x + a._w / 2 < b._x + b._w / 2;
-    const ax = same ? a._x : left ? a._x + a._w : a._x, bx = same ? b._x : left ? b._x : b._x + b._w;
-    const ay = a._y + a._h / 2, by = b._y + b._h / 2, k = same ? 26 : Math.min(120, Math.abs(bx - ax) * 0.5 + 24);
-    const d = same ? `M${ax},${ay} C${ax - k},${ay} ${bx - k},${by} ${bx},${by}` : `M${ax},${ay} C${ax + (left ? k : -k)},${ay} ${bx + (left ? -k : k)},${by} ${bx},${by}`;
-    parts.push(`<g class="edge" data-edge="${esc(a.asset)}→${esc(e.object)}"><path class="hit" d="${d}"/><path class="ln" d="${d}" stroke="${C}"${v === 'data' ? '' : ' stroke-dasharray="6 4"'}/></g>`);
+function nwStep() {                                                  // 一步力导向：节点两两排斥、连线像弹簧、同对象互相靠拢、整体向心；温度逐步降下来
+  const {nodes, links, linkLen: L} = NV, n = nodes.length, fx = new Array(n).fill(0), fy = new Array(n).fill(0), k2 = L * L;
+  nwPairs((a, b) => { let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy;
+    if (d2 < 0.01) { dx = (a.i - b.i) * 0.37 + 0.11; dy = 0.17; d2 = dx * dx + dy * dy; }
+    const f = k2 / d2; fx[a.i] += dx * f; fy[a.i] += dy * f; fx[b.i] -= dx * f; fy[b.i] -= dy * f; });
+  links.forEach((l) => { const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, d = Math.max(1, Math.hypot(dx, dy)), f = d / L;
+    fx[l.a.i] += dx * f; fy[l.a.i] += dy * f; fx[l.b.i] -= dx * f; fy[l.b.i] -= dy * f; });
+  const sx = {}, sy = {}, cnt = {};
+  nodes.forEach((a) => { sx[a.object] = (sx[a.object] || 0) + a.x; sy[a.object] = (sy[a.object] || 0) + a.y; cnt[a.object] = (cnt[a.object] || 0) + 1; });
+  nodes.forEach((a) => { const c = cnt[a.object] || 1, g = a.kind === 'virtual' ? 0 : 0.9;   // 同对象的表互相靠拢
+    fx[a.i] += ((sx[a.object] || 0) / c - a.x) * g; fy[a.i] += ((sy[a.object] || 0) / c - a.y) * g;
+    const k = a.kind === 'virtual' ? 0.9 : a.home.length ? 0.14 : 0.07;                         // 锚在各自的角度上：对象各占一隅
+    fx[a.i] += (a.ax - a.x) * k; fy[a.i] += (a.ay - a.y) * k;
+    fx[a.i] -= a.x * 0.03; fy[a.i] -= a.y * 0.03; });
+  nodes.forEach((a) => { const m = Math.hypot(fx[a.i], fy[a.i]) || 1, d = Math.min(m, NV.temp) / m; a.x += fx[a.i] * d; a.y += fy[a.i] * d; });
+  nwPairs((a, b) => { const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01, min = a.r + b.r + 14;
+    if (d < min) { const p = (min - d) / d / 2; a.x -= dx * p; a.y -= dy * p; b.x += dx * p; b.y += dy * p; } });   // 不叠在一起
+}
+function nwRun() {
+  NV.running = true; NV.ready = false;
+  const step = () => {
+    if (!NV) return;
+    try {
+      const t0 = Date.now();
+      while (NV.tick < NV.total && Date.now() - t0 < 14) { nwStep(); NV.tick += 1; NV.temp *= 0.972; }
+      if (NV.tick < NV.total) { nwFit(); nwDraw(); nwRaf(step); }
+      else { NV.running = false; NV.ready = true; nwFit(); nwDraw(); nwStat(); }
+    } catch (e) { NV.running = false; const h = $('nw-hint'); if (h) h.textContent = '全网图没能画出来：' + String((e && e.message) || e); }
+  };
+  nwRaf(step);
+}
+function nwProject(n) { return [NV.w / 2 + (n.x - NV.cx) * NV.scale, NV.h / 2 + (n.y - NV.cy) * NV.scale]; }
+function nwLinkShown(l) {
+  const v = l.verification;
+  if (NV.hidden.has('unchecked') && (v === 'unchecked' || v === 'static')) return false;
+  if (NV.hidden.has('warn') && (v === 'data_warn' || v === 'refuted' || v === 'weak_warn')) return false;
+  if (NV.hidden.has('weak') && (v === 'weak' || v === 'weak_warn')) return false;
+  return true;
+}
+function nwVisible(n) {
+  if (!NV.focus.size) return true;
+  if (NV.focus.has(n.object)) return true;
+  return NV.links.some((l) => (l.a === n && NV.focus.has(l.b.object)) || (l.b === n && NV.focus.has(l.a.object)));
+}
+function nwFit() {
+  const vs = NV.nodes.filter(nwVisible); if (!vs.length) return;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  vs.forEach((n) => { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); });
+  NV.cx = (x0 + x1) / 2; NV.cy = (y0 + y1) / 2;
+  NV.scale = Math.max(0.12, Math.min(1.5, Math.min(NV.w / (x1 - x0 + 120), NV.h / (y1 - y0 + 120))));
+}
+function nwZoomTo(n) { NV.cx = n.x; NV.cy = n.y; NV.scale = Math.max(NV.scale, 1.4); NV.userView = true; }
+function nwNeighborhood() {
+  const nodes = new Set(), links = new Set();
+  if (NV.hoverLink) { const l = NV.hoverLink; nodes.add(l.a); nodes.add(l.b); links.add(l); }
+  if (NV.hover) { const h = NV.hover; nodes.add(h); NV.links.forEach((l) => { if (l.a === h || l.b === h) { links.add(l); nodes.add(l.a); nodes.add(l.b); } }); }
+  return {nodes, links};
+}
+function nwRound(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function nwHalo(ctx, text, x, y, color) { ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.lineJoin = 'round'; ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); }
+const NW_LINK_COLOR = {refuted: '#c0392b', data_warn: '#b45309', weak: '#0f766e', weak_warn: '#d97706', unchecked: '#9aa7b6', static: '#9aa7b6'};
+function nwLink(ctx, l, x1, y1, x2, y2, on) {
+  const v = l.verification, C = NW_LINK_COLOR[v] || colorOf(l.object);
+  const dash = (v === 'unchecked' || v === 'static') ? [6, 5] : (v === 'weak' || v === 'weak_warn') ? [2, 5] : (v === 'data_warn' || v === 'refuted') ? [9, 4] : [];
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy) || 1;
+  const cx = mx - dy / d * l.bow * NV.scale, cy = my + dx / d * l.bow * NV.scale;
+  const trim = (px, py, qx, qy, r) => { const dd = Math.hypot(qx - px, qy - py) || 1; return [px + (qx - px) / dd * r, py + (qy - py) / dd * r]; };
+  const [sx, sy] = trim(x1, y1, cx, cy, l.a.r + 2), [ex, ey] = trim(x2, y2, cx, cy, l.b.r + 5);
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, ex, ey);
+  ctx.setLineDash(dash); ctx.lineWidth = NV.hoverLink === l ? 2.8 : 1.6; ctx.strokeStyle = C; ctx.stroke(); ctx.setLineDash([]);
+  const ax = ex - cx, ay = ey - cy, ad = Math.hypot(ax, ay) || 1, ux = ax / ad, uy = ay / ad;
+  ctx.beginPath(); ctx.moveTo(ex + ux * 1.5, ey + uy * 1.5); ctx.lineTo(ex - ux * 9 - uy * 4.5, ey - uy * 9 + ux * 4.5); ctx.lineTo(ex - ux * 9 + uy * 4.5, ey - uy * 9 - ux * 4.5); ctx.closePath();
+  ctx.fillStyle = C; ctx.fill();
+  return [cx, cy];
+}
+function nwNode(ctx, n, x, y, on) {
+  const C = colorOf(n.object), s = NV.scale, lit = NV.hover === n || NV.sel === n, hit = NV.query && (String(n.asset || n.object || '').toLowerCase().includes(NV.query));
+  ctx.font = `12px ${NW_FONT}`; ctx.textAlign = 'center';
+  if (n.kind === 'virtual') {                                        // 没有主表的对象：虚线圆角框
+    ctx.font = `700 13px ${NW_FONT}`;
+    const w = Math.max(n.r * 2.2, ctx.measureText(n.object).width + 20), h = n.r * 1.6; n.w = w;
+    ctx.setLineDash([5, 4]); ctx.lineWidth = lit ? 2.2 : 1.5; ctx.strokeStyle = C; ctx.fillStyle = 'rgba(255,255,255,.95)';
+    nwRound(ctx, x - w / 2, y - h / 2, w, h, 8); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    ctx.textBaseline = 'middle'; nwHalo(ctx, n.object, x, y, C); nwLabelBox(x, y, w + 6, h + 6);
+    if (hit) { ctx.beginPath(); ctx.arc(x, y, w / 2 + 6, 0, Math.PI * 2); ctx.strokeStyle = '#1a7f4b'; ctx.lineWidth = 2; ctx.stroke(); }
+    return;
+  }
+  const home = n.home.length > 0;
+  ctx.beginPath(); ctx.arc(x, y, n.r, 0, Math.PI * 2); ctx.fillStyle = home ? C : hexA(C, 0.45); ctx.fill();
+  ctx.lineWidth = home ? 0 : 1.6; ctx.strokeStyle = C; ctx.stroke();
+  if (home) { ctx.beginPath(); ctx.arc(x, y, n.r + 3, 0, Math.PI * 2); ctx.lineWidth = 1.2; ctx.strokeStyle = hexA(C, 0.55); ctx.stroke(); }
+  if (lit) { ctx.beginPath(); ctx.arc(x, y, n.r + 6, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = '#1f3a5f'; ctx.stroke(); }
+  if (hit) { ctx.beginPath(); ctx.arc(x, y, n.r + 10, 0, Math.PI * 2); ctx.lineWidth = 2; ctx.strokeStyle = '#1a7f4b'; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]); }
+  if (home && n.object) {                                             // 主表顶上写对象名：缩得再小也认得出哪一簇是哪个对象
+    ctx.font = `700 13px ${NW_FONT}`; ctx.textBaseline = 'bottom';
+    const w = ctx.measureText(n.object).width, ly = y - n.r - 6;
+    if (lit || NV.hover === n || nwLabelBox(x, ly - 7, w, 15)) nwHalo(ctx, n.object, x, ly, C);
+  }
+}
+function nwLabel(ctx, n, x, y, force) {
+  const home = n.home.length > 0, s = NV.scale, all = NV.labels === 'all', lit = NV.hover === n || NV.sel === n;
+  if (!(force || lit || all || NV.nodes.length <= 14 || (s >= 1.1) || (s >= 0.6 && home) || (s >= 0.8 && n.degree >= 5))) return;
+  ctx.font = `${home ? '600 ' : ''}12px ${NW_FONT}`; ctx.textBaseline = 'top';
+  const w = ctx.measureText(n.asset).width, ly = y + n.r + 5;
+  if (force || lit || nwLabelBox(x, ly + 7, w, 14)) nwHalo(ctx, n.asset, x, ly, '#17222f');
+}
+function nwLabelBox(x, y, w, h) {
+  const g = NV.boxes, cell = 24, x0 = Math.floor((x - w / 2) / cell), x1 = Math.floor((x + w / 2) / cell), y0 = Math.floor((y - h / 2) / cell), y1 = Math.floor((y + h / 2) / cell);
+  for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
+    const b = g[gx + ',' + gy]; if (!b) continue;
+    if (x - w / 2 < b[2] && x + w / 2 > b[0] && y - h / 2 < b[3] && y + h / 2 > b[1]) return false;
+  }
+  const box = [x - w / 2 - 2, y - h / 2 - 2, x + w / 2 + 2, y + h / 2 + 2];
+  for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) g[gx + ',' + gy] = box;
+  return true;
+}
+function nwDraw() {
+  const ctx = NV.ctx; if (!ctx) return;
+  NV.boxes = {};
+  const W = NV.w, H = NV.h, dpr = (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1;
+  if (NV.canvas.width !== Math.round(W * dpr) || NV.canvas.height !== Math.round(H * dpr)) { NV.canvas.width = Math.round(W * dpr); NV.canvas.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const lit = (NV.hover || NV.hoverLink) ? nwNeighborhood() : null, s = NV.scale;
+  NV.links.forEach((l) => { if (!nwVisible(l.a) || !nwVisible(l.b) || !nwLinkShown(l)) return;
+    const [x1, y1] = nwProject(l.a), [x2, y2] = nwProject(l.b), on = !lit || lit.links.has(l);
+    ctx.globalAlpha = on ? 1 : 0.07; nwLink(ctx, l, x1, y1, x2, y2, on); });
+  const order = NV.nodes.filter(nwVisible).sort((a, b) => (b.kind === 'virtual') - (a.kind === 'virtual') || arr(b.home).length - arr(a.home).length || b.degree - a.degree);
+  order.forEach((n) => { const [x, y] = nwProject(n); ctx.globalAlpha = !lit || lit.nodes.has(n) ? 1 : 0.16; nwNode(ctx, n, x, y, true); if (n.kind === 'table') nwLabel(ctx, n, x, y, false); });
+  if (NV.hover && s >= 0.5) {                                        // 悬停一张表：它的连线上写上「哪列 → 哪列」
+    ctx.font = `11px ${NW_FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+    NV.links.forEach((l) => { if (l.a !== NV.hover && l.b !== NV.hover) return;
+      const [x1, y1] = nwProject(l.a), [x2, y2] = nwProject(l.b), dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy) || 1;
+      const mx = (x1 + x2) / 2 - dy / d * l.bow * s * 0.75, my = (y1 + y2) / 2 + dx / d * l.bow * s * 0.75, t = `${l.column} → ${l.to_column || l.object}`;
+      nwHalo(ctx, t, mx, my, '#17222f'); });
+  }
+  ctx.globalAlpha = 1;
+}
+function nwPick(mx, my) {
+  let best = null, bd = 6;
+  NV.nodes.forEach((n) => { if (!nwVisible(n)) return; const [x, y] = nwProject(n); const d = Math.hypot(mx - x, my - y) - (n.kind === 'virtual' ? n.r * 1.6 : n.r); if (d < bd) { bd = d; best = n; } });
+  if (best) return {node: best};
+  let bl = null; bd = 7;
+  NV.links.forEach((l) => { if (!nwVisible(l.a) || !nwVisible(l.b)) return;
+    const [x1, y1] = nwProject(l.a), [x2, y2] = nwProject(l.b), mx2 = (x1 + x2) / 2, my2 = (y1 + y2) / 2, dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy) || 1;
+    const cx = mx2 - dy / d * l.bow * NV.scale, cy = my2 + dx / d * l.bow * NV.scale;
+    for (let t = 0.1; t < 0.95; t += 0.05) { const u = 1 - t, px = u * u * x1 + 2 * u * t * cx + t * t * x2, py = u * u * y1 + 2 * u * t * cy + t * t * y2, dd = Math.hypot(mx - px, my - py);
+      if (dd < bd) { bd = dd; bl = l; } } });
+  return bl ? {link: bl} : {};
+}
+function nwTip() {
+  if (NV.hoverLink) {
+    const l = NV.hoverLink, o = objByName(l.object), v = PV[l.verification] || PV.unchecked;
+    return `<div class="tip-h"><b class="k">${esc(l.from)}</b>.<b class="k">${esc(l.column)}</b> → ${esc(l.object)}${esc(l.to_column ? '.' + l.to_column : '')}</div>
+      <div>${esc(l.role || '')}${badge(v[0], v[1])}${l.kind === 'virtual' ? badge('没有主表', 't-gray') : ''}</div>
+      <div class="tip-s">${o && o.source ? '主表 ' + esc(o.source) : '没有主表的对象：指着它的列可以直接相连'}</div><div class="tip-f">点击看这条指向的依据</div>`;
+  }
+  const n = NV.hover; if (!n) return '';
+  if (n.kind === 'virtual') {
+    const o = objByName(n.object), v = objs(M.virtual_nodes).find((x) => x.object === n.object) || {};
+    return `<div class="tip-h"><b>${esc(n.object)}</b>${badge('没有主表', 't-gray')}${o ? badge(objStatus(o)[0], objStatus(o)[1]) : ''}</div><div>${esc((o || {}).definition || '')}</div>
+      <div class="tip-s">被 ${arr(v.holders || (o && o.holders)).length} 张表指着：${esc(arr(v.holders || (o && o.holders)).join('、'))}</div>
+      <div class="tip-f">${v.weak ? '弱验证：' + v.weak + ' 组指向两两对得上' : '弱验证还没跑'}　点它看这一圈</div>`;
+  }
+  const direct = Object.entries(dict(n.direct)).map(([o, list]) => `<div><span class="dot" style="background:${colorOf(o)}"></span> <b>${esc(o)}</b>　${arr(list).length ? arr(list).map((a) => `<span class="k">${esc(a)}</span>`).join('、') : '<span class="mute">网里只有它自己</span>'}</div>`).join('');
+  return `<div class="tip-h"><b class="k">${esc(n.asset)}</b>${n.role ? badge(n.role, 't-gray') : ''}${n.home.length ? badge('主表', 't-navy') : ''}</div>
+    <div>${esc(n.one_sentence || '')}</div><div class="tip-s">可直接连接（指向同一个对象，不必经过主表）</div>${direct || '<div>没有</div>'}
+    <div class="tip-f">点它看这张表的列</div>`;
+}
+function nwStat() {
+  const el = $('nw-stat'); if (!el) return;
+  const vis = NV.nodes.filter(nwVisible).length, vs = NV.nodes.filter((n) => n.kind === 'table').length;
+  const ok = NV.links.filter((l) => l.verification === 'data' || l.verification === 'data_ok').length;
+  el.textContent = `显示 ${vs ? vis - NV.nodes.filter((n) => n.kind === 'virtual' && nwVisible(n)).length : 0} 张表 / 共 ${NODES.length} 张　连线 ${NV.links.length} 条，验证通过 ${ok} 条` + (NV.focus.size ? `　只看：${[...NV.focus].join('、')}` : '');
+}
+function nwLegend() {
+  const el = $('nw-legend'); if (!el) return;
+  el.innerHTML = OBJS.map((o) => `<span class="dl-item nw-chip${NV.focus.has(o.name) ? ' on' : ''}" data-obj="${esc(o.name)}" title="点它只看这一圈">${dotGlyph(colorOf(o.name), false)}${esc(o.name)}<span class="mute">${NODES.filter((n) => n.object === o.name).length}</span></span>`).join('')
+    + (NV.focus.size ? `<span class="dl-item nw-chip" data-obj="">全部</span>` : '')
+    + `<span class="dl-t">${lineGlyph(false, '#2457d6')} 通过</span>`
+    + [['unchecked', '未验证', '#9aa7b6'], ['warn', '含告警 / 没对上', '#b45309'], ['weak', '弱验证', '#0f766e']].map(([k, t, c]) => `<span class="dl-item nw-chip${NV.hidden.has(k) ? ' off' : ''}" data-kind="${k}" title="点它隐藏 / 显示这类连线">${lineGlyph(true, c)} ${t}</span>`).join('')
+    + `<span class="dl-t">实心 = 主表，浅色 = 成员表，虚线框 = 没有主表的对象</span>`;
+  el.querySelectorAll('.nw-chip').forEach((c) => { c.onclick = () => {
+    if (c.dataset.kind) { const k = c.dataset.kind; NV.hidden.has(k) ? NV.hidden.delete(k) : NV.hidden.add(k); nwLegend(); nwDraw(); return; }
+    const o = c.dataset.obj; NV.focus = o ? new Set([o]) : new Set(); NV.sel = null; nwFit(); nwLegend(); nwDraw(); nwStat(); }; });
+}
+function nwFallback() {
+  const el = $('nw-fallback'); if (!el) return;
+  el.innerHTML = OBJS.map((o) => `<div><span class="dot" style="background:${colorOf(o.name)}"></span> <b>${esc(o.name)}</b>（${o.source ? '主表 ' + esc(o.source) : '没有主表'}）：${NODES.filter((n) => n.object === o.name).map((n) => esc(n.asset)).join('、') || '—'}</div>`).join('')
+    + `<div class="small mute">连线的箭头指向被指向的对象的主表：${NV.links.map((l) => esc(l.from) + '.' + esc(l.column) + '→' + esc(l.object)).join('；')}</div>`;
+}
+function nwInit() {
+  const wrap = $('nw-wrap'), canvas = $('nw-canvas'); if (!wrap || !canvas) return;
+  const ctx = canvas.getContext ? canvas.getContext('2d') : null;
+  buildNetwork(0); nwFallback();
+  if (!ctx) return;                                                   // 不支持画布的环境（比如脚本里跑）：留上面的文字版
+  $('nw-fallback').style.display = 'none';
+  NV.canvas = canvas; NV.ctx = ctx; NV.w = wrap.clientWidth || 1000; NV.h = wrap.clientHeight || 560;
+  nwLegend(); nwStat();
+  let drag = null;
+  canvas.addEventListener('mousedown', (e) => { drag = {x: e.clientX, y: e.clientY, cx: NV.cx, cy: NV.cy, moved: false}; });
+  canvas.addEventListener('mousemove', (e) => {
+    if (drag && (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3)) {
+      drag.moved = true; NV.userView = true; NV.cx = drag.cx - (e.clientX - drag.x) / NV.scale; NV.cy = drag.cy - (e.clientY - drag.y) / NV.scale; hideTip(); nwDraw(); return;
+    }
+    const r = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : {left: 0, top: 0}, p = nwPick(e.clientX - r.left, e.clientY - r.top);
+    const h = p.node || null, l = p.link || null;
+    if (h !== NV.hover || l !== NV.hoverLink) { NV.hover = h; NV.hoverLink = l; nwDraw(); }
+    const html = nwTip(); if (html) showTip(html, e); else hideTip();
+    canvas.style.cursor = h || l ? 'pointer' : 'grab';
   });
-  groups.forEach((g, gi) => {
-    const o = objByName(g.object), C = colorOf(g.object);
-    parts.push(`<defs><clipPath id="gclip${gi}"><rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="10"/></clipPath></defs>
-      <g class="g" data-object="${esc(g.object)}"><rect class="gframe" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="10"/>
-      <rect x="${g.x}" y="${g.y}" width="${g.w}" height="34" fill="${C}" clip-path="url(#gclip${gi})"/>
-      <g class="ghead" data-object="${esc(g.object)}"><text class="gtitle" x="${g.x + 12}" y="${g.y + 22}">${esc(fit(g.object || '未归属', g.w - 120, 14))}</text>
-        <text class="gmeta" x="${g.x + g.w - 12}" y="${g.y + 22}" text-anchor="end">${esc(fit(o && o.source ? '主表 ' + o.source.replace(/^DWB_|^DIM_|^DWD_/i, '') : o ? '没有主表' : '', o && o.source ? 150 : 100, 11))}${o && !o.source && objStatus(o)[0] !== '已验证' ? ' · ' + objStatus(o)[0] : ''}</text></g></g>`);
-    g.tables.forEach((n) => {
-      const home = n.asset === g.home, C2 = colorOf(n.object), chips = markChips(n, n._w - 24);
-      parts.push(`<g class="tcard" data-asset="${esc(n.asset)}"><rect x="${n._x}" y="${n._y}" width="${n._w}" height="${n._h}" rx="7"/>
-        <circle cx="${n._x + 14}" cy="${n._y + 15}" r="5" fill="${home ? C2 : '#fff'}" stroke="${C2}" stroke-width="1.6"/>
-        <text class="tname" x="${n._x + 26}" y="${n._y + 19}">${esc(fit(n.asset, n._w - (n.role ? 90 : 40), 12, true))}</text>
-        ${n.role ? `<text class="trole" x="${n._x + n._w - 8}" y="${n._y + 19}" text-anchor="end">${esc(fit(n.role, 70, 11))}</text>` : ''}
-        ${chips.map((c, i) => `<g><circle cx="${n._x + 17 + chips.slice(0, i).reduce((s, x) => s + x.w + 6, 0)}" cy="${n._y + 35}" r="3.5" fill="${c.dead ? '#fff' : c.color}" stroke="${c.color}" stroke-width="1.3"/>
-          <text class="mark" x="${n._x + 24 + chips.slice(0, i).reduce((s, x) => s + x.w + 6, 0)}" y="${n._y + 39}">${esc(fit(c.t, c.w - 16, 10.5))}</text></g>`).join('')}
-        ${!chips.length ? `<text class="trole" x="${n._x + 26}" y="${n._y + 37}">${esc(fit(n.one_sentence || '', n._w - 36, 11))}</text>` : ''}
-      </g>`);
-    });
-    if (!g.tables.length) parts.push(`<text class="trole" x="${g.x + 14}" y="${g.y + NW.HEAD + 18}">${esc(fit(o ? '没有主表；被 ' + arr(o.holders).length + ' 张表指着：' + arr(o.holders).join('、') : '', g.w - 28, 11))}</text>`);
+  canvas.addEventListener('mouseleave', () => { NV.hover = null; NV.hoverLink = null; hideTip(); nwDraw(); });
+  canvas.addEventListener('mouseup', (e) => {
+    const was = drag; drag = null; if (!was || was.moved) return;
+    const r = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : {left: 0, top: 0}, p = nwPick(e.clientX - r.left, e.clientY - r.top);
+    if (p.link) { openPointerDrawer(p.link.object, p.link.from, p.link.column); return; }
+    if (p.node) { NV.sel = p.node; nwDraw(); if (p.node.kind === 'virtual') goTab('object', null, {object: p.node.object}); else openDrawer(p.node.asset); }
+    else { NV.sel = null; nwDraw(); }
   });
-  $('network').innerHTML = `<svg class="diagram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="min-width:${Math.min(W, 900)}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全网：表按对象成组">${parts.join('')}</svg>`;
+  canvas.addEventListener('wheel', (e) => { e.preventDefault(); const r = canvas.getBoundingClientRect(), f = Math.exp(-(e.deltaY || 0) * 0.0016), ns = Math.max(0.12, Math.min(4, NV.scale * f));
+    const mx = e.clientX - r.left, my = e.clientY - r.top, wx = NV.cx + (mx - NV.w / 2) / NV.scale, wy = NV.cy + (my - NV.h / 2) / NV.scale;
+    NV.scale = ns; NV.cx = wx - (mx - NV.w / 2) / ns; NV.cy = wy - (my - NV.h / 2) / ns; NV.userView = true; nwDraw(); }, {passive: false});
+  const q = $('nw-q'); if (q) q.addEventListener('input', () => { NV.query = (q.value || '').trim().toLowerCase(); nwDraw(); });
+  if (q) q.addEventListener('keydown', (e) => { if (e.key !== 'Enter') return; const hit = NV.nodes.find((n) => String(n.asset || n.object || '').toLowerCase().includes(NV.query) && nwVisible(n)); if (hit) { nwZoomTo(hit); NV.sel = hit; nwDraw(); } });
+  const relayout = $('nw-relayout'); if (relayout) relayout.onclick = () => { const f = NV.focus, hd = NV.hidden; buildNetwork((NV.reseed || 0) + 1); NV.focus = f; NV.hidden = hd; NV.canvas = canvas; NV.ctx = ctx; NV.w = wrap.clientWidth; NV.h = wrap.clientHeight; nwLegend(); nwRun(); };
+  const fit = $('nw-fit'); if (fit) fit.onclick = () => { NV.focus = new Set(); NV.sel = null; nwFit(); nwLegend(); nwDraw(); nwStat(); };
+  const labels = $('nw-labels'); if (labels) labels.onclick = () => { NV.labels = NV.labels === 'auto' ? 'all' : 'auto'; labels.textContent = NV.labels === 'auto' ? '标签：自动' : '标签：全部'; nwDraw(); };
+  const onResize = () => { NV.w = wrap.clientWidth; NV.h = wrap.clientHeight; if (NV.ready && !NV.userView) nwFit(); nwDraw(); };   // 用户缩放 / 平移过的，窗口变了也不替他重置视角
+  if (window.addEventListener) window.addEventListener('resize', onResize);
+  nwRun();
 }
 function renderNetworkPage() {
   if (!$('p-network')) return;
   if (!$('p-network').innerHTML) {
-    $('p-network').innerHTML = `<div class="card diagram-card"><h2>全网 <span class="hint">${NODES.length} 张表就是 ${NODES.length} 个节点，按对象成组；连线只到主表；表卡片底下的标记是它装的指向——标记相同（同色）的两张表可以直接相连</span></h2><div class="dlegend" id="network-legend"></div><div class="diagram-scroll"><div id="network"></div></div></div>`;
-    $('network-legend').innerHTML = `<div class="dlegend" style="margin:0">${OBJS.map((o) => `<span class="dl-item">${dotGlyph(colorOf(o.name), false)}${esc(o.name)}</span>`).join('')}
-      <span class="dl-item">${lineGlyph(false, '#2457d6')} 验证过的指向</span><span class="dl-item">${lineGlyph(true, '#2457d6')} 还没验证</span><span class="dl-item">${dotGlyph('#2457d6', false)} 主表</span><span class="dl-item">${dotGlyph('#2457d6', true)} 成员表</span>
-      <span class="dl-t">悬停一张表：能和它直连的表亮起来</span></div>`;
+    $('p-network').innerHTML = `<div class="card diagram-card"><h2>全网 <span class="hint">${NODES.length} 张表、${OBJS.length} 个对象。节点是表：实心是主表、浅色是成员表、虚线框是没有主表的对象（员工、组织这类）；箭头从指着别人的表指向被指的。滚轮缩放、拖底图平移；悬停一张表，能和它直连的亮起来；点节点看表，点连线看指向</span></h2>
+      <div class="nw-bar"><input class="nw-q" id="nw-q" type="search" placeholder="找一张表或对象，回车定位"><span class="nw-btns"><a id="nw-fit">回到全图</a><a id="nw-relayout">重新布局</a><a id="nw-labels">标签：自动</a></span><span class="small mute" id="nw-stat"></span></div>
+      <div class="dlegend" id="nw-legend"></div>
+      <div class="nw-wrap" id="nw-wrap"><canvas class="nw" id="nw-canvas"></canvas><div class="nw-hint">滚轮缩放 · 拖动平移 · 悬停看谁能直连 · 点节点看表</div></div>
+      <div class="nw-fallback" id="nw-fallback"></div></div>`;
   }
-  const host = $('network'); if (!host) return;
-  try { buildNetwork(); drawNetworkSvg(); bindGraph(host, networkInfo); }
-  catch (e) { host.innerHTML = `<div class="small mute">全网图没能画出来：${esc(String((e && e.message) || e))}。跑 <code>--stage check</code> 看提醒。</div>`; }
+  try { if (!NV || !NV.canvas) nwInit(); else { nwFit(); nwDraw(); } }
+  catch (e) { const h = $('nw-hint'); if (h) h.textContent = '全网图没能画出来：' + String((e && e.message) || e); }
 }
 
 // ── 对象子图：导图式，主表居中、左右两翼；按真实的边画（星型画星、链型画链） ──

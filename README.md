@@ -239,9 +239,11 @@ python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render      
 所以改成：**网是本体，对象是网上的圈**。
 
 - **节点是表，对象是一圈表 + 定义**。关系按数据画，对象按业务圈——圈画大画小不影响边。
-- **底料是"指向"：哪张表的哪一列装的是哪个对象的标识**（带角色名：所属机会点 / 审批人 / 客户经理）。模型只写这个；
+- **底料是"指向"：哪张表的哪一列装的是哪个对象的标识、对到对象的哪一列**（带角色名：所属机会点 / 审批人 / 客户经理；
+  绝大多数表在库里没有主键，这一列由模型按说明书和跨表事实定）。模型只写这个；
   边（只到主表）、直连（同一个对象的任意两组键可以直接 join，不必经过主表）、悬空（没有主表的对象）都是工具从指向推出来的。
-  一个身份好几列是一条边、几组键，边不会按列对膨胀。
+  一个身份好几列是一条边、几组键，边不会按列对膨胀。没有主表的对象（员工、组织这类没做过资产分析的维度）是虚节点，
+  有两组以上指向时做两两对照的弱验证。
 - **对象由模型划**：先找锚（粒度键去掉分区列后只剩一列的表是被指向的身份）、再归表（每张表问"它的行离开哪个身份就没意义"）、
   后起名。工具只给事实（老家、候选指向按 加工里已关联 > 血缘同源 > 同名 排），骨架只预填显而易见的。
 - **200+ 张表也是一个对象一批**：`--stage inspect --object 键列名` 看一页，改好一块 `--stage put --file 块.json` 合并进网；
@@ -263,12 +265,14 @@ python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render      
 
 - **只守两条底线**：每张表都有归属（恰好归进一个对象，名字引用能落地，每张表的说明书都已验证）；查没查数据要如实
   （对象升到「已验证」要求主表的说明书已验证、指进来的指向都验过）。其余只提醒，模型随时能出。
-- **人怎么看谁能直连谁**：直连不画成线，用"同属一个指向"表达——全网图上表卡片带指向标记、悬停一张表能直连的表亮起来；
+- **全网是一张真正的网**：画布上的力导向网络，节点是表、箭头是指向、同对象同色成簇，缩放分级标注，悬停高亮邻居，
+  点节点看表、点连线看指向，可搜索、可只看某一圈；直连不另画线，用"同属一个指向"表达——悬停一张表能直连的表亮起来；
   线路图把装了同一个对象的表串在一条线上（同线任意两站直达）；矩阵页同一列里有两张表就能直连；抽屉和说明书里也列着。
 
 ```
 python dws-object-ontology/run.py --object-dir output/机会点域                 # 认出下面的资产目录并登记 + 跨表事实 + 骨架
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage put --file 块.json   # 一块一块放：对象块（成员 + 指向）、动作与问题
+python dws-object-ontology/run.py --object-dir output/机会点域 --stage drop --object 名       # 删一块（自动 check）
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage check   # 缺口与提醒 + 按指向起草检查语句
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage log-profile --result-file _internal/object/profile/results
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage render   # 出 object_model.json / .html

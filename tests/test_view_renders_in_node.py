@@ -133,6 +133,8 @@ def test_object_view_still_shows_other_pages_when_one_page_fails(opp_built):
 
 def test_asset_manual_view_renders_every_page(opp_assets):
     name, (d, m, _r) = next(iter(opp_assets.items()))
-    out = _run(oam.render_html(oam.materialize(m, d)))
+    html = oam.render_html(oam.materialize(m, d))
+    out = _run(html)
     assert out["bad"] == [] and all(v > 20 for v in out["pages"].values()), out
-    assert len(out["pages"]) == 9 and "p-profile" in out["pages"]          # 概览 / 一行 / 取数 / 列目录 / 度量 / 加工事实 / 数据画像 / 验证 / 矛盾
+    assert 'class="crow"' in html and "全部展开" in html and "还没有解释的意外" in html       # 列目录的行可折叠；只显示没解释的意外
+    assert len(out["pages"]) == 8 and "p-profile" not in out["pages"]       # 概览 / 一行 / 取数 / 列目录 / 度量 / 加工事实 / 验证 / 矛盾（数据画像页签已并入）
