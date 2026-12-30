@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>对象语义模型</title>
+<title>对象语义模型（网）</title>
 <style>
   :root {
     --bg:#f4f6f9; --panel:#fff; --ink:#17222f; --ink-2:#425062; --mute:#7d8a9a; --line:#e4e9ef; --line-2:#cfd7e1;
@@ -33,7 +33,7 @@
   .side { position:sticky; top:0; align-self:start; height:100vh; background:var(--panel); border-right:1px solid var(--line);
     padding:22px 14px 16px; display:flex; flex-direction:column; }
   .eyebrow { font-size:11px; letter-spacing:.14em; color:var(--mute); }
-  .brand .name { font-size:20px; font-weight:700; color:var(--navy); line-height:1.3; margin-top:2px; }
+  .brand .name { font-size:19px; font-weight:700; color:var(--navy); line-height:1.3; margin-top:2px; }
   .brand .sub { font-size:12px; color:var(--mute); margin-top:2px; }
   .nav { display:flex; flex-direction:column; gap:2px; margin-top:22px; }
   .nav a { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:7px;
@@ -51,8 +51,8 @@
 
   /* 抬头 */
   .head { margin-bottom:18px; }
-  .head h1 { font-size:26px; margin:2px 0 8px; display:flex; align-items:center; gap:12px; }
-  .head .def { font-size:15px; color:var(--ink-2); max-width:920px; margin:0 0 10px; }
+  .head h1 { font-size:26px; margin:2px 0 8px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .head .def { font-size:14.5px; color:var(--ink-2); max-width:960px; margin:0 0 8px; }
   .meta { display:flex; flex-wrap:wrap; gap:4px 20px; font-size:12.5px; color:var(--mute); }
   .meta b { color:var(--ink); font-weight:600; }
 
@@ -75,9 +75,9 @@
   th { text-align:left; font-weight:600; font-size:12px; color:var(--mute); padding:7px 10px; border-bottom:1px solid var(--line-2); white-space:nowrap; }
   td { padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
   tr:last-child td { border-bottom:none; }
-  td.num { font-variant-numeric:tabular-nums; }
   tr.flash, .flash { animation:flash 1.6s ease-out; }
   @keyframes flash { 0% { background:#fff3c4; } 100% { background:transparent; } }
+  tr.grp td { background:#fafbfc; font-weight:600; color:var(--navy); padding:6px 10px; border-top:1px solid var(--line-2); border-bottom:1px solid var(--line); }
 
   .tag { display:inline-flex; align-items:center; font-size:12px; line-height:18px; padding:0 8px; border-radius:999px; border:1px solid; white-space:nowrap; font-weight:500; }
   .t-navy { color:var(--navy); background:var(--navy-soft); border-color:var(--navy-line); }
@@ -88,7 +88,7 @@
   .t-red { color:var(--red); background:var(--red-soft); border-color:var(--red-line); }
   .t-green { color:var(--green); background:var(--green-soft); border-color:var(--green-line); }
   .t-gray { color:var(--ink-2); background:var(--gray-soft); border-color:var(--gray-line); }
-  .al { color:var(--navy); font-weight:600; font-family:var(--mono); font-size:12.5px; }
+  .al { font-family:var(--mono); font-size:12.5px; font-weight:600; }
   .notes { margin:0; padding-left:18px; } .notes li { margin:4px 0; color:var(--ink-2); }
   .issue { padding:10px 0; border-bottom:1px solid var(--line); } .issue:last-child { border-bottom:none; padding-bottom:0; }
   .issue .h { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
@@ -97,24 +97,29 @@
   .kv > span { color:var(--mute); }
   .flow { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; }
   .flow .st { display:inline-block; background:var(--navy-soft); border:1px solid var(--navy-line); border-radius:6px; padding:1px 9px; font-size:13px; }
-  .flow .ar { color:var(--mute); font-size:12px; }
-  .flow .fork { color:var(--mute); padding:0 4px; }
-  .key { margin:4px 0; } .key .note { margin:2px 0 0 78px; }
+  .flow .ar { color:var(--mute); font-size:12px; } .flow .fork { color:var(--mute); padding:0 4px; }
   .ev { margin:0; padding-left:0; list-style:none; } .ev li { display:flex; gap:8px; align-items:flex-start; margin:4px 0; }
-  .ev .tag { flex:none; margin-top:2px; }
   .acts { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:14px; }
   .act { margin-bottom:0; } .act h3 { margin:0 0 8px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:15px; }
   .act .row { margin:5px 0; } .act .row > span:first-child { color:var(--mute); margin-right:6px; }
   .act ul { margin:6px 0 0; padding-left:18px; font-size:12.5px; color:var(--ink-2); }
-  .part-head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
 
-  /* 右侧抽屉：下钻到资产说明书的族与列 */
+  /* 对象 / 指向选择条 */
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; }
+  .chips .c { display:inline-flex; align-items:center; gap:6px; padding:4px 11px; border-radius:999px; border:1px solid var(--line-2); background:#fff; cursor:pointer; font-size:13px; color:var(--ink-2); }
+  .chips .c:hover { border-color:var(--navy); color:var(--navy); }
+  .chips .c.on { background:var(--navy-soft); border-color:var(--navy); color:var(--navy); font-weight:600; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; }
+  .dot.hollow { background:#fff !important; box-shadow:inset 0 0 0 1.5px currentColor; }
+
+  /* 右侧抽屉 */
   .mask { position:fixed; inset:0; background:rgba(23,34,47,.28); opacity:0; pointer-events:none; transition:opacity .2s; z-index:20; }
-  .drawer { position:fixed; top:0; right:0; bottom:0; width:540px; max-width:94vw; background:var(--panel); border-left:1px solid var(--line);
+  .drawer { position:fixed; top:0; right:0; bottom:0; width:560px; max-width:94vw; background:var(--panel); border-left:1px solid var(--line);
     box-shadow:-10px 0 28px rgba(23,34,47,.14); transform:translateX(103%); transition:transform .25s ease; z-index:21; display:flex; flex-direction:column; }
   body.drawer-open .mask { opacity:1; pointer-events:auto; } body.drawer-open .drawer { transform:none; }
   .drawer-head { padding:18px 22px 14px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
-  .drawer-head h2 { font-size:18px; margin:4px 0 6px; font-family:var(--mono); }
+  .drawer-head h2 { font-size:17px; margin:4px 0 6px; font-family:var(--mono); }
+  .drawer-head h2.plain { font-family:inherit; }
   .drawer .x { border:1px solid var(--line); background:#fff; border-radius:8px; width:30px; height:30px; cursor:pointer; color:var(--ink-2); font-size:14px; }
   .drawer .x:hover { background:var(--gray-soft); }
   .drawer-body { padding:12px 22px 28px; overflow:auto; }
@@ -124,62 +129,64 @@
   details.fam > summary b { color:var(--navy); }
   details.fam > summary .mute { flex:1; min-width:120px; }
   details.fam table { font-size:12.5px; } details.fam td { padding:6px 10px; }
-
   pre.sql { margin:4px 0 0; padding:8px 10px; background:var(--gray-soft); border-radius:6px; font:11.5px/1.55 var(--mono); white-space:pre-wrap; word-break:break-all; color:var(--ink-2); max-width:420px; }
   details summary { list-style:none; } details summary::-webkit-details-marker { display:none; }
   details[open] summary { border-bottom:1px solid var(--line); }
+  .lab { font-size:11.5px; color:var(--mute); letter-spacing:.06em; margin:10px 0 4px; }
+  .pline { display:flex; align-items:center; gap:8px; margin:5px 0; flex-wrap:wrap; }
+  .pline .k { font-family:var(--mono); font-size:12.5px; color:var(--ink); }
+  td.nw, th.nw { white-space:nowrap; } td.wide { min-width:220px; }
+  .ptr-chip { display:inline-flex; align-items:center; gap:5px; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line-2); background:#fff; white-space:nowrap; margin:1px 2px 1px 0; color:var(--ink-2); }
+  .ptr-chip code { background:none; padding:0; }
+  .ptr-chip.home { background:#f7f9fc; border-color:var(--navy-line); color:var(--navy); font-weight:600; }
+  .ptr-chip.dead code { text-decoration:line-through; }
+  .matrix th.obj { border-bottom:2px solid; }
+  .matrix td.home { background:#f7f9fc; }
 
-  .rel-card { padding:14px 18px; margin-bottom:0; }
-  .rel-h { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-  .rel-h > b { font-size:15px; color:var(--navy); }
-  .rel-h .path { color:var(--ink-2); font-size:13px; margin-left:4px; }
-  .rel-h .path i { font-style:italic; font-weight:600; color:var(--ink); }
-  .rel-h .right { margin-left:auto; }
-  .rel-b { display:grid; grid-template-columns: 1.25fr 1.5fr .7fr; gap: 6px 24px; margin-top:12px; }
-  @media (max-width:1100px) { .rel-b { grid-template-columns:1fr; } }
-  .lab { font-size:11.5px; color:var(--mute); letter-spacing:.06em; margin:2px 0 4px; }
-  .keyline { display:flex; align-items:center; gap:8px; margin:5px 0; flex-wrap:wrap; }
-  .ev .tag { min-width:118px; justify-content:center; }
-  td.nw, th.nw { white-space:nowrap; }
-  td.wide { min-width:220px; }
-
-  /* 关系图：画法参考 ER 图，排法是导图式的"对象居中、左右两翼"。节点是一张卡片（角色色条 + 名字 + 它是什么 + 有哪些内容 + 底下的表），
-     连线是关系（乌鸦脚基数 + 1 : N 文字）。只用来看，不编辑；窄到放不下才整图缩小、横向滚动 */
+  /* 图 */
   .diagram-card { padding:14px 16px 12px; }
   .dlegend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; font-size:12px; color:var(--ink-2); margin:-2px 0 8px; }
-  .dlegend .dl-t { color:var(--mute); margin-left:6px; }
-  .dlegend .dl-t:first-child { margin-left:0; }
+  .dlegend .dl-t { color:var(--mute); margin-left:6px; } .dlegend .dl-t:first-child { margin-left:0; }
   .dlegend .dl-item { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
   .dlegend svg { display:block; overflow:visible; }
   .diagram-scroll { overflow-x:auto; }
-  #diagram svg.diagram { display:block; margin:0 auto; width:100%; min-width:760px; height:auto; }
+  svg.diagram { display:block; margin:0 auto; }
   svg.diagram text { font-family:inherit; }
-  .diagram .box { cursor:pointer; transition:opacity .12s; filter:drop-shadow(0 1px 2px rgba(23,34,47,.10)); }
-  .diagram .box rect.frame { fill:#fff; stroke:#dfe5ec; stroke-width:1; }
-  .diagram .box:hover rect.frame { stroke:#1f3a5f; stroke-width:1.4; }
-  .diagram .box.unknown rect.frame { stroke:#a3afbf; stroke-dasharray:5 4; fill:#fafbfc; }
-  .diagram .ttl { font-size:15px; font-weight:700; fill:#fff; }
-  .diagram .bandnote { font-size:11px; fill:rgba(255,255,255,.88); }
-  .diagram .def { font-size:12px; fill:var(--ink-2); }
-  .diagram .chiptext { font-size:11.5px; fill:var(--ink-2); }
-  .diagram .tname { font-family:var(--mono); font-size:12.5px; font-weight:600; fill:var(--ink); }
-  .diagram .trole { font-size:11px; fill:var(--mute); }
-  .diagram .grain { font-size:12px; fill:var(--ink-2); }
-  .diagram .keys { font-family:var(--mono); font-size:12px; fill:var(--ink-2); }
-  .diagram .ktag { font-size:9.5px; font-weight:700; letter-spacing:.02em; } .diagram .ktag.pk { fill:var(--navy); } .diagram .ktag.fk { fill:var(--blue); }
-  .diagram .sep { stroke:var(--line); stroke-width:1; }
-  .diagram .tbl { cursor:pointer; }
-  .diagram .edge { cursor:pointer; transition:opacity .12s; }
-  .diagram .edge .ln { fill:none; stroke-width:1.7; }
-  .diagram .ln.orphan { fill:none; stroke:#c5cdd8; stroke-width:1.3; stroke-dasharray:2 4; }   /* 没记录到与对象的关系 */
-  .diagram .edge .hit { fill:none; stroke:transparent; stroke-width:16; }   /* 加宽可点区域，细线也好点中 */
-  .diagram .edge .lbl { font-size:12.5px; font-weight:600; fill:var(--ink); paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
-  .diagram .edge .ratio { font-size:12px; font-weight:600; fill:var(--ink-2); paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
-  .diagram .edge .key { font-family:var(--mono); font-weight:500; font-size:12px; fill:var(--ink-2); paint-order:stroke; stroke:#fff; stroke-width:4px; stroke-linejoin:round; }
-  .diagram .edge .mul { font-size:11px; font-weight:600; fill:var(--ink-2); paint-order:stroke; stroke:#fff; stroke-width:3px; stroke-linejoin:round; }
-  .diagram .box.dim, .diagram .edge.dim { opacity:.16; }
+  svg.diagram .gframe { fill:#fff; stroke:#dfe5ec; stroke-width:1; }
+  svg.diagram .ghead { cursor:pointer; }
+  svg.diagram .gtitle { font-size:14px; font-weight:700; fill:#fff; }
+  svg.diagram .gmeta { font-size:11px; fill:rgba(255,255,255,.9); }
+  svg.diagram .tcard rect { fill:#fff; stroke:#e4e9ef; stroke-width:1; }
+  svg.diagram .tcard { cursor:pointer; }
+  svg.diagram .tcard:hover rect { stroke:#1f3a5f; stroke-width:1.3; }
+  svg.diagram .tname { font-family:var(--mono); font-size:12px; font-weight:600; fill:var(--ink); }
+  svg.diagram .trole { font-size:11px; fill:var(--mute); }
+  svg.diagram .mark { font-size:10.5px; fill:var(--ink-2); }
+  svg.diagram .edge { cursor:pointer; transition:opacity .12s; }
+  svg.diagram .edge .ln { fill:none; stroke-width:1.7; }
+  svg.diagram .edge .hit { fill:none; stroke:transparent; stroke-width:14; }
+  svg.diagram .edge .lbl, svg.diagram .edge .ratio, svg.diagram .edge .key, svg.diagram .mul { paint-order:stroke; stroke:#fff; stroke-linejoin:round; }
+  svg.diagram .edge .lbl { font-size:11.5px; font-weight:600; fill:var(--ink); stroke-width:3px; }
+  svg.diagram .edge .ratio { font-size:11px; font-weight:600; fill:var(--ink-2); stroke-width:4px; }
+  svg.diagram .edge .key { font-family:var(--mono); font-weight:500; font-size:11px; fill:var(--ink-2); stroke-width:4px; }
+  svg.diagram .mul { font-size:11px; font-weight:600; fill:var(--ink-2); stroke-width:3px; }
+  svg.diagram .dim { opacity:.14; transition:opacity .12s; }
+  svg.diagram .tcard.lit rect, svg.diagram .box.lit rect.frame { stroke:#1f3a5f; stroke-width:1.8; }
+  /* 对象子图里沿用导图式卡片 */
+  svg.diagram .box { cursor:pointer; }
+  svg.diagram .box rect.frame { fill:#fff; stroke:#dfe5ec; stroke-width:1; }
+  svg.diagram .box:hover rect.frame { stroke:#1f3a5f; stroke-width:1.4; }
+  svg.diagram .box.unknown rect.frame { stroke:#a3afbf; stroke-dasharray:5 4; fill:#fafbfc; }
+  svg.diagram .ttl { font-size:14px; font-weight:700; fill:#fff; }
+  svg.diagram .bandnote { font-size:11px; fill:rgba(255,255,255,.9); }
+  svg.diagram .def { font-size:12px; fill:var(--ink-2); }
+  svg.diagram .grain { font-size:11.5px; fill:var(--ink-2); }
+  svg.diagram .tbl { cursor:pointer; }
+  svg.diagram .ln.orphan { fill:none; stroke:#c5cdd8; stroke-width:1.3; stroke-dasharray:2 4; }
+  /* 线路图 */
+  .rail-note { font-size:12.5px; color:var(--ink-2); margin:0 0 10px; }
   /* 悬停提示 */
-  .tip { position:fixed; z-index:30; max-width:380px; background:#fff; border:1px solid var(--line-2); border-radius:8px; box-shadow:0 6px 20px rgba(23,34,47,.16);
+  .tip { position:fixed; z-index:30; max-width:420px; background:#fff; border:1px solid var(--line-2); border-radius:8px; box-shadow:0 6px 20px rgba(23,34,47,.16);
     padding:10px 12px; font-size:12.5px; line-height:1.55; color:var(--ink-2); pointer-events:none; display:none; }
   .tip .tip-h { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; font-size:14px; color:var(--ink); }
   .tip .k { font-family:var(--mono); color:var(--ink); }
@@ -191,25 +198,26 @@
 <div class="app">
   <aside class="side">
     <div class="brand">
-      <div class="eyebrow">对象语义模型</div>
+      <div class="eyebrow">对象语义模型（网）</div>
       <div class="name" id="brand-name"></div>
       <div class="sub">底层 object_model.json，本页只是视图</div>
     </div>
     <nav class="nav" id="nav"></nav>
-    <div class="side-foot">关系图里悬停看关联键与告警。<br>点节点看这张表的列，点连线看这条关系的依据。</div>
+    <div class="side-foot">节点是表，按对象成组；连线只到主表。<br>悬停一张表：能和它直连的表亮起来。<br>点表名看列，点连线看依据。</div>
   </aside>
   <main class="main">
     <header class="head" id="head"></header>
     <section class="page" id="p-overview"></section>
-    <section class="page" id="p-def"></section>
-    <section class="page" id="p-props"></section>
-    <section class="page" id="p-rel"></section>
+    <section class="page" id="p-network"></section>
+    <section class="page" id="p-object"></section>
+    <section class="page" id="p-line"></section>
+    <section class="page" id="p-matrix"></section>
     <section class="page" id="p-act"></section>
     <section class="page" id="p-src"></section>
   </main>
 </div>
 <div class="mask" id="mask"></div>
-<aside class="drawer" id="drawer" aria-label="资产说明书"></aside>
+<aside class="drawer" id="drawer" aria-label="详情"></aside>
 
 <script type="application/json" id="payload">__PAYLOAD__</script>
 <script>
@@ -219,46 +227,63 @@ const M = DATA.model, DRILL = DATA.assets;
 const arr = (v) => Array.isArray(v) ? v : [];
 const objs = (v) => arr(v).filter((x) => x && typeof x === 'object');
 const strs = (v) => Array.isArray(v) ? v.map(String) : (v == null || v === '' ? [] : [String(v)]);
-const O = objs([M.object])[0] || {}, PARTS = objs(M.parts), RELS = objs(M.relations), ACTS = objs(M.actions),
-      SOURCES = objs(M.sources), CHECKS = objs(M.checks), ISSUES = arr(M.issues);
-const MAIN = O.source, KEY = (O.key && typeof O.key === 'object' && !Array.isArray(O.key)) ? O.key : {};   // 没写 key 也照常出页面
+const dict = (v) => (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+const OBJS = objs(M.objects).map((o) => ({...o, name: String(o.name || ''), key: dict(o.key), source: (o.source && o.source !== 'null') ? String(o.source) : ''})),
+      NODES = objs(M.nodes), EDGES = objs(M.edges), ACTS = objs(M.actions), CHECKS = objs(M.checks), ISSUES = arr(M.issues),
+      COV = dict(M.coverage), PROFILE = objs(dict(M.profile).rows), UNASSIGNED = objs(M.unassigned);
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = (v) => (typeof v === 'number' ? v.toLocaleString('zh-CN') : esc(v));
-const isPart = (name) => PARTS.some((p) => p.name === name);
-const itemsOf = (p) => Array.isArray(p.properties) ? p.properties : (p.properties && typeof p.properties === 'object' ? (Array.isArray(p.properties.items) ? p.properties.items : Object.values(p.properties)) : []);   // 属性写得随便也尽量读
-const propertyGroups = () => {                      // 顶层属性：按组；写得扁平（直接列属性）也认
-const groups = [], flat = [];
-(Array.isArray(M.properties) ? M.properties : []).forEach((g) => {
-  (g && typeof g === 'object' && ('items' in g || 'group' in g)) ? groups.push([g.name || g.group || '', Array.isArray(g.items) ? g.items : []]) : flat.push(g);
-});
-return groups.concat(flat.length ? [['未分组', flat]] : []);
-};
-const sourceOf = (asset) => SOURCES.find((s) => s.asset === asset) || {};
 const badge = (text, cls) => (text ? `<span class="tag ${cls}">${esc(text)}</span>` : '');
 const assetLink = (asset) => (asset ? `<a class="al" data-asset="${esc(asset)}">${esc(asset)}</a>` : '<span class="mute">—</span>');
-const relLink = (name) => `<a data-rel="${esc(name)}">${esc(name)}</a>`;
+const objectLink = (name) => `<a data-object-go="${esc(name)}">${esc(name)}</a>`;
 const actLink = (name) => `<a data-act="${esc(name)}">${esc(name)}</a>`;
 const checkLink = (id) => `<a data-check="${esc(id)}" title="跳到这笔检查">检查 ${esc(id)}</a>`;
 const withLinks = (text) => esc(text).replace(/\b([A-Z]\d{3})\b/g, (m) => `<a data-check="${m}" title="跳到这笔检查">${m}</a>`);
-const evLines = (list) => arr(list).filter((e) => e != null && e !== '').map((e) => {   // 依据：结构说明里是字符串；写成 {level, text} 也认
-  if (e && typeof e === 'object') return `<li>${badge(e.level, LV[e.level] || 't-gray')}<span class="small">${withLinks(e.text)}</span></li>`;
-  return `<li><span class="small">${withLinks(e)}</span></li>`;
-}).join('');
-
-const KIND = {composition: ['组合', 't-blue'], derivation: ['来源', 't-violet'], generalization: ['泛化', 't-teal'], association: ['关联', 't-teal']};
-const V = {data: ['数据验证通过', 't-green'], data_warn: ['验证通过（含告警）', 't-amber'], refuted: ['验证未通过', 't-red'], static: ['未做数据验证', 't-gray']};
-const LV = {'ETL 加工中已关联': 't-green', '血缘同源': 't-blue', '数据检查': 't-amber', '静态事实': 't-gray'};
+const evLines = (list) => arr(list).filter((e) => e != null && e !== '').map((e) => `<li><span class="small">${withLinks(e)}</span></li>`).join('');
+const pct = (v) => (typeof v === 'number' ? (v * 100).toFixed(1) + '%' : '—');
+const objByName = (name) => OBJS.find((o) => o.name === name) || null;
+const nodeBy = (asset) => NODES.find((n) => n.asset === asset) || null;
+const pointersOf = (o) => objs(o.pointers);
+const membersOf = (o) => objs(o.members);
+const itemsOf = (o) => objs(o.properties).filter((g) => 'items' in g || 'group' in g).map((g) => [String(g.name || g.group || ''), objs(g.items)])
+  .concat([['未分组', objs(o.properties).filter((g) => !('items' in g || 'group' in g))]].filter(([n, x]) => x.length));
 const BASIS = {'事件记录': 't-green', '状态快照': 't-amber', '数据推断': 't-violet'};
 const BASIS_WHY = {'事件记录': '有专门的事件记录', '状态快照': '只保留当前状态，无历史流水', '数据推断': '无直接记录，由数据不一致推断'};
+const OBJ_STATUS = {verified: ['已验证', 't-green'], draft: ['草稿', 't-amber'], dangling: ['未接入主表', 't-gray']};
+const PV = {data: ['验证通过', 't-green'], data_warn: ['含告警', 't-amber'], refuted: ['未通过', 't-red'], unchecked: ['未验证', 't-gray'], static: ['未做数据验证', 't-gray']};
+const LINEAGE = {pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'};
+const ROLE = {identity: '标识', descriptive: '描述', measure: '度量', category: '分类', technical: '技术', flag: '标志', time: '时间', reference: '引用',
+              relation: '关系', dimension: '维度', label: '标签', attribute: '属性', audit: '审计'};
+const roleText = (r) => ROLE[r] || r || '';
+const objStatus = (o) => OBJ_STATUS[(o || {}).status] || ['草稿', 't-amber'];
+const pBadge = (v) => { const [t, c] = PV[v] || PV.static; return badge(t, c); };
+const RULE = '指向同一个对象的任意两组键可以直接相等 join，不必经过主表；画出来的边只到主表。';
+
+// 对象的颜色：按出现顺序轮换；指向标记、连线、矩阵表头都用它
+const PALETTE = ['#1f3a5f', '#2457d6', '#6d28d9', '#0f766e', '#b45309', '#c0392b', '#1a7f4b', '#be185d', '#4338ca', '#0e7490', '#c2410c', '#4d7c0f'];
+const COLOR = {}; OBJS.forEach((o, i) => { COLOR[o.name] = PALETTE[i % PALETTE.length]; });
+const colorOf = (name) => COLOR[name] || '#8794a6';
+const ptrChip = (p, object) => `<span class="ptr-chip${p.reliable === false ? ' dead' : ''}"><span class="dot hollow" style="background:#fff;color:${colorOf(object)}"></span><code>${esc(p.column)}</code> ${esc(p.role || '')}</span>`;
 
 // ── 导航 ──
-const TABS = [['overview', '概览'], ['def', '对象定义'], ['props', '属性'], ['rel', '关系', RELS.length], ['act', '动作', ACTS.length], ['src', '数据映射', SOURCES.length]];
-function goTab(name, anchor) {
+const TABS = [['overview', '概览'], ['network', '全网', NODES.length], ['object', '对象', OBJS.length], ['line', '线路图', OBJS.length],
+              ['matrix', '矩阵'], ['act', '动作', ACTS.length], ['src', '数据验证', CHECKS.length]];
+let SEL = {object: '', line: ''};
+function parseHash() {
+  const h = location.hash.replace(/^#/, ''), [tab, kv] = h.split('?');
+  (kv || '').split('&').forEach((p) => { const [k, v] = p.split('='); if (k === 'object' || k === 'line') SEL[k] = decodeURIComponent(v || ''); });
+  return tab;
+}
+function goTab(name, anchor, sel) {
+  if (sel) SEL = {...SEL, ...sel};
   document.querySelectorAll('section.page').forEach((s) => s.classList.toggle('on', s.id === 'p-' + name));
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === name));
-  history.replaceState(null, '', '#' + name);
-  if (name === 'overview') renderDiagram();          // 概览页隐藏时量不到宽度，显示出来再按实际宽度排关系图
+  const extra = name === 'object' && SEL.object ? '?object=' + encodeURIComponent(SEL.object) : name === 'line' && SEL.line ? '?line=' + encodeURIComponent(SEL.line) : '';
+  history.replaceState(null, '', '#' + name + extra);
+  if (name === 'network') renderNetworkPage();
+  if (name === 'object') renderObjectPage();
+  if (name === 'line') renderLinePage();
   if (anchor) {
     const el = document.querySelector(anchor);
     if (el) { el.scrollIntoView({behavior: 'smooth', block: 'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
@@ -269,89 +294,64 @@ function renderNav() {
   $('nav').addEventListener('click', (e) => { const a = e.target.closest('a'); if (a) goTab(a.dataset.tab); });
 }
 
-// ── 下钻抽屉：某张表的族与列（来自那张表的资产说明书）──
-function feedText(f) {
-  if (!f) return '';
-  const out = [];
-  if (arr(f.object).length) out.push('对象的' + f.object.join('、'));
-  if (f.properties) out.push(`属性 ${f.properties} 项`);
-  arr(f.parts).forEach((p) => out.push(`组成部分「${p}」`));
-  if (arr(f.relations).length) out.push('关系' + f.relations.map((x) => `「${x}」`).join(''));
-  if (arr(f.actions).length) out.push('动作' + f.actions.map((x) => `「${x}」`).join(''));
-  return esc(out.join('；')) || '<span class="mute">—</span>';
-}
-const LINEAGE = {pass_through: '全链路直取', derived: '有加工', constant: '常量/变量', unknown: '未找到'};
-const ROLE = {identity: '标识', descriptive: '描述', measure: '度量', category: '分类', technical: '技术', flag: '标志', time: '时间', reference: '引用'};
-const roleText = (r) => ROLE[r] || r || '';
+// ── 下钻抽屉：某张表的归属、指向、能直连谁、族与列 ──
 function openDrawer(asset) {
-  const s = sourceOf(asset), d = DRILL[asset] || {families: [], status: '', row: ''};
+  const n = nodeBy(asset) || {}, d = DRILL[asset] || {families: [], status: '', row: ''};
   const fams = objs(d.families).map((f) => `<details class="fam"><summary><b>${esc(f.name)}</b>${badge(roleText(f.role), 't-gray')}<span class="mute small">${esc(f.meaning)}</span></summary>
       <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th></tr></thead><tbody>
       ${objs(f.columns).map((c) => `<tr><td style="font-family:var(--mono);font-size:12px">${esc(c.name)}</td><td>${esc(c.comment)}</td>
         <td class="mute small">${esc(c.type || '—')}</td><td class="small">${esc(LINEAGE[c.lineage_kind] || c.lineage_kind || '—')}</td><td class="mute small" style="font-family:var(--mono);font-size:11px">${esc(arr(c.origin).map((o) => o.table + '.' + o.field).join('、') || '常量/变量')}</td></tr>`).join('')}
       </tbody></table></details>`).join('');
+  const outs = objs(n.pointers_out).map((p) => `<div class="pline"><span class="k">${esc(p.column)}</span><span class="mute">→</span>${objectLink(p.object)}${pBadge(p.verification)}<span class="small mute">${esc(p.role)}</span></div>`).join('');
+  const ins = objs(n.pointers_in).map((p) => `<div class="pline">${assetLink(p.asset)}<span class="k">${esc(p.column)}</span><span class="mute">→</span><span class="k">${esc(n.asset && p.to ? p.to : '')}</span>${pBadge(p.verification)}<span class="small mute">${esc(p.role)}</span></div>`).join('');
+  const direct = Object.entries(dict(n.direct)).map(([o, list]) => `<div class="small" style="margin:3px 0"><span class="dot" style="background:${colorOf(o)};margin-right:6px"></span>${objectLink(o)}：${arr(list).length ? arr(list).map(assetLink).join('、') : '<span class="mute">网里只有它自己</span>'}</div>`).join('');
   $('drawer').innerHTML = `
     <div class="drawer-head"><div>
-      <div class="eyebrow">资产说明书 ${d.status === 'verified' ? badge('已验证', 't-green') : badge(d.status || '草稿', 't-gray')}</div>
+      <div class="eyebrow">表 ${d.status === 'verified' ? badge('说明书已验证', 't-green') : badge('说明书 ' + (d.status || '草稿'), 't-gray')}</div>
       <h2>${esc(asset)}</h2>
-      <div class="small">${badge(s.role || '', 't-navy')}${s.grain ? ' <span class="mute">粒度：</span>' + esc(s.grain) : ''}${s.time_basis ? ' <span class="mute">·</span> ' + esc(s.time_basis) : ''}</div></div>
+      <div class="small">${n.object && objByName(n.object) ? `归 ${objectLink(n.object)}${n.role ? badge(n.role, 't-navy') : ''}` : '<span class="mute">还没归进任何对象</span>'}${arr(n.home_of).length ? '　是 ' + arr(n.home_of).map(objectLink).join('、') + ' 的主表' : ''}</div></div>
       <button class="x" id="drawer-x" aria-label="关闭">✕</button></div>
     <div class="drawer-body">
       <div class="kv"><span>一行是什么</span><div>${esc(d.row || '')}</div></div>
-      ${arr(s.anchor).length ? `<div class="kv"><span>对象标识列</span><div><code>${esc(s.anchor.join(', '))}</code> ${s.anchor_unique === false ? badge('一个对象多行', 't-amber') : badge('一个对象一行', 't-green')}</div></div>` : ''}
-      <div class="kv"><span>映射到</span><div>${feedText(s.feeds)}</div></div>
+      <div class="kv"><span>粒度键</span><div><code>${esc(arr(d.grain).join(', '))}</code>${arr(d.partition_columns).length ? ' <span class="mute small">分区 ' + esc(arr(d.partition_columns).join(', ')) + '</span>' : ''}${d.rows != null ? ' <span class="mute small">· ' + num(d.rows) + ' 行</span>' : ''}</div></div>
+      ${n.table ? `<div class="kv"><span>目标表</span><div><code>${esc(n.table)}</code></div></div>` : ''}
+      <div class="lab">它装了哪些指向（哪一列指向哪个对象）</div>${outs || '<div class="mute small">没有指向别的对象的列</div>'}
+      ${ins ? `<div class="lab">谁指着它</div>${ins}` : ''}
+      <div class="lab">可以直接相连的表（指向同一个对象，不必经过主表）</div>${direct || '<div class="mute small">没有</div>'}
       <h3>列目录（按族，点开看逐列）</h3>${fams || '<div class="mute">没有这张表的资产说明书</div>'}
-      <div class="mute small" style="margin-top:14px">文件：${esc(asset)}/asset_manual.md · asset_manual.json${s.manual_html ? `　<a href="${esc(s.manual_html)}" target="_blank">打开资产说明书页 ↗</a>` : ''}</div>
+      <div class="mute small" style="margin-top:14px">文件：${esc(asset)}/asset_manual.md · asset_manual.json${n.manual_html ? `　<a href="${esc(n.manual_html)}" target="_blank">打开资产说明书页 ↗</a>` : ''}</div>
     </div>`;
   document.body.classList.add('drawer-open');
   $('drawer-x').onclick = closeDrawer;
 }
 function closeDrawer() { document.body.classList.remove('drawer-open'); }
 
-// 点连线：这条关系的详情在抽屉里看（关联键、动作、依据、说明），不用离开关系图
-function openRelDrawer(name) {
-  const r = RELS.find((x) => x.name === name); if (!r) return;
-  const m = r.multiplicity || {}, [vt, vc] = V[r.verification] || ['未做数据验证', 't-gray'];
-  const keys = objs(r.keys).map((k) => `<div class="keyline">${badge(k.reliable === false ? '失效' : '有效', k.reliable === false ? 't-red' : 't-green')}
-        <code>${esc(k.from && k.from.column)}</code><span class="mute">·</span>${assetLink(k.from && k.from.asset)}<span class="mute">→</span>
-        ${k.to && typeof k.to === 'object' ? `<code>${esc(k.to.column)}</code><span class="mute">·</span>${assetLink(k.to.asset)}` : '<span class="mute">对端未接入</span>'}</div>
-        ${k.reliable === false ? `<div class="small" style="color:var(--red);margin:0 0 4px 58px">${esc(k.note || k.issue || '')}</div>` : ''}`).join('');
-  const ev = evLines(r.evidence);
-  const issues = ISSUES.filter((c) => arr(c.affects).includes(r.name));
+// 点连线 / 点指向：这条指向的详情（键、验证、依据、能直连谁）
+function openPointerDrawer(object, asset, column) {
+  const o = objByName(object); if (!o) return;
+  const ps = pointersOf(o).filter((p) => p.asset === asset && (column == null || String(p.column) === String(column)));
+  const keys = ps.map((p) => `<div class="pline"><code>${esc(p.asset)}.${esc(p.column)}</code><span class="mute">→</span><code>${esc(p.to || '（没有主表）')}</code>${pBadge(p.verification)}<span class="small mute">${esc(p.role_shown || p.role)}</span></div>
+      ${p.stats ? `<div class="small mute" style="margin:0 0 6px">非空 ${num(p.stats.notnull_cnt)} · 在主表找到 ${num(p.stats.matched_cnt)} · 匹配率 ${pct(p.stats.match_rate)}${p.reliable === false ? '　<b style="color:var(--red)">失效：' + esc(p.issue || '') + '</b>' : ''}</div>` : (p.reliable === false ? `<div class="small" style="color:var(--red)">失效：${esc(p.issue || '')}</div>` : '')}
+      ${arr(p.notes).length ? `<div class="small mute" style="margin:0 0 6px">${arr(p.notes).map(esc).join('；')}</div>` : ''}`).join('');
+  const holders = arr(o.holders).filter((a) => a !== asset);
   $('drawer').innerHTML = `
     <div class="drawer-head"><div>
-      <div class="eyebrow">关系 ${badge(r.kind, KIND[style(r)][1])}${badge(vt, vc)}</div>
-      <h2 style="font-family:inherit">${esc(r.name)}</h2>
-      <div class="small">${esc(r.from)} <i class="mute">${esc(m.from)}</i> ── <i class="mute">${esc(m.to)}</i> ${esc(r.to)}</div></div>
+      <div class="eyebrow">指向 ${badge(objStatus(o)[0], objStatus(o)[1])}</div>
+      <h2 class="plain">${assetLink(asset)} 的 ${ps.length ? '<code>' + esc(ps[0].column) + '</code>' : ''} 指向 ${objectLink(o.name)}</h2>
+      <div class="small">${o.source ? `主表 ${assetLink(o.source)} · 键 <code>${esc(o.key.column)}</code>` : '没有主表（网里只有指向它的列）'}</div></div>
       <button class="x" id="drawer-x" aria-label="关闭">✕</button></div>
     <div class="drawer-body">
-      <div class="lab">基数</div><div class="small">每个${esc(r.from)} 对应 ${esc(m.to || '—')} 个${esc(r.to)}；每个${esc(r.to)} 对应 ${esc(m.from || '—')} 个${esc(r.from)}</div>
-      <div class="lab" style="margin-top:12px">关联键</div>${keys || '<div class="mute small">没有可连的列</div>'}
-      ${r.target && r.target.known === false ? `<div class="small" style="color:var(--amber);margin-top:6px">${esc(r.target.note)}</div>` : ''}
-      ${r.produced_by ? `<div class="small" style="margin-top:8px">由动作 ${actLink(r.produced_by)} 产生</div>` : ''}
-      ${r.changed_by && r.changed_by !== r.produced_by ? `<div class="small" style="margin-top:4px">由动作 ${actLink(r.changed_by)} 改变</div>` : ''}
-      ${r.warn ? `<div class="small" style="color:var(--red);margin-top:8px">${esc(r.warn)}</div>` : ''}
-      ${issues.map((c) => `<div class="small" style="color:var(--red);margin-top:4px">${esc(c.kind)}：${esc(c.text)}</div>`).join('')}
-      <div class="lab" style="margin-top:12px">证据</div><ul class="ev">${ev}</ul>
-      ${arr(r.cited).length ? `<div class="small mute">数据检查：${arr(r.cited).map(checkLink).join('　')}</div>` : ''}
-      ${strs(r.notes).length ? `<div class="lab" style="margin-top:12px">说明</div>${strs(r.notes).map((n) => `<div class="small">${esc(n)}</div>`).join('')}` : ''}
-      <div class="small" style="margin-top:18px"><a data-goto-rel="${esc(r.name)}">在「关系」页查看这条关系 →</a></div>
+      <div class="lab">这条指向</div>${keys || '<div class="mute small">没有</div>'}
+      <div class="lab">依据</div><ul class="ev">${evLines(ps[0] ? ps[0].evidence : [])}</ul>
+      <div class="lab">同一条线上的其它表（可直接相连）</div>${holders.length ? holders.map(assetLink).join('、') : '<div class="mute small">没有</div>'}
+      <div class="small mute" style="margin-top:12px">${RULE}</div>
+      <div class="small" style="margin-top:14px"><a data-object-go="${esc(o.name)}">看「${esc(o.name)}」这一圈 →</a>　<a data-line-go="${esc(o.name)}">线路图 →</a></div>
     </div>`;
   document.body.classList.add('drawer-open');
   $('drawer-x').onclick = closeDrawer;
 }
 
-// ── 关系图 ──
-// 画法参考 ER 图，排法是导图式的"对象居中、左右两翼"：对象在正中，其余节点分列左右（按高度均衡，哪边都不会一边空一边堆满），
-// 从对象出发的曲线连到每个节点，没有交叉也没有折角。节点是一张卡片：角色色条 + 名字 + 它是什么 + 有哪些内容 + 底下的表，
-// 每张输入的表都在图上出现一次。这张图只用来看，不编辑。
-function style(r) {
-  const k = `${(r && r.kind) || ''} ${(r && r.name) || ''}`;
-  if (/组合|组成|包含|聚合|拥有|部分|整体/.test(k)) return 'composition';
-  if (/来源|派生|转化|生成|依赖|追溯/.test(k)) return 'derivation';
-  if (/继承|泛化|是一种|亚型|分类为/.test(k)) return 'generalization';
-  return 'association';
-}
+// ── 画图的公共小工具 ──
 const tw = (s, fs) => { let w = 0; for (const ch of String(s)) w += ch.codePointAt(0) > 0x2e7f ? fs : (ch === ' ' ? fs * 0.3 : fs * 0.56); return w; };
 const mw = (s, fs = 12) => String(s).length * fs * 0.6;
 const fit = (s, width, fs, mono) => {
@@ -362,7 +362,7 @@ const fit = (s, width, fs, mono) => {
   for (const ch of s) { if (w(out + ch + '…') > width) break; out += ch; }
   return out + '…';
 };
-const wrap = (text, width, fs, maxLines) => {      // 按字断行（中文没有空格）；放不下就截断加省略号
+const wrap = (text, width, fs, maxLines) => {
   const out = []; let line = '';
   for (const ch of String(text || '')) {
     if (tw(line + ch, fs) <= width) { line += ch; continue; }
@@ -373,7 +373,6 @@ const wrap = (text, width, fs, maxLines) => {      // 按字断行（中文没�
   return out;
 };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-// 基数是模型随手写的文字：认得出的画成乌鸦脚记号，认不出的原样写成小字
 function parseMult(v) {
   const s = String(v == null ? '' : v).trim().toLowerCase().replace(/\s+/g, '');
   if (!s) return null;
@@ -383,112 +382,61 @@ function parseMult(v) {
   if (/^0\.\.1$|^0[到至-]1$|^0$|^零$/.test(s)) return {many: false, zero: true};
   return null;
 }
-const DG = {m: 16, w: 256, gap: 200, gapV: 22, band: 34, pad: 12, line: 17, chipH: 22, tbl: 60, sep: 8, entry: 26, bandPad: 22};
-const BAND = {object: '#1f3a5f', part: '#2457d6', source: '#6d28d9', target: '#6b7a8f', unknown: '#a3afbf'};
-let NODES, EDGES, LAYOUT;
-const roleOf = (n) => (n.type === 'object' ? '对象' : n.type === 'part' ? '组成部分' : (style(n.relation || {}) === 'derivation' ? '来源' : '关联对象'));
-const bandOf = (n) => (!n.tables.length ? 'unknown' : n.type === 'object' ? 'object' : n.type === 'part' ? 'part' : (style(n.relation || {}) === 'derivation' ? 'source' : 'target'));
-const hasCol = (asset, col) => { const d = DRILL[asset] || {}; return objs(d.families).some((f) => objs(f.columns).some((c) => c.name === col)); };
-function pkOf(asset) {
-  const d = DRILL[asset] || {}, parts = arr(d.partition_columns).map((c) => String(c).toLowerCase());
-  const g = arr(d.grain).filter((c) => !parts.includes(String(c).toLowerCase()));
-  return g.length ? g : arr(d.pk);
+function bezier(P, t0, t1) {
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const split = (Q, t) => { const q1 = lerp(Q[0], Q[1], t), q2 = lerp(Q[1], Q[2], t), q3 = lerp(Q[2], Q[3], t), r = lerp(q1, q2, t), s = lerp(q2, q3, t);
+    return [[Q[0], q1, r, lerp(r, s, t)], [lerp(r, s, t), s, q3, Q[3]]]; };
+  const first = split(P, t1)[0];
+  return split(first, t0 / t1)[1];
 }
-function fkOf(asset, attach) {                     // 用于关联的列：关系里的关联键 + 挂靠键 + 对象标识列（不在主数据源里时）
-  const out = [];
-  RELS.forEach((r) => objs(r.keys).forEach((k) => [k.from, k.to].forEach((side) => {
-    if (side && side.asset === asset && side.column && !out.includes(side.column)) out.push(side.column);
-  })));
-  arr(attach).forEach((c) => { if (!out.includes(c)) out.push(c); });
-  if (asset !== MAIN && KEY.column && hasCol(asset, KEY.column) && !out.includes(KEY.column)) out.push(KEY.column);
-  return out;
+const polyLen = (P) => P.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - P[i][0], p[1] - P[i][1]), 0);
+function tipEl() {
+  let t = document.getElementById('tip');
+  if (!t) { t = document.createElement('div'); t.id = 'tip'; t.className = 'tip'; document.body.appendChild(t); }
+  return t;
 }
-
-function buildGraph() {
-  NODES = new Map();
-  const get = (name) => { if (!NODES.has(name)) NODES.set(name, {name, type: 'target', relation: null, part: null, tables: [], x: 0, y: 0, w: DG.w, h: 0}); return NODES.get(name); };
-  const main = get(O.name); main.type = 'object';
-  PARTS.forEach((p) => { const n = get(p.name); n.type = 'part'; n.part = p; });
-  RELS.forEach((r) => { const n = get(r.to); if (!n.relation) n.relation = r; });
-  SOURCES.forEach((s) => {                         // 每张表归到它挂的节点（工具在 sources 里算好了 node）；节点不存在就归对象
-    const n = NODES.get(s.node) || main;
-    const d = DRILL[s.asset] || {};
-    n.tables.push({asset: s.asset, role: s.node_role || '', modelRole: s.role || '', grain: s.grain || '', row: d.row || '',
-      primary: s.node_role === '主表' || s.role === '主数据源', same_as: arr(s.same_as), same_grain: arr(s.same_grain_as),
-      rows: typeof d.rows === 'number' ? d.rows : null, pk: pkOf(s.asset), fk: fkOf(s.asset, s.attach_key)});
-  });
-  NODES.forEach((n) => {
-    n.tables.sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0));
-    n.asset = n.tables.length ? n.tables[0].asset : '';
-    const c = contentOf(n);
-    n.defLines = c.def; n.chips = c.chips;         // chips：已按行分好的小标签 [[{t, tip, w}]]
-    const defH = n.defLines.length ? n.defLines.length * DG.line + 6 : 0, chipH = n.chips.length ? n.chips.length * DG.chipH + 8 : 0;
-    const tblH = n.tables.length ? n.tables.length * DG.tbl + Math.max(0, n.tables.length - 1) * DG.sep + 8 : DG.line + 6;
-    n.h = DG.band + DG.pad + defH + chipH + tblH + 6;
-  });
-  main.h = Math.max(main.h, 190);
-  EDGES = RELS.map((r) => ({r, a: NODES.get(r.from), b: NODES.get(r.to)})).filter((e) => e.a && e.b && e.a !== e.b);
+function showTip(html, e) {
+  const tip = tipEl(); tip.innerHTML = html; tip.style.display = 'block';
+  const r = tip.getBoundingClientRect ? tip.getBoundingClientRect() : {width: 300, height: 100};
+  let x = e.clientX + 16, y = e.clientY + 18;
+  if (x + r.width > innerWidth - 8) x = Math.max(8, e.clientX - r.width - 16);
+  if (y + r.height > innerHeight - 8) y = Math.max(8, e.clientY - r.height - 14);
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
 }
-
-// 节点卡片上的内容：它是什么（一两行）+ 有哪些内容（属性分组 / 状态 / 族，小标签）+ 底下的表（在 renderNode 里画）
-function contentOf(n) {
-  const W = DG.w - 28, chips = [];
-  const wrapChips = (items) => {                   // 小标签按卡片宽度折行；最多 8 个，多的并成一个"+n"（悬停看）
-    if (items.length > 8) items = items.slice(0, 7).concat([{t: `+${items.length - 7}`, tip: items.slice(7).map((c) => c.t).join('、')}]);
-    const rows = [[]]; let x = 0;
-    items.filter((c) => c.t).forEach((c) => { const cw = tw(c.t, 11.5) + 22; if (x && x + cw > W) { rows.push([]); x = 0; } rows[rows.length - 1].push({...c, w: cw}); x += cw + 6; });
-    return rows;
+function hideTip() { const t = document.getElementById('tip'); if (t) t.style.display = 'none'; }
+// 图上的悬停与点击：info(key) → {near: 要亮的 key 集合, tip}；key 是 't:表名' / 'e:表名→对象' / 'g:对象名'
+function bindGraph(host, info) {
+  if (!host.addEventListener) return;
+  let cur = null;
+  const keyOf = (el) => el ? (el.dataset.edge ? 'e:' + el.dataset.edge : el.dataset.asset ? 't:' + el.dataset.asset : el.dataset.object ? 'g:' + el.dataset.object : null) : null;
+  const dim = (key) => {
+    const svg = host.querySelector('svg'); if (!svg) return;
+    const near = key ? info(key).near : null;
+    svg.querySelectorAll('.tcard, .box, .stn').forEach((b) => { const k = keyOf(b); const on = !!near && near.has(k); b.classList.toggle('dim', !!near && !on); b.classList.toggle('lit', on); });
+    svg.querySelectorAll('.edge').forEach((b) => b.classList.toggle('dim', !!near && !near.has('e:' + b.dataset.edge)));
+    svg.querySelectorAll('.g').forEach((b) => b.classList.toggle('dim', !!near && !near.has('g:' + b.dataset.object)));
   };
-  const one = (t) => fit(t, W, 12);
-  if (n.type === 'object') {
-    propertyGroups().forEach(([name, items]) => chips.push({t: `${name} ${items.length}`, tip: items.map((it) => it.name).join('、')}));
-    objs(O.state).forEach((s) => chips.push({t: `${s.name} ${arr(s.values).length}`, tip: String(s.flow || arr(s.values).join(' → '))}));
-    objs(O.classifications).forEach((c) => chips.push({t: String(c.name || ''), tip: arr(c.values).map((v) => (v && typeof v === 'object' ? v.value : v)).join('、')}));
-    return {def: wrap(O.definition, W, 12, 2), chips: wrapChips(chips)};
-  }
-  if (n.part) {
-    const p = n.part;
-    itemsOf(p).forEach((it) => chips.push({t: String(it.name || ''), tip: [it.measure ? '度量：' + it.measure : '',
-      arr(it.values).length ? '取值：' + arr(it.values).join('、') : ''].filter(Boolean).join('｜')}));
-    return {def: [one([p.kind, p.grain].filter(Boolean).join(' · '))], chips: wrapChips(chips)};
-  }
-  const s = sourceOf(n.asset);                     // 关联对象：模型里没有它的属性，列它那张表的族
-  objs((DRILL[n.asset] || {}).families).forEach((f) => chips.push({t: `${f.name} ${arr(f.columns).length}`, tip: arr(f.columns).map((c) => c.name).join('、')}));
-  const rel = RELS.find((r) => r.to === n.name), note = rel && rel.target && rel.target.known === false ? String(rel.target.note || '') : '';
-  return {def: [one([s.role, s.grain].filter(Boolean).join(' · ') || note || (n.asset ? '' : '本次输入没有它的数据源'))], chips: wrapChips(chips)};
-}
-
-// 排法：其余节点按 来源 → 关联对象 → 组成部分 排好，按高度切成两半（高的那半和矮的那半差得最少），左边一半、右边一半；
-// 两列各自对着对象卡片居中——不管哪类节点多少，左右都是匀称的
-function layout() {
-  const main = NODES.get(O.name), sats = [...NODES.values()].filter((n) => n !== main);
-  const rank = (n) => ({source: 0, target: 1, unknown: 1, part: 2})[bandOf(n)];
-  sats.sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name), 'zh'));
-  const H = (n) => n.h + DG.gapV, total = sats.reduce((s, n) => s + H(n), 0), colH = (list) => list.reduce((s, n) => s + H(n), -DG.gapV);
-  let best = 0, bestDiff = Infinity, acc = 0;
-  sats.forEach((n, i) => { const d = Math.abs(2 * (acc + H(n)) - total); if (d < bestDiff) { bestDiff = d; best = i + 1; } acc += H(n); });
-  const left = sats.slice(0, best), right = sats.slice(best);
-  main.w = DG.w;
-  main.h = Math.max(main.h, DG.entry * Math.max(left.length, right.length) + 2 * DG.bandPad);   // 落点要摆得下
-  const Hm = Math.max(main.h, colH(left), colH(right)), W = 2 * DG.m + 3 * DG.w + 2 * DG.gap;
-  main.x = DG.m + DG.w + DG.gap; main.y = DG.m + (Hm - main.h) / 2;
-  const stack = (list, x) => { let y = DG.m + (Hm - colH(list)) / 2; list.forEach((n) => { n.x = x; n.y = y; y += H(n); }); };
-  stack(left, DG.m); stack(right, main.x + main.w + DG.gap);
-  LAYOUT = {main, left, right, W, H: Math.round(2 * DG.m + Hm)};
-  [['left', left], ['right', right]].forEach(([side, list]) => {   // 对象边框上的落点：尽量对着各个节点的中心，再错开最小间距
-    const want = list.map((n) => clamp(n.y + n.h / 2, main.y + DG.bandPad, main.y + main.h - DG.bandPad));
-    spread(want, main.y + DG.bandPad, main.y + main.h - DG.bandPad);
-    list.forEach((n, j) => { n.entry = want[j]; n.entrySide = side; });
+  host.addEventListener('mousemove', (e) => {
+    const g = e.target.closest('.tcard, .edge, .ghead, .box, .tbl, .stn'), key = keyOf(g);
+    if (key !== cur) { cur = key; dim(key); }
+    if (!g) return hideTip();
+    const t = info(key); if (t && t.tip) showTip(t.tip, e); else hideTip();
+  });
+  host.addEventListener('mouseleave', () => { cur = null; dim(null); hideTip(); });
+  host.addEventListener('click', (e) => {
+    const edge = e.target.closest('.edge'), head = e.target.closest('.ghead'), card = e.target.closest('.tcard, .tbl, .box, .stn');
+    if (edge) { const [a, o] = edge.dataset.edge.split('→'); const p = objs((nodeBy(a) || {}).pointers_out).find((x) => x.object === o); openPointerDrawer(o, a, p ? p.column : null); e.stopPropagation(); return; }
+    if (head) { goTab('object', null, {object: head.dataset.object}); e.stopPropagation(); return; }
+    if (card) {
+      const a = card.dataset.asset || (card.closest('[data-asset]') || {}).datasetAsset;
+      if (card.dataset.object) goTab('object', null, {object: card.dataset.object});
+      else if (a) openDrawer(a);
+      e.stopPropagation();
+    }
   });
 }
-function spread(vals, lo, hi) {
-  const idx = vals.map((_, j) => j).sort((p, q) => vals[p] - vals[q]);
-  idx.forEach((j, t) => { if (t) vals[idx[t]] = Math.max(vals[idx[t]], vals[idx[t - 1]] + DG.entry); });
-  for (let t = idx.length - 1; t >= 0; t--) vals[idx[t]] = Math.min(vals[idx[t]], (t < idx.length - 1 ? vals[idx[t + 1]] - DG.entry : hi));
-}
-
-// 乌鸦脚记号：以节点边框上的点为原点、+x 指向连线；返回 svg 与记号占掉的长度（线从这儿才开始画）
 function marks(p, pm, raw, color) {
+  // 基数记号：以节点边框上的点为原点、+x 指向连线；返回 svg 与记号占掉的长度
   let out = '', x = 3;
   const S = `stroke="${color}" stroke-width="1.5" stroke-linecap="round" fill="none"`;
   if (!pm) {
@@ -500,134 +448,7 @@ function marks(p, pm, raw, color) {
   if (!(pm.many && pm.zero)) { out += `<path d="M${x + 2.5},-6 L${x + 2.5},6" ${S}/>`; x += 5; }
   return {svg: `<g transform="translate(${p.x},${p.y}) rotate(${p.ang})">${out}</g>`, len: x};
 }
-// 三次贝塞尔：两头都留出记号的地方（按 De Casteljau 在 t0、t1 处切开，取中间一段）
-function bezier(P, t0, t1) {
-  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  const split = (Q, t) => { const q1 = lerp(Q[0], Q[1], t), q2 = lerp(Q[1], Q[2], t), q3 = lerp(Q[2], Q[3], t), r = lerp(q1, q2, t), s = lerp(q2, q3, t);
-    return [[Q[0], q1, r, lerp(r, s, t)], [lerp(r, s, t), s, q3, Q[3]]]; };
-  const first = split(P, t1)[0];
-  return split(first, t0 / t1)[1];
-}
-const polyLen = (P) => P.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - P[i][0], p[1] - P[i][1]), 0);
-const arrow = (p, x, color) => `<polygon transform="translate(${p.x},${p.y}) rotate(${p.ang})" points="${x},0 ${x + 9},-4.5 ${x + 9},4.5" fill="${color}"/>`;
-const rad = (a) => a * Math.PI / 180;
-
-// 连线：连到对象上的是一条两头水平的曲线（从对象边框上的落点出发，到节点边框的中点）；节点之间的连一条直线
-function edgeGeom(e) {
-  const {a, b} = e, main = LAYOUT.main;
-  if (a === main || b === main) {
-    const o = a === main ? b : a, side = o.entrySide || (o.x + o.w / 2 < main.x ? 'left' : 'right'), leftSide = side === 'left';
-    const rx = leftSide ? main.x : main.x + main.w, ox = leftSide ? o.x + o.w : o.x, oy = o.y + o.h / 2;
-    const ey = clamp(o.entry != null && o.entrySide === side ? o.entry : oy, main.y + DG.bandPad, main.y + main.h - DG.bandPad);
-    const P = [[rx, ey], [rx + (leftSide ? -DG.gap : DG.gap) * 0.55, ey], [ox + (leftSide ? DG.gap : -DG.gap) * 0.55, oy], [ox, oy]];
-    return {bezier: P, pa: a === main ? {x: rx, y: ey, ang: leftSide ? 180 : 0} : {x: ox, y: oy, ang: leftSide ? 0 : 180},
-            pb: b === main ? {x: rx, y: ey, ang: leftSide ? 180 : 0} : {x: ox, y: oy, ang: leftSide ? 0 : 180},
-            label: {x: leftSide ? ox + 14 : ox - 14, y: oy, anchor: leftSide ? 'start' : 'end', maxW: DG.gap - 64}};   // 标签贴着节点那一端，放在节点与对象之间的空当里
-  }
-  const c = (n) => [n.x + n.w / 2, n.y + n.h / 2], A = c(a), B = c(b), dx = B[0] - A[0], dy = B[1] - A[1];
-  const ux = dx / Math.hypot(dx, dy), uy = dy / Math.hypot(dx, dy), ang = Math.atan2(dy, dx) * 180 / Math.PI;
-  const edge = (n) => { const tx = ux ? (n.w / 2) / Math.abs(ux) : Infinity, ty = uy ? (n.h / 2) / Math.abs(uy) : Infinity; return Math.min(tx, ty); };
-  const ta = edge(a), tb = edge(b), pa = {x: A[0] + ux * ta, y: A[1] + uy * ta, ang}, pb = {x: B[0] - ux * tb, y: B[1] - uy * tb, ang: ang + 180};
-  const mx = (pa.x + pb.x) / 2, my = (pa.y + pb.y) / 2;
-  return {pts: [[pa.x, pa.y], [pb.x, pb.y]], pa, pb, label: {x: mx, y: my, anchor: 'middle', maxW: 120, above: true}};
-}
-const warnCount = (r) => objs(r.keys).filter((k) => k.reliable === false).length + (r.warn ? 1 : 0) + (r.verification === 'refuted' ? 1 : 0)
-  + ISSUES.filter((c) => arr(c.affects).includes(r.name)).length;
-function keyLabel(r) {                              // 关联键写成 表.列：一个节点下有多张表时也看得清用哪张表连
-  const ks = objs(r.keys).filter((k) => k.reliable !== false && k.from && k.from.column);
-  return ks.map((k) => {
-    const multi = (a) => a && NODES.get(a) && NODES.get(a).tables.length > 1;
-    const f = (x) => (x && x.column ? (multi(x.asset) ? `${x.asset}.${x.column}` : x.column) : '');
-    return k.to && typeof k.to === 'object' && k.to.column && f(k.to) !== f(k.from) ? `${f(k.from)} = ${f(k.to)}` : f(k.from);
-  }).filter(Boolean).join('，');
-}
-const tx = (x, y, t, cls, anchor) => (t ? `<text class="${cls}" x="${x}" y="${y}" text-anchor="${anchor || 'start'}">${esc(t)}</text>` : '');
-function renderEdge(e) {
-  const {r} = e, m = r.multiplicity || {}, verified = r.verification === 'data' || r.verification === 'data_warn';
-  const o = e.a === LAYOUT.main ? e.b : e.a, C = BAND[bandOf(o)];
-  const g = edgeGeom(e);
-  const ma = marks(g.pa, parseMult(m.from), m.from, C), mb = marks(g.pb, parseMult(m.to), m.to, C);
-  let d = '';
-  if (g.bezier) {
-    const len = Math.max(1, (Math.hypot(g.bezier[3][0] - g.bezier[0][0], g.bezier[3][1] - g.bezier[0][1]) + polyLen(g.bezier)) / 2);
-    const Q = bezier(g.bezier, Math.min((ma.len + 2) / len, 0.4), Math.max(1 - (mb.len + 2) / len, 0.6));
-    d = `M${Q[0][0]},${Q[0][1]} C${Q[1][0]},${Q[1][1]} ${Q[2][0]},${Q[2][1]} ${Q[3][0]},${Q[3][1]}`;
-  } else {
-    const pts = g.pts, da = [Math.cos(rad(g.pa.ang)), Math.sin(rad(g.pa.ang))], db = [Math.cos(rad(g.pb.ang)), Math.sin(rad(g.pb.ang))];
-    const la = ma.len + 1, lb = mb.len + 1 + (e.a !== LAYOUT.main ? 16 : 0);        // 从对象出发的连线方向不言自明，其余的画个箭头指向 to
-    const p0 = [pts[0][0] + da[0] * la, pts[0][1] + da[1] * la], pn = [pts[pts.length - 1][0] + db[0] * lb, pts[pts.length - 1][1] + db[1] * lb];
-    d = `M${p0[0]},${p0[1]} L${pn[0]},${pn[1]}`;
-  }
-  const warn = warnCount(r), name = fit(r.name || '', Math.max(40, g.label.maxW - (warn ? 20 : 0)), 12.5);
-  const key = keyLabel(r) || (objs(r.keys).length ? '没有可用的关联键' : '');
-  const ratio = `${m.from || '?'} : ${m.to || '?'}`;
-  const L = g.label, above = L.above === true, yN = L.y - (above ? 11 : 5), yK = L.y + (above ? 17 : 15);
-  const endX = L.anchor === 'middle' ? L.x + tw(name, 12.5) / 2 : L.x + tw(name, 12.5) * (L.anchor === 'start' ? 1 : -1);
-  const wm = warn ? `<circle cx="${endX + (L.anchor === 'end' ? -12 : 12)}" cy="${yN - 4}" r="7" fill="#fff6e5" stroke="#f6dca8"/><text x="${endX + (L.anchor === 'end' ? -12 : 12)}" y="${yN - 0.5}" text-anchor="middle" style="font-size:10.5px;font-weight:700;fill:#b45309">!</text>` : '';
-  const key2 = key ? fit(key, L.maxW - tw(ratio, 12) - 10, 12, true) : '';
-  const line2 = `<tspan class="ratio">${esc(ratio)}</tspan>${key2 ? `<tspan class="key">  ${esc(key2)}</tspan>` : ''}`;
-  const arrowB = e.a !== LAYOUT.main && !g.bezier ? arrow(g.pb, mb.len + 1, C) : '';
-  return `<g class="edge" data-rel="${esc(r.name)}"><path class="hit" d="${d}"/><path class="ln" d="${d}" stroke="${C}"${verified ? '' : ' stroke-dasharray="6 4"'}/>
-    ${ma.svg}${mb.svg}${arrowB}
-    <text class="lbl" x="${L.x}" y="${yN}" text-anchor="${L.anchor}">${esc(name)}</text>
-    <text class="ratio" x="${L.x}" y="${yK}" text-anchor="${L.anchor}">${line2}</text>${wm}</g>`;
-}
-function bandNote(n) {
-  const bits = [roleOf(n)];
-  if (n.type === 'object' && O.count != null) bits.push(`${num(O.count)} 个`);
-  else if (n.part && n.part.per_object) bits.push(n.part.per_object);
-  return bits.join(' · ');
-}
-function keysLine(t, x, y, maxW) {
-  const seg = (tag, cls, col) => `<tspan class="ktag ${cls}">${tag}</tspan><tspan class="kcol"> ${esc(col)}</tspan>`;
-  const rest = t.fk.filter((c) => !t.pk.includes(c)), fk = rest.slice(0, 3), more = rest.length - fk.length;
-  const pkText = fit(t.pk.join(', '), 100, 12, true), used = t.pk.length ? 24 + mw(pkText, 12) : 0;
-  let out = '';
-  if (t.pk.length) out += seg('PK', 'pk', pkText);
-  if (fk.length) out += `${out ? '<tspan class="ksep">   </tspan>' : ''}${seg('FK', 'fk', fit(fk.join(', '), maxW - used - 44 - (more > 0 ? 24 : 0), 12, true))}${more > 0 ? `<tspan class="kcol"> +${more}</tspan>` : ''}`;
-  return out ? `<text class="keys" x="${x}" y="${y}">${out}</text>` : '';
-}
-function grainText(t) {
-  const bits = [t.grain || t.row || ''];
-  if (t.rows != null) bits.push(`${num(t.rows)} 行`);
-  return bits.filter(Boolean).join(' · ') || '—';
-}
-function renderNode(n, i) {
-  const {x, y, w, h} = n, unknown = !n.tables.length, color = BAND[bandOf(n)];
-  let out = `<defs><clipPath id="clip${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/></clipPath></defs>
-    <g class="box ${n.type}${unknown ? ' unknown' : ''}" data-node="${esc(n.name)}">
-    <rect class="frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
-    <rect class="band" x="${x}" y="${y}" width="${w}" height="${DG.band}" fill="${color}" clip-path="url(#clip${i})"/>
-    <text class="ttl" x="${x + 14}" y="${y + 23}">${esc(fit(n.name, 120, 15))}</text>
-    <text class="bandnote" x="${x + w - 14}" y="${y + 22}" text-anchor="end">${esc(fit(bandNote(n), 130, 11))}</text>`;
-  let yy = y + DG.band + DG.pad;
-  n.defLines.forEach((t, j) => { out += `<text class="def" x="${x + 14}" y="${yy + 13 + j * DG.line}">${esc(t)}</text>`; });
-  if (n.defLines.length) yy += n.defLines.length * DG.line + 6;
-  n.chips.forEach((row, j) => {                     // 有哪些内容：一行行小标签，悬停看里面有什么
-    let cx = x + 14;
-    row.forEach((c) => {
-      out += `<g class="chip"><rect x="${cx}" y="${yy + j * DG.chipH}" width="${c.w}" height="18" rx="9" fill="#f2f4f7"/>` +
-        `<circle cx="${cx + 10}" cy="${yy + j * DG.chipH + 9}" r="3" fill="${color}"/><text class="chiptext" x="${cx + 18}" y="${yy + j * DG.chipH + 13}">${esc(c.t)}</text></g>`;
-      cx += c.w + 6;
-    });
-  });
-  if (n.chips.length) yy += n.chips.length * DG.chipH + 8;
-  if (unknown) out += `<text class="grain" x="${x + 14}" y="${yy + 14}">未接入数据源</text>`;
-  n.tables.forEach((t, j) => {
-    if (j) out += `<line class="sep" x1="${x + 12}" x2="${x + w - 12}" y1="${yy - DG.sep / 2}" y2="${yy - DG.sep / 2}"/>`;
-    const roleW = t.role && t.role !== '主表' ? tw(t.role, 11) + 8 : 0, warnW = t.same_as.length ? 16 : 0;
-    const name = fit(t.asset, w - 28 - roleW - warnW, 12.5, true);
-    out += `<g class="tbl" data-asset="${esc(t.asset)}">
-      <text class="tname" x="${x + 14}" y="${yy + 14}">${esc(name)}</text>
-      ${warnW ? `<circle cx="${x + w - 14 - roleW - 9}" cy="${yy + 10}" r="6.5" fill="#fff6e5" stroke="#f6dca8"/><text x="${x + w - 14 - roleW - 9}" y="${yy + 13.5}" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#b45309">!</text>` : ''}
-      ${roleW ? `<text class="trole" x="${x + w - 14}" y="${yy + 14}" text-anchor="end">${esc(t.role)}</text>` : ''}
-      <text class="grain" x="${x + 14}" y="${yy + 32}">${esc(fit(grainText(t), w - 28, 12))}</text>
-      ${keysLine(t, x + 14, yy + 50, w - 28)}</g>`;
-    yy += DG.tbl + DG.sep;
-  });
-  return out + '</g>';
-}
-function lgMarks(pm) {                            // 图例里的小样：左边一道竖线代表节点边框，接着是记号，然后是连线
+function lgMarks(pm) {
   const S = 'stroke="#1f3a5f" stroke-width="1.5" stroke-linecap="round" fill="none"';
   let x = 10, out = '<path d="M8,3 L8,13" stroke="#9aa7b6" stroke-width="1.5"/>';
   if (pm.many) { out += `<path d="M${x + 11},0 L${x},-6 M${x + 11},0 L${x},0 M${x + 11},0 L${x},6" ${S}/>`; x += 12; }
@@ -635,276 +456,500 @@ function lgMarks(pm) {                            // 图例里的小样：左边
   if (!(pm.many && pm.zero)) { out += `<path d="M${x + 2.5},-5.5 L${x + 2.5},5.5" ${S}/>`; x += 5; }
   return `<svg width="50" height="16" viewBox="0 0 50 16"><g transform="translate(0,8)">${out}<path d="M${x + 2},0 L48,0" ${S}/></g></svg>`;
 }
-function legendRow() {
-  const item = (glyph, text) => `<span class="dl-item">${glyph}${text}</span>`;
-  const line = (dash) => `<svg width="34" height="16" viewBox="0 0 34 16"><path d="M2,8 C12,8 22,8 32,8" stroke="${dash ? '#8794a6' : '#1f3a5f'}" stroke-width="1.6" fill="none"${dash ? ' stroke-dasharray="6 4"' : ''}/></svg>`;
-  const mark = () => `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5" fill="#fff6e5" stroke="#f6dca8"/><text x="8" y="11.5" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#b45309">!</text></svg>`;
-  const band = (k, t) => `<span class="dl-item"><svg width="18" height="16" viewBox="0 0 18 16"><rect x="2" y="4" width="14" height="8" rx="2" fill="${BAND[k]}"/></svg>${t}</span>`;
-  return `<div class="dlegend">${band('object', '对象')}${band('part', '组成部分')}${band('target', '关联对象')}${band('source', '来源')}
-    ${item(line(false), '数据验证过')}${item(line(true), '未做数据验证')}
-    <span class="dl-t">连线两端的基数</span>${item(lgMarks({many: false, zero: false}), '恰好一个')}${item(lgMarks({many: false, zero: true}), '零或一个')}${item(lgMarks({many: true, zero: false}), '一个或多个')}${item(lgMarks({many: true, zero: true}), '零或多个')}
-    ${item(mark(), '有告警，或这张表与另一张粒度键、行数都相同（疑似重复）')}<span class="dl-t">线的颜色跟着节点走</span><span class="dl-t">悬停看细节，点表名看列、点连线看依据</span></div>`;
+const lineGlyph = (dash, color) => `<svg width="34" height="16" viewBox="0 0 34 16"><path d="M2,8 C12,8 22,8 32,8" stroke="${color}" stroke-width="1.6" fill="none"${dash ? ' stroke-dasharray="6 4"' : ''}/></svg>`;
+const dotGlyph = (color, hollow) => `<svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="${hollow ? '#fff' : color}" stroke="${color}" stroke-width="1.6"/></svg>`;
+
+// 一张表卡片底下的指向标记：一排小标签（小圆点 + 对象名·角色），放不下的并成 +n
+function markChips(node, width) {
+  const mk = objs(node.pointers_out).map((p) => ({t: `${p.object}${p.role ? '·' + p.role : ''}`, color: colorOf(p.object), dead: p.reliable === false, full: p}));
+  const out = []; let x = 0;
+  for (let i = 0; i < mk.length; i++) {
+    const c = {...mk[i], w: tw(mk[i].t, 10.5) + 16};
+    if (x + c.w + 6 <= width || !out.length) { out.push(c); x += c.w + 6; continue; }
+    const more = {t: `+${mk.length - i}`, color: '#8794a6', more: mk.slice(i)};    // 放不下的并成一个 +n（悬停看全）
+    more.w = tw(more.t, 10.5) + 16;
+    if (x - 6 + more.w > width && out.length > 1) { out.pop(); more.t = `+${mk.length - i + 1}`; more.w = tw(more.t, 10.5) + 16; }
+    out.push(more); break;
+  }
+  return out;
 }
-function nodeTip(n) {
-  const tables = n.tables.map((t) => `<div>${t.same_as.length ? '<span style="color:var(--amber)">⚠ </span>' : ''}<span class="k">${esc(t.asset)}</span>${t.role ? ` <span class="mute">${esc(t.role)}</span>` : ''}<br><span class="mute">${esc(grainText(t))}</span></div>
-    ${t.same_as.length ? `<div style="color:var(--amber);margin:-2px 0 4px">与 ${t.same_as.map(esc).join('、')} 粒度键、行数都相同，疑似重复</div>` : ''}`).join('');
-  const chips = n.chips.flat().filter((c) => c.tip).map((c) => `<div><b>${esc(c.t)}</b>　<span class="mute">${esc(fit(c.tip, 300, 12.5))}</span></div>`).join('');
-  return `<div class="tip-h"><b>${esc(n.name)}</b>${badge(roleOf(n), 't-gray')}</div>
-    ${n.defLines.map((t) => `<div>${esc(t)}</div>`).join('')}${chips ? `<div class="tip-s">内容</div>${chips}` : ''}
-    ${tables ? `<div class="tip-s">底下的表</div>${tables}` : '<div>本次输入没有它的数据源</div>'}
-    <div class="tip-f">${n.asset ? '点表名看这张表的列' : ''}</div>`;
+
+// ── 全网：节点是表，按对象成组；连线只到主表 ──
+let NW = null;
+function buildNetwork() {
+  const groups = OBJS.map((o) => ({object: o.name, home: o.source || '', tables: NODES.filter((n) => n.object === o.name)}));
+  const loose = NODES.filter((n) => !n.object || !objByName(n.object));
+  if (loose.length) groups.push({object: '', home: '', tables: loose});
+  const ROW = 48, GW = 252, GX = 64, GY = 28, HEAD = 46;
+  const maxW = Math.max(900, (($('p-network').clientWidth || 1200)) - 40);
+  let x = 16, y = 16, rowH = 0, W = 0;
+  groups.forEach((g) => {                        // 分组排成几行：按容器宽度换行；每组是一列（对象名 + 成员表）
+    g.h = HEAD + Math.max(1, g.tables.length) * ROW + 10; g.w = GW;
+    if (x + g.w > maxW && x > 16) { x = 16; y += rowH + GY; rowH = 0; }
+    g.x = x; g.y = y; x += g.w + GX; rowH = Math.max(rowH, g.h); W = Math.max(W, x - GX + 16);
+  });
+  const H = y + rowH + 16;
+  groups.forEach((g) => {
+    g.tables.sort((a, b) => (b.asset === g.home ? 1 : 0) - (a.asset === g.home ? 1 : 0));
+    g.tables.forEach((n, i) => { n._x = g.x + 8; n._y = g.y + HEAD + i * ROW + 4; n._w = g.w - 16; n._h = ROW - 8; });
+  });
+  const byAsset = {}; NODES.forEach((n) => { byAsset[n.asset] = n; });
+  NW = {groups, W, H, HEAD, byAsset, edges: EDGES.map((e) => ({e, a: byAsset[e.from], b: byAsset[e.to]})).filter((x) => x.a && x.b)};
 }
-function edgeTip(e) {
-  const r = e.r, m = r.multiplicity || {}, [vt, vc] = V[r.verification] || ['未做数据验证', 't-gray'];
-  const keys = objs(r.keys).map((k) => `<div>${badge(k.reliable === false ? '失效' : '有效', k.reliable === false ? 't-red' : 't-green')}
-      <span class="k">${esc(k.from && k.from.column)}</span> <span class="mute">${esc(k.from && k.from.asset)}</span><span class="mute"> → </span>${k.to && typeof k.to === 'object' ? `<span class="k">${esc(k.to.column)}</span> <span class="mute">${esc(k.to.asset)}</span>` : '<span class="mute">对端未接入</span>'}
-      ${k.reliable === false && (k.issue || k.note) ? `<div style="color:var(--red);margin:2px 0 2px 50px">${esc(k.note || k.issue)}</div>` : ''}</div>`).join('');
-  const mult = (a, b, v) => `每个${esc(a)} 对应 ${esc(v || '—')} 个${esc(b)}`;
-  const issues = ISSUES.filter((c) => arr(c.affects).includes(r.name));
-  return `<div class="tip-h"><b>${esc(r.name)}</b>${badge(r.kind, KIND[style(r)][1])}${badge(vt, vc)}</div>
-    <div>${mult(r.from, r.to, m.to)}；${mult(r.to, r.from, m.from)}</div>
-    ${keys ? `<div class="tip-s">关联键</div>${keys}` : '<div>没有可连的列</div>'}
-    ${r.produced_by ? `<div>由动作「${esc(r.produced_by)}」产生</div>` : ''}${r.changed_by && r.changed_by !== r.produced_by ? `<div>由动作「${esc(r.changed_by)}」改变</div>` : ''}
-    ${r.warn ? `<div style="color:var(--red)">${esc(r.warn)}</div>` : ''}
-    ${r.target && r.target.known === false ? `<div style="color:var(--amber)">${esc(r.target.note)}</div>` : ''}
-    ${issues.map((c) => `<div style="color:var(--red)">${esc(c.kind)}：${esc(c.text)}</div>`).join('')}
-    <div class="tip-f">点击看依据与说明</div>`;
+function networkInfo(key) {
+  const none = {near: new Set()};
+  if (!NW || !key) return none;
+  if (key.startsWith('t:')) {
+    const n = nodeBy(key.slice(2)); if (!n) return none;
+    const near = new Set([key]);
+    objs(n.pointers_out).forEach((p) => { near.add('e:' + n.asset + '→' + p.object); arr(dict(n.direct)[p.object]).forEach((a) => near.add('t:' + a));
+      const o = objByName(p.object); if (o && o.source) near.add('t:' + o.source); near.add('g:' + p.object); });
+    objs(n.pointers_in).forEach((p) => { near.add('e:' + p.asset + '→' + ((n.home_of || [])[0] || n.object)); near.add('t:' + p.asset); });
+    arr(n.home_of).forEach((o) => near.add('g:' + o)); near.add('g:' + n.object);
+    const direct = Object.entries(dict(n.direct)).map(([o, list]) => `<div><b>${esc(o)}</b>　${arr(list).length ? arr(list).map((a) => `<span class="k">${esc(a)}</span>`).join('、') : '<span class="mute">网里只有它自己</span>'}</div>`).join('');
+    return {near, tip: `<div class="tip-h"><b class="k">${esc(n.asset)}</b>${n.role ? badge(n.role, 't-gray') : ''}${arr(n.home_of).length ? badge('主表', 't-navy') : ''}</div>
+      <div>${esc(n.one_sentence || '')}</div><div class="tip-s">可直接连接（指向同一个对象，不必经过主表）</div>${direct || '<div>没有</div>'}
+      <div class="tip-f">点表名看这张表；点对象名看这一圈</div>`};
+  }
+  if (key.startsWith('e:')) {
+    const [a, o] = key.slice(2).split('→'), e = EDGES.find((x) => x.from === a && x.object === o);
+    if (!e) return none;
+    const ks = objs(e.keys).map((k) => `<div><span class="k">${esc(k.column)}</span> <span class="mute">${esc(k.role_shown || k.role)}</span> ${pBadge(k.verification)}</div>`).join('');
+    return {near: new Set([key, 't:' + e.from, 't:' + e.to]), tip: `<div class="tip-h"><b class="k">${esc(e.from)}</b> 指向 <b>${esc(o)}</b></div><div class="tip-s">这条边里的键</div>${ks}
+      <div class="tip-f">点击看依据与能直连谁</div>`};
+  }
+  const g = NW.groups.find((x) => x.object === key.slice(2)); if (!g) return none;
+  const o = objByName(g.object), near = new Set([key]);
+  g.tables.forEach((n) => near.add('t:' + n.asset));
+  return {near, tip: `<div class="tip-h"><b>${esc(g.object || '未归属')}</b>${o ? badge(objStatus(o)[0], objStatus(o)[1]) : ''}</div>
+    <div>${esc((o || {}).definition || '')}</div><div class="tip-s">成员表 ${g.tables.length} 张${g.home ? ' · 主表 ' + esc(g.home) : ''}</div><div class="tip-f">点对象名看这一圈</div>`};
 }
-function draw() {
-  const host = $('diagram'), {W, H} = LAYOUT;
-  const linked = new Set(EDGES.filter((e) => e.a === LAYOUT.main || e.b === LAYOUT.main).flatMap((e) => [e.a.name, e.b.name]));
-  const orphan = [...NODES.values()].filter((n) => n !== LAYOUT.main && !linked.has(n.name)).map((n) => {   // 没记录到与对象的关系：淡虚线连着，提醒模型漏了
-    const leftSide = n.x < LAYOUT.main.x, rx = leftSide ? LAYOUT.main.x : LAYOUT.main.x + LAYOUT.main.w, ox = leftSide ? n.x + n.w : n.x, oy = n.y + n.h / 2, ey = LAYOUT.main.y + LAYOUT.main.h / 2;
-    return `<path class="ln orphan" d="M${rx},${ey} C${rx + (leftSide ? -DG.gap : DG.gap) * 0.55},${ey} ${ox + (leftSide ? DG.gap : -DG.gap) * 0.55},${oy} ${ox},${oy}"/>`;
-  }).join('');
-  host.innerHTML = `<svg class="diagram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:${W}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(O.name)}的对象关系图">
-    ${orphan}${EDGES.map(renderEdge).join('')}${[...NODES.values()].map(renderNode).join('')}</svg>`;
+function drawNetworkSvg() {
+  const {groups, edges, W, H} = NW, parts = [];
+  edges.forEach(({e, a, b}) => {                   // 连线：从指向方的表到主表（颜色跟着被指向的对象走）
+    const C = colorOf(e.object), v = e.verification || 'unchecked';
+    const same = a._x === b._x && a._y > b._y, left = same || a._x + a._w / 2 < b._x + b._w / 2;
+    const ax = same ? a._x : left ? a._x + a._w : a._x, bx = same ? b._x : left ? b._x : b._x + b._w;
+    const ay = a._y + a._h / 2, by = b._y + b._h / 2, k = same ? 26 : Math.min(120, Math.abs(bx - ax) * 0.5 + 24);
+    const d = same ? `M${ax},${ay} C${ax - k},${ay} ${bx - k},${by} ${bx},${by}` : `M${ax},${ay} C${ax + (left ? k : -k)},${ay} ${bx + (left ? -k : k)},${by} ${bx},${by}`;
+    parts.push(`<g class="edge" data-edge="${esc(a.asset)}→${esc(e.object)}"><path class="hit" d="${d}"/><path class="ln" d="${d}" stroke="${C}"${v === 'data' ? '' : ' stroke-dasharray="6 4"'}/></g>`);
+  });
+  groups.forEach((g, gi) => {
+    const o = objByName(g.object), C = colorOf(g.object);
+    parts.push(`<defs><clipPath id="gclip${gi}"><rect x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="10"/></clipPath></defs>
+      <g class="g" data-object="${esc(g.object)}"><rect class="gframe" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="10"/>
+      <rect x="${g.x}" y="${g.y}" width="${g.w}" height="34" fill="${C}" clip-path="url(#gclip${gi})"/>
+      <g class="ghead" data-object="${esc(g.object)}"><text class="gtitle" x="${g.x + 12}" y="${g.y + 22}">${esc(fit(g.object || '未归属', g.w - 120, 14))}</text>
+        <text class="gmeta" x="${g.x + g.w - 12}" y="${g.y + 22}" text-anchor="end">${esc(fit(o && o.source ? '主表 ' + o.source.replace(/^DWB_|^DIM_|^DWD_/i, '') : o ? '没有主表' : '', o && o.source ? 150 : 100, 11))}${o && !o.source && objStatus(o)[0] !== '已验证' ? ' · ' + objStatus(o)[0] : ''}</text></g></g>`);
+    g.tables.forEach((n) => {
+      const home = n.asset === g.home, C2 = colorOf(n.object), chips = markChips(n, n._w - 24);
+      parts.push(`<g class="tcard" data-asset="${esc(n.asset)}"><rect x="${n._x}" y="${n._y}" width="${n._w}" height="${n._h}" rx="7"/>
+        <circle cx="${n._x + 14}" cy="${n._y + 15}" r="5" fill="${home ? C2 : '#fff'}" stroke="${C2}" stroke-width="1.6"/>
+        <text class="tname" x="${n._x + 26}" y="${n._y + 19}">${esc(fit(n.asset, n._w - (n.role ? 90 : 40), 12, true))}</text>
+        ${n.role ? `<text class="trole" x="${n._x + n._w - 8}" y="${n._y + 19}" text-anchor="end">${esc(fit(n.role, 70, 11))}</text>` : ''}
+        ${chips.map((c, i) => `<g><circle cx="${n._x + 17 + chips.slice(0, i).reduce((s, x) => s + x.w + 6, 0)}" cy="${n._y + 35}" r="3.5" fill="${c.dead ? '#fff' : c.color}" stroke="${c.color}" stroke-width="1.3"/>
+          <text class="mark" x="${n._x + 24 + chips.slice(0, i).reduce((s, x) => s + x.w + 6, 0)}" y="${n._y + 39}">${esc(fit(c.t, c.w - 16, 10.5))}</text></g>`).join('')}
+        ${!chips.length ? `<text class="trole" x="${n._x + 26}" y="${n._y + 37}">${esc(fit(n.one_sentence || '', n._w - 36, 11))}</text>` : ''}
+      </g>`);
+    });
+    if (!g.tables.length) parts.push(`<text class="trole" x="${g.x + 14}" y="${g.y + NW.HEAD + 18}">${esc(fit(o ? '没有主表；被 ' + arr(o.holders).length + ' 张表指着：' + arr(o.holders).join('、') : '', g.w - 28, 11))}</text>`);
+  });
+  $('network').innerHTML = `<svg class="diagram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="min-width:${Math.min(W, 900)}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全网：表按对象成组">${parts.join('')}</svg>`;
 }
-function renderDiagram() {
-  const host = $('diagram'); if (!host) return;
+function renderNetworkPage() {
+  if (!$('p-network')) return;
+  if (!$('p-network').innerHTML) {
+    $('p-network').innerHTML = `<div class="card diagram-card"><h2>全网 <span class="hint">${NODES.length} 张表就是 ${NODES.length} 个节点，按对象成组；连线只到主表；表卡片底下的标记是它装的指向——标记相同（同色）的两张表可以直接相连</span></h2><div class="dlegend" id="network-legend"></div><div class="diagram-scroll"><div id="network"></div></div></div>`;
+    $('network-legend').innerHTML = `<div class="dlegend" style="margin:0">${OBJS.map((o) => `<span class="dl-item">${dotGlyph(colorOf(o.name), false)}${esc(o.name)}</span>`).join('')}
+      <span class="dl-item">${lineGlyph(false, '#2457d6')} 验证过的指向</span><span class="dl-item">${lineGlyph(true, '#2457d6')} 还没验证</span><span class="dl-item">${dotGlyph('#2457d6', false)} 主表</span><span class="dl-item">${dotGlyph('#2457d6', true)} 成员表</span>
+      <span class="dl-t">悬停一张表：能和它直连的表亮起来</span></div>`;
+  }
+  const host = $('network'); if (!host) return;
+  try { buildNetwork(); drawNetworkSvg(); bindGraph(host, networkInfo); }
+  catch (e) { host.innerHTML = `<div class="small mute">全网图没能画出来：${esc(String((e && e.message) || e))}。跑 <code>--stage check</code> 看提醒。</div>`; }
+}
+
+// ── 对象子图：导图式，主表居中、左右两翼；按真实的边画（星型画星、链型画链） ──
+let OG = null;
+const DG = {m: 16, w: 250, gap: 190, gapV: 22, band: 34, pad: 12, line: 17, chipH: 22, tbl: 60, sep: 8, entry: 26, bandPad: 22};
+function buildObjectGraph(o) {
+  const nodes = new Map();
+  const get = (name, type, extra) => { if (!nodes.has(name)) nodes.set(name, {name, type, x: 0, y: 0, w: DG.w, h: 0, tables: [], ...extra}); return nodes.get(name); };
+  const home = o.source ? get(o.source, 'home') : get(o.name, 'home');
+  home.home = true;
+  membersOf(o).forEach((m) => { if (m.asset !== o.source && nodeBy(m.asset)) get(m.asset, 'member'); });
+  pointersOf(o).forEach((p) => { if (p.asset !== o.source && !nodes.has(p.asset) && nodeBy(p.asset)) get(p.asset, 'holder'); });
+  const outer = {};
+  membersOf(o).forEach((m) => objs((nodeBy(m.asset) || {}).pointers_out).forEach((p) => { if (p.object !== o.name) { outer[p.object] = outer[p.object] || []; outer[p.object].push({asset: m.asset, column: p.column, role: p.role}); } }));
+  Object.keys(outer).forEach((name) => get(name, 'outer', {outer: outer[name], object: objByName(name)}));
+  NODES.forEach((n) => { const nd = nodes.get(n.asset); if (nd) nd.tables.push(n); });
+  nodes.forEach((n) => {
+    const c = contentOf(n, o);
+    n.defLines = c.def; n.chips = c.chips;
+    const defH = n.defLines.length ? n.defLines.length * DG.line + 6 : 0, chipH = n.chips.length ? n.chips.length * DG.chipH + 8 : 0;
+    n.h = DG.band + DG.pad + defH + chipH + (n.tables.length ? n.tables.length * DG.tbl + Math.max(0, n.tables.length - 1) * DG.sep + 8 : DG.line + 6) + 6;
+  });
+  const edges = [];
+  pointersOf(o).forEach((p) => { if (nodes.has(p.asset)) edges.push({kind: 'pointer', a: nodes.get(p.asset), b: home, p, object: o.name}); });
+  Object.keys(outer).forEach((name) => outer[name].forEach((x) => edges.push({kind: 'outer', a: nodes.get(x.asset), b: nodes.get(name), p: x, object: name})));
+  return {nodes, home, edges, outer, object: o};
+}
+function contentOf(n, o) {
+  const W = DG.w - 28, chips = [];
+  const wrapChips = (items) => {
+    if (items.length > 8) items = items.slice(0, 7).concat([{t: `+${items.length - 7}`, tip: items.slice(7).map((c) => c.t).join('、')}]);
+    const rows = [[]]; let x = 0;
+    items.filter((c) => c.t).forEach((c) => { const cw = tw(c.t, 11.5) + 22; if (x && x + cw > W) { rows.push([]); x = 0; } rows[rows.length - 1].push({...c, w: cw}); x += cw + 6; });
+    return rows;
+  };
+  const one = (t) => fit(t, W, 12);
+  if (n.type === 'home' && !n.home) return {def: wrap(o.definition, W, 12, 2), chips: wrapChips(objs(o.state).map((s) => ({t: `${s.name} ${arr(s.values).length}`, tip: String(s.flow || arr(s.values).join(' → '))})))};
+  if (n.type === 'home') {
+    itemsOf(o).forEach(([name, items]) => chips.push({t: `${name} ${items.length}`, tip: items.map((it) => it.name).join('、')}));
+    objs(o.state).forEach((s) => chips.push({t: `${s.name} ${arr(s.values).length}`, tip: String(s.flow || arr(s.values).join(' → '))}));
+    return {def: wrap(o.definition, W, 12, 2), chips: wrapChips(chips)};
+  }
+  if (n.type === 'outer') {
+    const oo = n.object || {};
+    return {def: [one(oo.source ? `主表 ${oo.source}` : '没有主表，只有指向它的列'), one(oo.definition || '')].filter(Boolean), chips: []};
+  }
+  const s = n.tables[0] || {};
+  return {def: [one([s.role, ''].filter(Boolean).join(' · ') || s.one_sentence || '')], chips: wrapChips(objs((DRILL[n.name] || {}).families).map((f) => ({t: `${f.name} ${arr(f.columns).length}`, tip: arr(f.columns).map((c) => c.name).join('、')})))};
+}
+function layoutObject(G) {
+  const {home, nodes} = G, sats = [...nodes.values()].filter((n) => n !== home);
+  const rank = (n) => ({holder: 0, outer: 1, member: 2})[n.type];
+  sats.sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name), 'zh'));
+  const H = (n) => n.h + DG.gapV, total = sats.reduce((s, n) => s + H(n), 0), colH = (list) => list.reduce((s, n) => s + H(n), -DG.gapV);
+  let best = 0, bestDiff = Infinity, acc = 0;
+  sats.forEach((n, i) => { const d = Math.abs(2 * (acc + H(n)) - total); if (d < bestDiff) { bestDiff = d; best = i + 1; } acc += H(n); });
+  const left = sats.slice(0, best), right = sats.slice(best);
+  home.h = Math.max(home.h, 190, DG.entry * Math.max(left.length, right.length) + 2 * DG.bandPad);
+  const Hm = Math.max(home.h, colH(left), colH(right)), W = 2 * DG.m + 3 * DG.w + 2 * DG.gap;
+  home.x = DG.m + DG.w + DG.gap; home.y = DG.m + (Hm - home.h) / 2;
+  const stack = (list, x) => { let y = DG.m + (Hm - colH(list)) / 2; list.forEach((n) => { n.x = x; n.y = y; y += H(n); }); };
+  stack(left, DG.m); stack(right, home.x + home.w + DG.gap);
+  [['left', left], ['right', right]].forEach(([side, list]) => {
+    const want = list.map((n) => clamp(n.y + n.h / 2, home.y + DG.bandPad, home.y + home.h - DG.bandPad));
+    const idx = want.map((_, j) => j).sort((p, q) => want[p] - want[q]);
+    idx.forEach((j, t) => { if (t) want[idx[t]] = Math.max(want[idx[t]], want[idx[t - 1]] + DG.entry); });
+    for (let t = idx.length - 1; t >= 0; t--) want[idx[t]] = Math.min(want[idx[t]], (t < idx.length - 1 ? want[idx[t + 1]] - DG.entry : home.y + home.h - DG.bandPad));
+    list.forEach((n, j) => { n.entry = want[j]; n.entrySide = side; });
+  });
+  G.layout = {left, right, W, H: Math.round(2 * DG.m + Hm)};
+}
+function edgeGeom(G, e) {
+  const {a, b} = e, home = G.home;
+  if (a === home || b === home) {
+    const o = a === home ? b : a, side = o.entrySide || (o.x + o.w / 2 < home.x ? 'left' : 'right'), leftSide = side === 'left';
+    const rx = leftSide ? home.x : home.x + home.w, ox = leftSide ? o.x + o.w : o.x, oy = o.y + o.h / 2;
+    const ey = clamp(o.entry != null && o.entrySide === side ? o.entry : oy, home.y + DG.bandPad, home.y + home.h - DG.bandPad);
+    return {bezier: [[rx, ey], [rx + (leftSide ? -DG.gap : DG.gap) * 0.55, ey], [ox + (leftSide ? DG.gap : -DG.gap) * 0.55, oy], [ox, oy]],
+            pa: a === home ? {x: rx, y: ey, ang: leftSide ? 180 : 0} : {x: ox, y: oy, ang: leftSide ? 0 : 180},
+            pb: b === home ? {x: rx, y: ey, ang: leftSide ? 180 : 0} : {x: ox, y: oy, ang: leftSide ? 0 : 180},
+            label: {x: leftSide ? ox + 14 : ox - 14, y: oy, anchor: leftSide ? 'start' : 'end', maxW: DG.gap - 64}};
+  }
+  const c = (n) => [n.x + n.w / 2, n.y + n.h / 2], A = c(a), B = c(b), dx = B[0] - A[0], dy = B[1] - A[1];
+  const ux = dx / Math.hypot(dx, dy), uy = dy / Math.hypot(dx, dy), ang = Math.atan2(dy, dx) * 180 / Math.PI;
+  const edge = (n) => { const tx = ux ? (n.w / 2) / Math.abs(ux) : Infinity, ty = uy ? (n.h / 2) / Math.abs(uy) : Infinity; return Math.min(tx, ty); };
+  const ta = edge(a), tb = edge(b), pa = {x: A[0] + ux * ta, y: A[1] + uy * ta, ang}, pb = {x: B[0] - ux * tb, y: B[1] - uy * tb, ang: ang + 180};
+  return {pts: [[pa.x, pa.y], [pb.x, pb.y]], pa, pb, label: {x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2, anchor: 'middle', maxW: 120, above: true}};
+}
+function renderObjectEdge(G, e, i) {
+  const g = edgeGeom(G, e), C = colorOf(e.object);
+  const pointer = e.kind === 'outer' ? (objs((nodeBy(e.p.asset) || {}).pointers_out).find((x) => x.object === e.object) || {}) : e.p;   // 成员表指向别的对象：从那张表的出向里找验证状态
+  const verified = pointer.verification === 'data';
+  const ma = marks(g.pa, parseMult(e.kind === 'outer' ? '0..N' : '0..N'), null, C), mb = marks(g.pb, parseMult('1'), null, C);
+  let d;
+  if (g.bezier) {
+    const len = Math.max(1, (Math.hypot(g.bezier[3][0] - g.bezier[0][0], g.bezier[3][1] - g.bezier[0][1]) + polyLen(g.bezier)) / 2);
+    const Q = bezier(g.bezier, Math.min((ma.len + 2) / len, 0.4), Math.max(1 - (mb.len + 2) / len, 0.6));
+    d = `M${Q[0][0]},${Q[0][1]} C${Q[1][0]},${Q[1][1]} ${Q[2][0]},${Q[2][1]} ${Q[3][0]},${Q[3][1]}`;
+  } else {
+    const da = [Math.cos(g.pa.ang * Math.PI / 180), Math.sin(g.pa.ang * Math.PI / 180)], db = [Math.cos(g.pb.ang * Math.PI / 180), Math.sin(g.pb.ang * Math.PI / 180)];
+    const p0 = [g.pts[0][0] + da[0] * (ma.len + 1), g.pts[0][1] + da[1] * (ma.len + 1)], pn = [g.pts[1][0] + db[0] * (mb.len + 1 + 16), g.pts[1][1] + db[1] * (mb.len + 1 + 16)];
+    d = `M${p0[0]},${p0[1]} L${pn[0]},${pn[1]}`;
+  }
+  const L = g.label, name = fit(e.kind === 'outer' ? `${e.p.column} → ${e.object}` : (e.p.role_shown || e.p.role || e.p.column), Math.max(40, L.maxW), 11.5);
+  const yN = L.y - (L.above === true ? 11 : 5), yK = L.y + (L.above === true ? 17 : 15);
+  return `<g class="edge" data-edge="${esc(e.a.name)}→${esc(e.object)}"><path class="hit" d="${d}"/><path class="ln" d="${d}" stroke="${C}"${verified ? '' : ' stroke-dasharray="6 4"'}/>
+    ${ma.svg}${mb.svg}<text class="lbl" x="${L.x}" y="${yN}" text-anchor="${L.anchor}">${esc(name)}</text>
+    <text class="ratio" x="${L.x}" y="${yK}" text-anchor="${L.anchor}">${esc(e.kind === 'outer' ? '' : pct(e.p.stats ? e.p.stats.match_rate : null))}</text></g>`;
+}
+function renderObjectNode(n, i, o) {
+  const {x, y, w, h} = n, C = colorOf(n.type === 'outer' ? n.name : o.name), unknown = n.type === 'outer' && !(n.object && n.object.source);
+  let out = `<defs><clipPath id="oclip${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/></clipPath></defs>
+    <g class="box${unknown ? ' unknown' : ''}" data-${n.type === 'outer' ? 'object' : 'asset'}="${esc(n.name)}">
+    <rect class="frame" x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
+    <rect x="${x}" y="${y}" width="${w}" height="${DG.band}" fill="${n.type === 'holder' ? '#6b7a8f' : n.type === 'member' ? '#2457d6' : C}" clip-path="url(#oclip${i})"/>
+    <text class="ttl" x="${x + 14}" y="${y + 23}">${esc(fit(n.name, 130, 14))}</text>
+    <text class="bandnote" x="${x + w - 14}" y="${y + 22}" text-anchor="end">${esc({home: n.home ? '主表' : '对象', member: '成员表', holder: '指着它的表', outer: (n.object || {}).source ? '别的对象' : '没接入的对象'}[n.type])}</text>`;
+  let yy = y + DG.band + DG.pad;
+  n.defLines.forEach((t, j) => { out += `<text class="def" x="${x + 14}" y="${yy + 13 + j * DG.line}">${esc(t)}</text>`; });
+  if (n.defLines.length) yy += n.defLines.length * DG.line + 6;
+  n.chips.forEach((row, j) => {
+    let cx = x + 14;
+    row.forEach((c) => {
+      out += `<rect x="${cx}" y="${yy + j * DG.chipH}" width="${c.w}" height="18" rx="9" fill="#f2f4f7"/><circle cx="${cx + 10}" cy="${yy + j * DG.chipH + 9}" r="3" fill="${C}"/><text class="chiptext" x="${cx + 18}" y="${yy + j * DG.chipH + 13}" style="font-size:11.5px;fill:#425062">${esc(c.t)}</text>`;
+      cx += c.w + 6;
+    });
+  });
+  if (n.chips.length) yy += n.chips.length * DG.chipH + 8;
+  if (!n.tables.length) out += `<text class="grain" x="${x + 14}" y="${yy + 14}">${esc(n.object && n.object.source ? '' : '网里没有它的主表')}</text>`;
+  n.tables.forEach((t, j) => {
+    if (j) out += `<line class="sep" x1="${x + 12}" x2="${x + w - 12}" y1="${yy - DG.sep / 2}" y2="${yy - DG.sep / 2}"/>`;
+    const chips = markChips(t, w - 28);
+    out += `<g class="tbl" data-asset="${esc(t.asset)}">
+      <text class="tname" x="${x + 14}" y="${yy + 14}">${esc(fit(t.asset, w - 28, 12, true))}</text>
+      <text class="grain" x="${x + 14}" y="${yy + 32}">${esc(fit([t.grain, t.rows != null ? num(t.rows) + ' 行' : ''].filter(Boolean).join(' · ') || t.one_sentence || '—', w - 28, 11.5))}</text>
+      ${chips.map((c, ci) => `<circle cx="${x + 17 + chips.slice(0, ci).reduce((s, z) => s + z.w + 6, 0)}" cy="${yy + 48}" r="3.5" fill="${c.dead ? '#fff' : c.color}" stroke="${c.color}" stroke-width="1.3"/><text class="mark" x="${x + 24 + chips.slice(0, ci).reduce((s, z) => s + z.w + 6, 0)}" y="${yy + 52}">${esc(fit(c.t, c.w - 16, 10.5))}</text>`).join('')}</g>`;
+    yy += DG.tbl + DG.sep;
+  });
+  return out + '</g>';
+}
+function objectInfo(G) {
+  return (key) => {
+    const none = {near: new Set()};
+    if (!key) return none;
+    if (key.startsWith('t:')) {
+      const n = nodeBy(key.slice(2)); if (!n) return none;
+      const near = new Set([key]);
+      G.edges.forEach((e) => { if (e.a.name === n.asset) { near.add('e:' + n.asset + '→' + e.object); near.add('t:' + e.b.name); } if (e.b.name === n.asset) { near.add('e:' + e.a.name + '→' + e.object); near.add('t:' + e.a.name); } });
+      return {near, tip: networkInfo(key).tip};
+    }
+    if (key.startsWith('e:')) return networkInfo(key);
+    const nd = G.nodes.get(key.slice(2)); if (!nd) return none;
+    const near = new Set([key]); G.edges.forEach((e) => { if (e.a === nd || e.b === nd) { near.add('e:' + e.a.name + '→' + e.object); near.add('t:' + e.a.name); near.add('t:' + e.b.name); } });
+    const oo = nd.object || {};
+    return {near, tip: `<div class="tip-h"><b>${esc(nd.name)}</b>${badge(nd.object ? objStatus(nd.object)[0] : '节点', nd.object ? objStatus(nd.object)[1] : 't-gray')}</div><div>${esc(oo.definition || '')}</div><div class="tip-f">点它看这一圈</div>`};
+  };
+}
+function drawObjectGraph(o) {
+  const host = $('object-graph'); if (!host) return;
   try {
-    buildGraph(); layout(); draw(); bindGraph();
+    const G = buildObjectGraph(o); layoutObject(G);
+    const {W, H} = G.layout, linked = new Set(G.edges.filter((e) => e.a === G.home || e.b === G.home).flatMap((e) => [e.a.name, e.b.name]));
+    const orphan = [...G.nodes.values()].filter((n) => n !== G.home && !linked.has(n.name)).map((n) => {
+      const leftSide = n.x < G.home.x, rx = leftSide ? G.home.x : G.home.x + G.home.w, ox = leftSide ? n.x + n.w : n.x, oy = n.y + n.h / 2, ey = G.home.y + G.home.h / 2;
+      return `<path class="ln orphan" d="M${rx},${ey} C${rx + (leftSide ? -DG.gap : DG.gap) * 0.55},${ey} ${ox + (leftSide ? DG.gap : -DG.gap) * 0.55},${oy} ${ox},${oy}"/>`;
+    }).join('');
+    host.innerHTML = `<svg class="diagram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="min-width:${Math.min(W, 760)}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(o.name)}这一圈">${orphan}${G.edges.map((e, i) => renderObjectEdge(G, e, i)).join('')}${[...G.nodes.values()].map((n, i) => renderObjectNode(n, i, o)).join('')}</svg>`;
+    bindGraph(host, objectInfo(G));
   } catch (e) {
     host.innerHTML = `<div class="small mute">关系图没能画出来：${esc(String((e && e.message) || e))}。跑 <code>--stage check</code> 看提醒。</div>`;
   }
 }
-function tipEl() {
-  let t = document.getElementById('tip');
-  if (!t) { t = document.createElement('div'); t.id = 'tip'; t.className = 'tip'; document.body.appendChild(t); }
-  return t;
+function objectChips(sel, key) {
+  return `<div class="chips">${OBJS.map((o) => `<span class="c${o.name === sel ? ' on' : ''}" data-${key}="${esc(o.name)}"><span class="dot" style="background:${colorOf(o.name)}"></span>${esc(o.name)}${objStatus(o)[0] !== '已验证' ? ` <span class="mute small">${esc(objStatus(o)[0])}</span>` : ''}</span>`).join('')}</div>`;
 }
-let graphBound = false;
-function bindGraph() {                             // 事件绑在容器上（图重画时 svg 会换掉，容器不换）
-  const host = $('diagram'); if (!host.addEventListener || graphBound) return;
-  graphBound = true;
-  let cur = null;
-  const hideTip = () => { const t = document.getElementById('tip'); if (t) t.style.display = 'none'; };
-  const dim = (key) => {
-    const svg = host.querySelector('svg'); if (!svg) return;
-    const near = new Set([key]);
-    if (key) EDGES.forEach((x) => { if (x.a.name === key || x.b.name === key) { near.add(x.a.name); near.add(x.b.name); near.add(x.r.name); } });
-    svg.querySelectorAll('.box').forEach((b) => b.classList.toggle('dim', !!key && !near.has(b.dataset.node)));
-    svg.querySelectorAll('.edge').forEach((b) => b.classList.toggle('dim', !!key && !near.has(b.dataset.rel)));
-  };
-  host.addEventListener('mousemove', (e) => {
-    const g = e.target.closest('.box, .edge'), key = g ? (g.dataset.node || g.dataset.rel) : null;
-    if (key !== cur) { cur = key; dim(key); }
-    if (!g) return hideTip();
-    const n = g.classList.contains('box') ? NODES.get(key) : null, ed = n ? null : EDGES.find((x) => x.r.name === key);
-    const tip = tipEl();
-    tip.innerHTML = n ? nodeTip(n) : (ed ? edgeTip(ed) : ''); tip.style.display = 'block';
-    const r = tip.getBoundingClientRect(); let x = e.clientX + 16, y = e.clientY + 18;
-    if (x + r.width > innerWidth - 8) x = Math.max(8, e.clientX - r.width - 16);
-    if (y + r.height > innerHeight - 8) y = Math.max(8, e.clientY - r.height - 14);
-    tip.style.left = x + 'px'; tip.style.top = y + 'px';
-  });
-  host.addEventListener('mouseleave', () => { cur = null; dim(null); hideTip(); });
-  host.addEventListener('click', (e) => {
-    const edge = e.target.closest('.edge'), tbl = e.target.closest('.tbl'), box = e.target.closest('.box');
-    if (edge) openRelDrawer(edge.dataset.rel);
-    else if (tbl) openDrawer(tbl.dataset.asset);
-    else if (box && NODES.get(box.dataset.node) && NODES.get(box.dataset.node).asset) openDrawer(NODES.get(box.dataset.node).asset);
-    e.stopPropagation();                           // 图里的点击由图自己处理，不再交给页面的链接处理（连线带 data-rel，会被当成跳转）
-  });
-}
-let rzTimer;
-window.addEventListener('resize', () => {          // 窗口变了按新宽度重排
-  clearTimeout(rzTimer); rzTimer = setTimeout(() => { if ($('p-overview').classList.contains('on')) renderDiagram(); }, 120);
-});
-
-// ── 各页 ──
-function renderHead() {
-  $('brand-name').textContent = O.name;
-  document.title = `${O.name} · 对象语义模型`;
-  $('head').innerHTML = `
-    <div class="eyebrow">对象语义模型</div>
-    <h1>${esc(O.name)}<span class="tag t-navy">对象</span>${M.status ? badge(M.status === 'verified' ? '已验证' : '草稿', M.status === 'verified' ? 't-green' : 't-amber') : ''}</h1>
-    <p class="def">${esc(O.definition)}</p>
-    <div class="meta">
-      <span>标识 <b><code>${esc(KEY.column)}</code></b> ${esc(KEY.name)}</span>
-      <span>粒度 <b>${esc(O.grain)}</b></span>
-      <span>时间口径 <b>${esc(O.time_basis)}</b></span>
-      <span>现有 <b>${num(O.count)}</b> 个</span>
-      <span>主数据源 <b>${assetLink(MAIN)}</b></span>
-    </div>`;
-}
-function renderOverview() {
-  const nProps = propertyGroups().reduce((n, [, items]) => n + items.length, 0);
-  const ok = CHECKS.filter((c) => c.holds === true).length, bad = CHECKS.filter((c) => c.holds === false).length;
-  const issues = ISSUES.map((c) => `<div class="issue">
-      <div class="h">${badge(c.kind, 't-red')}<span class="small mute">影响</span>${arr(c.affects).map((x) => (RELS.some((r) => r.name === x) ? relLink(x) : actLink(x))).join('、') || '<span class="mute">—</span>'}</div>
-      <div class="t">${esc(c.text)}</div>
-      <div class="small mute">依据 ${strs(c.evidence).map(withLinks).join('；')}</div></div>`).join('');
-  $('p-overview').innerHTML = `
-    <div class="card diagram-card"><h2>对象关系图 <span class="hint">对象在中间，其余节点分列左右；框里写它是什么、有哪些内容、底下是哪张表；关联键、动作、告警和依据，悬停或点击连线再看</span></h2>${legendRow()}<div class="diagram-scroll"><div id="diagram"></div></div></div>
-    <div class="tiles">
-      <div class="tile"><div class="k">关系</div><div class="v">${RELS.length}<small>条</small></div></div>
-      <div class="tile"><div class="k">动作</div><div class="v">${ACTS.length}<small>个</small></div></div>
-      <div class="tile"><div class="k">属性</div><div class="v">${nProps}<small>项</small></div><div class="s">另有组成部分 ${PARTS.length} 个</div></div>
-      <div class="tile"><div class="k">数据源</div><div class="v">${SOURCES.length}<small>张</small></div></div>
-      <div class="tile"><div class="k">数据检查</div><div class="v">${CHECKS.length}<small>笔</small></div><div class="s">成立 ${ok} · 不成立 ${bad} · 仅记录 ${CHECKS.length - ok - bad}</div></div>
-      <div class="tile${ISSUES.length ? ' warn' : ''}"><div class="k">一致性问题</div><div class="v">${ISSUES.length}<small>条</small></div></div>
-    </div>
-    <div class="two">
-      <div class="card"><h2>一致性问题 <span class="hint">数据检查发现的、数据与模型不一致的地方</span></h2>${issues || '<div class="mute">没有发现。</div>'}</div>
-      <div class="card"><h2>模型说明</h2><ol class="notes">${strs(M.notes).map((n) => `<li>${esc(n)}</li>`).join('')}</ol></div>
-    </div>`;
-  renderDiagram();
-}
-function renderDef() {
-  const idn = objs(O.identity_in).map((x) => `<tr><td>${assetLink(x.asset)}</td><td><code>${esc(arr(x.columns).join(', '))}</code></td>
-      <td>${x.unique ? badge('一对一', 't-green') : badge('一对多', 't-amber')}</td><td>${esc(x.how)}</td></tr>`).join('');
-  const states = objs(O.state).map((s) => {
-    const steps = String(s.flow || '').split('→').map((p) => p.trim()).filter(Boolean);
-    const flow = steps.map((p, i) => {
-      const opts = p.split('|').map((q) => q.trim());
-      return (i ? '<span class="ar">→</span>' : '') + opts.map((q) => `<span class="st">${esc(q)}</span>`).join('<span class="fork">或</span>');
-    }).join('');
-    const actors = ACTS.filter((a) => (a.effect || '').includes(`「${s.name}」`)).map((a) => actLink(a.name));
+function renderObjectPage() {
+  const page = $('p-object'); if (!page) return;
+  const o = objByName(SEL.object) || OBJS[0];
+  if (!o) { page.innerHTML = '<div class="card"><div class="mute">模型里还没有对象：先 `--stage put` 放进一块。</div></div>'; return; }
+  SEL.object = o.name;
+  const ps = pointersOf(o), outs = {};
+  membersOf(o).forEach((m) => objs((nodeBy(m.asset) || {}).pointers_out).forEach((p) => { if (p.object !== o.name) outs[p.object] = (outs[p.object] || []).concat(`${m.asset}.${p.column}（${p.role}）`); }));
+  const states = objs(o.state).map((s) => {
+    const flow = String(s.flow || '').split('→').map((p) => p.trim()).filter(Boolean).map((p, i) => (i ? '<span class="ar">→</span>' : '') + p.split('|').map((q) => `<span class="st">${esc(q.trim())}</span>`).join('<span class="fork">或</span>')).join('');
     return `<div class="card"><h2>${esc(s.name)} <span class="hint">${assetLink(s.asset)} · <code>${esc(s.column)}</code>${s.code_column ? '（代码 <code>' + esc(s.code_column) + '</code>）' : ''}</span></h2>
-      <div class="flow">${flow}</div>
-      ${actors.length ? `<div class="small mute" style="margin-top:8px">由动作 ${actors.join('、')} 推进</div>` : ''}
-      <div class="small mute" style="margin-top:4px">${esc(s.note || '')}${s.note ? '｜' : ''}取值：${arr(s.values).map(esc).join('、')}｜依据：${strs(s.evidence).map(withLinks).join('；')}</div></div>`;
+      <div class="flow">${flow}</div><div class="small mute" style="margin-top:6px">${esc(s.note || '')}${s.note ? '｜' : ''}取值：${arr(s.values).map(esc).join('、')}｜依据：${strs(s.evidence).map(withLinks).join('；')}</div></div>`;
   }).join('');
-  const cls = objs(O.classifications).map((c) => `<tr><td><b>${esc(c.name)}</b></td><td>${assetLink((c.by || {}).asset)} · <code>${esc((c.by || {}).column)}</code></td>
+  const cls = objs(o.classifications).map((c) => `<tr><td><b>${esc(c.name)}</b></td><td>${assetLink(dict(c.by).asset)} · <code>${esc(dict(c.by).column)}</code></td>
       <td>${arr(c.values).map((v) => `<span class="tag t-navy">${esc(v && typeof v === 'object' ? v.value : v)}${v && typeof v === 'object' && v.count != null ? ` <b style="margin-left:6px">${num(v.count)}</b>` : ''}</span>`).join('')}</td>
       <td class="small mute">${strs(c.evidence).map(withLinks).join('；')}</td></tr>`).join('');
-  $('p-def').innerHTML = `
-    <div class="card"><h2>定义</h2><div>${esc(O.definition)}</div>
-      <div class="kv"><span>标识</span><div><code>${esc(KEY.column)}</code> ${esc(KEY.name)}</div></div>
-      <div class="kv"><span>粒度</span><div>${esc(O.grain)}；${esc(O.time_basis)}</div></div>
-      <div class="kv"><span>数量</span><div>现有 ${num(O.count)} 个</div></div>
-      <div class="kv"><span>主数据源</span><div>${assetLink(MAIN)}</div></div>
-      <h3>依据</h3><ul class="notes">${strs(O.evidence).map((e) => `<li>${withLinks(e)}</li>`).join('')}</ul></div>
-    <div class="card"><h2>在各张表里的标识 <span class="hint">用哪几列认出一个${esc(O.name)}；一对一的表是它的主数据源，一对多的表挂在它下面</span></h2>
-      <table><thead><tr><th>数据源</th><th>标识列</th><th>行数</th><th>说明</th></tr></thead><tbody>${idn}</tbody></table></div>
+  const props = itemsOf(o).map(([g, items]) => `<tr><td class="mute small nw">${esc(g)}</td><td class="nw"><b>${esc(items.map((it) => it.name).join('、'))}</b></td><td class="small">${items.map((it) => `${assetLink(dict(it.source).asset)} <code>${esc(dict(it.source).column || '')}</code>`).join('；')}</td></tr>`).join('');
+  const acts = ACTS.filter((a) => a.acts_on === o.name).map(actCard).join('');
+  page.innerHTML = `
+    ${objectChips(o.name, 'object-pick')}
+    <div class="card diagram-card"><h2>「${esc(o.name)}」这一圈 <span class="hint">主表居中、左右两翼；只按真实的指向画：星型画成星、链型画成链；悬停一张表看它能直连谁</span></h2>
+      <div class="dlegend"><span class="dl-item">${lineGlyph(false, '#2457d6')} 验证过的指向</span><span class="dl-item">${lineGlyph(true, '#2457d6')} 还没验证</span><span class="dl-item">${dotGlyph('#2457d6', false)} 主表</span><span class="dl-item">${dotGlyph('#2457d6', true)} 指着它的表</span><span class="dl-t">点对象名切到那一圈</span></div>
+      <div class="diagram-scroll"><div id="object-graph"></div></div></div>
+    <div class="two">
+      <div class="card"><h2>定义</h2><div>${esc(o.definition)}</div>
+        <div class="kv"><span>标识</span><div><code>${esc(o.key.column || '—')}</code> ${esc(o.key.name || '')}</div></div>
+        <div class="kv"><span>粒度</span><div>${esc(o.grain || '未写')}；${esc(o.time_basis || '')}</div></div>
+        <div class="kv"><span>数量</span><div>现有 ${o.count != null ? num(o.count) : '未写'} 个</div></div>
+        <div class="kv"><span>主表</span><div>${o.source ? assetLink(o.source) : '没有主表（网里只有指向它的列）'}</div></div>
+        <div class="kv"><span>状态</span><div>${badge(objStatus(o)[0], objStatus(o)[1])}${arr(o.why).length ? ' <span class="small mute">' + esc(arr(o.why).join('；')) + '</span>' : ''}</div></div>
+        <h3>依据</h3><ul class="notes">${strs(o.evidence).map((e) => `<li>${withLinks(e)}</li>`).join('')}</ul>
+        ${strs(o.notes).length ? `<h3>说明</h3><ul class="notes">${strs(o.notes).map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}</div>
+      <div class="card"><h2>成员表 <span class="hint">这一圈里的表；一张表只归一个对象</span></h2>
+        <table><thead><tr><th>表</th><th>在对象里是什么</th><th>说明</th></tr></thead><tbody>
+        ${membersOf(o).map((m) => `<tr><td class="nw">${assetLink(m.asset)}</td><td class="nw">${badge(m.role || '—', 't-navy')}</td><td class="small">${esc(m.note || '')}</td></tr>`).join('') || '<tr><td colspan="3" class="mute">没有成员表</td></tr>'}</tbody></table>
+        ${Object.keys(outs).length ? `<h3>成员表还指向</h3>${Object.entries(outs).map(([k, v]) => `<div class="small">${objectLink(k)}：${v.map(esc).join('、')}</div>`).join('')}` : ''}</div>
+    </div>
+    <div class="card"><h2>指进来的指向 <span class="hint">${ps.length} 条；同一条线（指向「${esc(o.name)}」）上的任意两张表可以直接相连，不必经过主表</span></h2>
+      <table><thead><tr><th class="nw">表</th><th class="nw">列</th><th>角色</th><th class="nw">验证</th><th class="nw">非空值</th><th class="nw">能在主表找到</th><th class="nw">匹配率</th><th>备注</th></tr></thead><tbody>
+      ${ps.map((p) => `<tr data-ptr="${esc(p.asset)}"><td class="nw">${assetLink(p.asset)}</td><td class="nw"><code>${esc(p.column)}</code>${o.source ? ` <span class="mute">→</span> <code>${esc(p.to)}</code>` : ''}</td><td>${esc(p.role_shown || p.role || '')}</td>
+        <td class="nw">${pBadge(p.verification)}</td><td class="nw">${p.stats ? num(p.stats.notnull_cnt) : '—'}</td><td class="nw">${p.stats ? num(p.stats.matched_cnt) : '—'}</td><td class="nw">${p.stats ? pct(p.stats.match_rate) : '—'}</td>
+        <td class="small">${p.reliable === false ? `<span style="color:var(--red)">失效：${esc(p.issue || '')}</span>　` : ''}${arr(p.notes).map(esc).join('；')}</td></tr>`).join('') || '<tr><td colspan="8" class="mute">没有指向它的列</td></tr>'}</tbody></table></div>
     ${states}
-    ${objs(O.classifications).length ? `<div class="card"><h2>分类</h2><table><thead><tr><th>分类</th><th>依据列</th><th>取值与数量</th><th>依据</th></tr></thead><tbody>${cls}</tbody></table></div>` : ''}`;
+    ${objs(o.classifications).length ? `<div class="card"><h2>分类</h2><table><thead><tr><th>分类</th><th>依据列</th><th>取值与数量</th><th>依据</th></tr></thead><tbody>${cls}</tbody></table></div>` : ''}
+    ${itemsOf(o).length ? `<div class="card"><h2>属性 <span class="hint">每一项指向资产说明书里的列</span></h2><table><thead><tr><th>分组</th><th>属性</th><th>取自</th></tr></thead><tbody>${props}</tbody></table></div>` : ''}
+    ${acts ? `<h2 style="font-size:15px;margin:18px 0 10px">发生在它身上的动作</h2><div class="acts">${acts}</div>` : ''}`;
+  document.querySelectorAll('[data-object-pick]').forEach((el) => el.addEventListener('click', () => goTab('object', null, {object: el.dataset.objectPick})));
+  drawObjectGraph(o);
 }
-function propRows(items, withGroup) {
-  return items.map(([g, it]) => {
-    const s = it.source || {};
-    return `<tr>${withGroup ? `<td class="mute small nw">${esc(g)}</td>` : ''}<td class="nw"><b>${esc(it.name)}</b></td>
-      <td>${s.asset ? `${assetLink(s.asset)} <code>${esc(s.column || '')}</code>` : '<span class="mute">—</span>'}</td>
-      <td class="small">${it.measure ? badge('度量', 't-navy') + ' ' + esc(it.measure) : ''}${arr(it.values).length ? '取值：' + arr(it.values).map(esc).join('、') : ''}</td>
-      <td class="small">${objs(it.copies).map((c) => `${assetLink(c.asset)}：${esc(c.note)}`).join('<br>') || '<span class="mute">没有</span>'}</td></tr>`;
-  }).join('');
+
+// ── 线路图：一个对象一条线，装了它的表都在线上；同一条线上的任意两站直达 ──
+function renderLinePage() {
+  const page = $('p-line'); if (!page) return;
+  const o = objByName(SEL.line) || OBJS[0];
+  if (!o) { page.innerHTML = '<div class="card"><div class="mute">模型里还没有对象。</div></div>'; return; }
+  SEL.line = o.name;
+  const stations = [];
+  if (o.source) stations.push({asset: o.source, column: o.key.column, role: '主表 · 键', home: true, verification: 'data'});
+  pointersOf(o).forEach((p) => { if (p.asset !== o.source) stations.push({asset: p.asset, column: p.column, role: p.role_shown || p.role, verification: p.verification, stats: p.stats, reliable: p.reliable}); });
+  const C = colorOf(o.name), SW = 178, SH = 96, SX = 36, RAIL = 30, MAXROW = Math.max(1, Math.floor((($('p-line').clientWidth || 1200) - 60) / (SW + SX)));
+  const rows = []; for (let i = 0; i < stations.length; i += MAXROW) rows.push(stations.slice(i, i + MAXROW));
+  const W = MAXROW * (SW + SX) + 2 * 16, H = rows.length * (SH + RAIL + 28) + 12;
+  const parts = [];
+  rows.forEach((row, r) => {
+    const y0 = 12 + r * (SH + RAIL + 28), ry = y0 + SH + 14, n = row.length;
+    parts.push(`<path d="M${16},${ry} L${16 + n * (SW + SX) - SX},${ry}" stroke="${C}" stroke-width="5" stroke-linecap="round" fill="none"/>`);
+    if (r < rows.length - 1) parts.push(`<text x="${16 + n * (SW + SX) - SX + 6}" y="${ry + 4}" style="font-size:12px;fill:${C}">↻ 接下一行</text>`);
+    row.forEach((s, i) => {
+      const x = 16 + i * (SW + SX), v = PV[s.verification] || PV.static, stat = s.stats ? `非空 ${num(s.stats.notnull_cnt)} · 匹配 ${pct(s.stats.match_rate)}` : (s.home ? '主表：一行一个' + esc(o.name) : '没法验（没有主表）');
+      parts.push(`<g class="stn" data-asset="${esc(s.asset)}"><rect x="${x}" y="${y0}" width="${SW}" height="${SH}" rx="9" fill="#fff" stroke="#dfe5ec" stroke-width="1"/>
+        <rect x="${x}" y="${y0}" width="${SW}" height="5" rx="2" fill="${C}"/>
+        <text class="tname" x="${x + 12}" y="${y0 + 26}">${esc(fit(s.asset, SW - 24, 12, true))}</text>
+        <text class="grain" x="${x + 12}" y="${y0 + 45}" style="font-family:var(--mono)">${esc(fit(s.column + (s.home ? '  ' + (o.key.name || '') : ''), SW - 24, 11.5))}</text>
+        <text class="mark" x="${x + 12}" y="${y0 + 62}">${esc(fit(s.role || '', SW - 24, 10.5))}</text>
+        <text class="mark" x="${x + 12}" y="${y0 + 79}" style="fill:${v[1] === 't-green' ? '#1a7f4b' : v[1] === 't-amber' ? '#b45309' : v[1] === 't-red' ? '#c0392b' : '#7d8a9a'}">${esc(fit((PV[s.verification] || PV.static)[0] + ' · ' + stat, SW - 24, 10.5))}</text>
+        <line x1="${x + SW / 2}" y1="${y0 + SH}" x2="${x + SW / 2}" y2="${ry}" stroke="${C}" stroke-width="1.5"/>
+        <circle cx="${x + SW / 2}" cy="${ry}" r="${s.home ? 7 : 5.5}" fill="${s.home ? C : '#fff'}" stroke="${C}" stroke-width="2"/></g>`);
+    });
+  });
+  page.innerHTML = `
+    ${objectChips(o.name, 'line-pick')}
+    <div class="card diagram-card"><h2>线路图：「${esc(o.name)}」这条线 <span class="hint">装了它的表都在线上（${stations.length} 站）；同一条线上的任意两站直达，不必经过主表；实心站是主表</span></h2>
+      <p class="rail-note">${esc(o.definition || '')}${o.source ? `　主表 ${assetLink(o.source)} · 键 <code>${esc(o.key.column)}</code>` : '　没有主表：这条线上的表没法做指向检查，凭名字 / 血缘认。'}</p>
+      <div class="diagram-scroll"><div id="line-graph"><svg class="diagram" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="min-width:${Math.min(W, 760)}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${esc(o.name)}线路图">${parts.join('')}</svg></div></div></div>`;
+  document.querySelectorAll('[data-line-pick]').forEach((el) => el.addEventListener('click', () => goTab('line', null, {line: el.dataset.linePick})));
+  bindGraph($('line-graph'), (key) => {
+    const none = {near: new Set()};
+    if (!key || !key.startsWith('t:')) return none;
+    const near = new Set([key]); stations.forEach((s) => near.add('t:' + s.asset));
+    return {near, tip: networkInfo(key).tip};
+  });
 }
-function propTable(items, withGroup) {
-  const fams = []; const seen = new Set();
-  items.forEach(([, it]) => { const s = it.source || {}; if (s.asset && s.family && !seen.has(s.asset + s.family)) { seen.add(s.asset + s.family); fams.push(s); } });
-  return `<table><thead><tr>${withGroup ? '<th>分组</th>' : ''}<th>属性</th><th>取自</th><th>口径</th><th>别处的副本</th></tr></thead><tbody>${propRows(items, withGroup)}</tbody></table>
-  ${fams.length ? `<h3>涉及的族 <span class="mute small">（来自资产说明书，点开看逐列）</span></h3>${familiesHtml(fams)}` : ''}`;
+
+// ── 矩阵：行是表（按对象分组），列是对象；同一列里有两张表就能直连 ──
+function renderMatrix() {
+  const page = $('p-matrix'); if (!page) return;
+  const groups = OBJS.map((o) => ({o, nodes: NODES.filter((n) => n.object === o.name)})).concat(NODES.some((n) => !n.object || !objByName(n.object)) ? [{o: {name: '未归属'}, nodes: NODES.filter((n) => !n.object || !objByName(n.object))}] : []);
+  const rows = [];
+  groups.forEach((g) => {
+    rows.push(`<tr class="grp"><td colspan="${OBJS.length + 2}">${esc(g.o.name)}${g.o.source ? '　<span class="mute small">主表 ' + esc(g.o.source) + ' · 键 <code>' + esc(dict(g.o.key).column) + '</code></span>' : ''}${g.o.status ? '　' + badge(objStatus(g.o)[0], objStatus(g.o)[1]) : ''}</td></tr>`);
+    g.nodes.forEach((n) => {
+      rows.push(`<tr data-asset-row="${esc(n.asset)}"><td class="nw">${assetLink(n.asset)}</td><td class="nw small mute">${esc(n.role || '')}</td>${OBJS.map((o) => {
+        if (o.source === n.asset) return `<td class="home"><span class="ptr-chip home"><span class="dot" style="background:${colorOf(o.name)}"></span><code>${esc(dict(o.key).column)}</code> 主表</span></td>`;
+        const ps = objs(n.pointers_out).filter((p) => p.object === o.name);
+        return `<td>${ps.map((p) => ptrChip(p, o.name)).join('') || ''}</td>`;
+      }).join('')}</tr>`);
+    });
+  });
+  page.innerHTML = `<div class="card"><h2>表 × 指向 <span class="hint">同一列里有两张表，它们就可以直接相连（不必经过主表）；加粗的格子是主表；划线的是失效的键</span></h2>
+    <div style="overflow-x:auto"><table class="matrix"><thead><tr><th class="nw">表</th><th class="nw">在对象里</th>${OBJS.map((o) => `<th class="obj" style="border-bottom-color:${colorOf(o.name)}"><span class="dot" style="background:${colorOf(o.name)};margin-right:6px"></span>${esc(o.name)}${o.status === 'dangling' ? ' <span class="mute small">没有主表</span>' : ''}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>
+    ${UNASSIGNED.length ? `<div class="small mute" style="margin-top:10px">还没归指向的关系列：${UNASSIGNED.map((u) => `<a class="al" data-asset="${esc(u.asset)}">${esc(u.asset)}</a>.${esc(u.column)}`).join('、')}</div>` : ''}</div>`;
 }
-function familiesHtml(fams) {
-  return fams.map(({asset, family}) => {
-    const f = ((DRILL[asset] || {}).families || []).find((x) => x.id === family); if (!f) return '';
-    return `<details class="fam"><summary><b>${esc(f.name)}</b>${badge(roleText(f.role), 't-gray')}<span class="mute small">${esc(f.meaning)}</span><span class="mute small" style="font-family:var(--mono)">${esc(asset)}</span></summary>
-      <table><thead><tr><th>列</th><th>中文名</th><th>类型</th><th>取数方式</th><th>物理来源</th></tr></thead><tbody>
-      ${objs(f.columns).map((c) => `<tr><td style="font-family:var(--mono);font-size:12px">${esc(c.name)}</td><td>${esc(c.comment)}</td><td class="mute small">${esc(c.type || '—')}</td>
-        <td class="small">${esc(LINEAGE[c.lineage_kind] || c.lineage_kind || '—')}</td><td class="mute small" style="font-family:var(--mono);font-size:11px">${esc(arr(c.origin).map((o) => o.table + '.' + o.field).join('、') || '常量/变量')}</td></tr>`).join('')}</tbody></table></details>`;
-  }).join('');
-}
-function renderProps() {
-  const flat = propertyGroups().flatMap(([name, items]) => items.map((it) => [name, it]));
-  const parts = PARTS.map((p) => `<div class="card"><div class="part-head"><h2 style="margin:0">${esc(p.name)}</h2>${badge(p.kind, 't-gray')}${badge(p.cardinality, 't-blue')}
-      <span class="mute small">每个对象${esc(p.per_object || '')} · ${esc(p.grain || '')}</span></div>
-      <div class="small mute">数据源 ${assetLink(p.source)}｜部分自己的键 <code>${esc(arr(p.key).join(', '))}</code>｜挂在对象上用的键 <code>${esc(arr(p.attach_key).join(', '))}</code></div>
-      <h3>属性</h3>${propTable(itemsOf(p).map((it) => [p.name, it]), false)}
-      ${objs(p.carried_copies).length ? `<div class="small" style="margin-top:8px"><span class="mute">表里另带的副本：</span>${p.carried_copies.map((c) => `${assetLink(c.asset)} 的 <code>${esc(arr(c.columns).join(', '))}</code>：${esc(c.note)}`).join('；')}</div>` : ''}
-    </div>`).join('');
-  $('p-props').innerHTML = `
-    <div class="card"><h2>属性 <span class="hint">每一项指向资产说明书里的列；点开族看逐列明细</span></h2>${propTable(flat, true)}</div>
-    <h2 style="font-size:15px;margin:18px 0 10px">组成部分</h2>
-    <div class="small mute" style="margin:-4px 0 10px">它们不是独立的对象，是${esc(O.name)}的组成部分，通过对象标识挂在它下面。</div>${parts}`;
-}
-function renderRel() {
-  const short = (x, verb) => (x ? `<div class="small" style="margin-top:6px">由动作 ${actLink(x)} ${verb}</div>` : '');
-  const cards = RELS.map((r) => {
-    const m = r.multiplicity || {}, [vt, vc] = V[r.verification] || ['未做数据验证', 't-gray'];
-    const keys = objs(r.keys).map((k) => `<div class="keyline">${badge(k.reliable === false ? '失效' : '有效', k.reliable === false ? 't-red' : 't-green')}
-        <code>${esc(k.from && k.from.column)}</code><span class="mute">·</span>${assetLink(k.from && k.from.asset)}<span class="mute">→</span>
-        ${k.to && typeof k.to === 'object' ? `<code>${esc(k.to.column)}</code><span class="mute">·</span>${assetLink(k.to.asset)}` : '<span class="mute">对端未接入</span>'}</div>
-        ${k.reliable === false ? `<div class="small" style="color:var(--red);margin:0 0 4px 58px">${esc(k.note || '')}</div>` : ''}`).join('');
-    const ev = evLines(r.evidence);
-    return `<div class="card rel-card" data-rel="${esc(r.name)}">
-      <div class="rel-h">${badge(r.kind, KIND[style(r)][1])}<b>${esc(r.name)}</b>
-        <span class="path">${esc(r.from)} <i>${esc(m.from)}</i> ── <i>${esc(m.to)}</i> ${esc(r.to)}</span>
-        <span class="right">${badge(vt, vc)}</span></div>
-      <div class="rel-b">
-        <div><div class="lab">关联键</div>${keys || '<div class="mute small">没有可连的列</div>'}
-          ${r.target && r.target.known === false ? `<div class="small" style="color:var(--amber);margin-top:6px">${esc(r.target.note)}</div>` : ''}
-          ${short(r.produced_by, '产生')}${r.changed_by && r.changed_by !== r.produced_by ? short(r.changed_by, '改变') : ''}</div>
-        <div><div class="lab">证据</div><ul class="ev">${ev}</ul>
-          ${arr(r.cited).length ? `<div class="small mute" style="margin-top:6px">数据检查：${arr(r.cited).map(checkLink).join('　')}</div>` : ''}</div>
-        <div><div class="lab">说明</div>${strs(r.notes).map((n) => `<div class="small">${esc(n)}</div>`).join('') || '<div class="mute small">—</div>'}</div>
-      </div></div>`;
-  }).join('');
-  const kinds = [...new Set(RELS.map((r) => r.kind))];
-  $('p-rel').innerHTML = `<div class="small mute" style="margin:2px 0 12px">关系类型不设枚举，由模型按业务命名（这里有 ${kinds.map((k) => `«${esc(k)}»`).join(' ')}）。证据强弱：ETL 加工中已关联 &gt; 血缘同源 &gt; 仅同名并经数据验证。一条关系可有多组关联键，失效的键不能用于取数。</div>
-    <div style="display:flex;flex-direction:column;gap:12px">${cards}</div>`;
-}
-function renderAct() {
-  const cards = ACTS.map((a) => `<div class="card act" data-act="${esc(a.name)}"><h3>${esc(a.name)} ${badge(a.basis, BASIS[a.basis] || 't-gray')}</h3>
-      <div class="row"><span>作用于</span>${esc(a.acts_on)}</div>
+
+// ── 动作 ──
+function actCard(a) {
+  return `<div class="card act" data-act="${esc(a.name)}"><h3>${esc(a.name)} ${badge(a.basis, BASIS[a.basis] || 't-gray')}</h3>
+      <div class="row"><span>作用于</span>${objByName(a.acts_on) ? objectLink(a.acts_on) : assetLink(a.acts_on)}</div>
       <div class="row"><span>效果</span>${esc(a.effect)}</div>
       <div class="row"><span>记录在</span>${objs(a.recorded_in).map((x) => `${assetLink(x.asset)} 的 ${arr(x.columns).map((c) => '<code>' + esc(c) + '</code>').join('、')}`).join('；') || '<span class="mute">没有记录</span>'}</div>
       <div class="row small mute">${esc(BASIS_WHY[a.basis] || '')}${arr(a.cited).length ? `　数据检查：${arr(a.cited).map(checkLink).join(' ')}` : ''}</div>
-      ${strs(a.notes).length ? `<ul>${a.notes.map((n) => `<li>${withLinks(n)}</li>`).join('')}</ul>` : ''}</div>`).join('');
+      ${strs(a.notes).length ? `<ul>${strs(a.notes).map((n) => `<li>${withLinks(n)}</li>`).join('')}</ul>` : ''}</div>`;
+}
+function renderAct() {
   $('p-act').innerHTML = `<div class="small mute" style="margin:2px 0 12px">对象身上发生的事：怎么产生、状态怎么变、关系怎么变，以及能在哪张表的哪几列找到记录。依据分三种：事件记录（有专门记录）· 状态快照（只保留当前值）· 数据推断（无直接记录）。</div>
-    <div class="acts">${cards}</div>`;
+    <div class="acts">${ACTS.map(actCard).join('') || '<div class="mute">还没有动作</div>'}</div>`;
+}
+
+// ── 概览 / 数据验证 ──
+function renderHead() {
+  $('brand-name').textContent = '对象语义模型（网）';
+  const st = M.status === 'verified' ? ['已验证', 't-green'] : ['草稿', 't-amber'];
+  const ps = dict(COV.pointer_states);
+  $('head').innerHTML = `
+    <div class="eyebrow">对象语义模型（网）</div>
+    <h1>${COV.objects != null ? COV.objects : OBJS.length} 个对象 · ${COV.assets != null ? COV.assets : NODES.length} 张表 ${badge(st[0], st[1])}</h1>
+    <p class="def">${RULE}</p>
+    <div class="meta">
+      <span>对象 <b>${COV.objects != null ? COV.objects : OBJS.length}</b> 个（已验证 ${COV.verified_objects != null ? COV.verified_objects : '-'}、未接入主表 ${COV.dangling != null ? COV.dangling : '-'}）</span>
+      <span>指向 <b>${COV.pointers != null ? COV.pointers : '-'}</b> 条（通过 ${ps.data || 0}、含告警 ${ps.data_warn || 0}、未通过 ${ps.refuted || 0}、未验证 ${ps.unchecked || 0}、没法验 ${ps.static || 0}）</span>
+      <span>边 <b>${COV.edges != null ? COV.edges : EDGES.length}</b> 条</span>
+      <span>数据检查 <b>${CHECKS.length}</b> 笔</span>
+    </div>`;
+}
+function renderOverview() {
+  const ok = CHECKS.filter((c) => c.holds === true).length, bad = CHECKS.filter((c) => c.holds === false).length;
+  const issues = ISSUES.map((c) => `<div class="issue">
+      <div class="h">${badge(c.kind, 't-red')}<span class="small mute">影响</span>${arr(c.affects).map((x) => (objByName(x) ? objectLink(x) : ACTS.some((a) => a.name === x) ? actLink(x) : assetLink(x))).join('、') || '<span class="mute">—</span>'}</div>
+      <div class="t">${esc(c.text)}</div>
+      <div class="small mute">依据 ${strs(c.evidence).map(withLinks).join('；')}</div></div>`).join('');
+  const otable = OBJS.map((o) => {
+    const outs = {}; membersOf(o).forEach((m) => objs((nodeBy(m.asset) || {}).pointers_out).forEach((p) => { if (p.object !== o.name) outs[p.object] = 1; }));
+    return `<tr><td class="nw"><span class="dot" style="background:${colorOf(o.name)};margin-right:6px"></span>${objectLink(o.name)}</td>
+      <td class="nw">${o.source ? `${assetLink(o.source)}<div class="mute small" style="font-family:var(--mono)">键 ${esc(o.key.column || '')}</div>` : '<span class="mute">没有主表</span>'}</td>
+      <td class="small">${membersOf(o).filter((m) => m.asset !== o.source).map((m) => assetLink(m.asset)).join('、') || '—'}</td>
+      <td class="nw">${arr(o.holders).length} 张</td><td class="small">${Object.keys(outs).map(objectLink).join('、') || '—'}</td><td class="nw">${badge(objStatus(o)[0], objStatus(o)[1])}</td></tr>`;
+  }).join('');
+  $('p-overview').innerHTML = `
+    <div class="tiles">
+      <div class="tile"><div class="k">对象</div><div class="v">${OBJS.length}<small>个</small></div><div class="s">未接入主表 ${OBJS.filter((o) => o.status === 'dangling').length} 个</div></div>
+      <div class="tile"><div class="k">表</div><div class="v">${NODES.length}<small>张</small></div><div class="s">说明书已验证 ${NODES.filter((n) => n.manual_status === 'verified').length} 张</div></div>
+      <div class="tile"><div class="k">指向</div><div class="v">${OBJS.reduce((s, o) => s + pointersOf(o).length, 0)}<small>条</small></div><div class="s">边 ${EDGES.length} 条（只到主表）</div></div>
+      <div class="tile"><div class="k">数据检查</div><div class="v">${CHECKS.length}<small>笔</small></div><div class="s">成立 ${ok} · 不成立 ${bad} · 仅记录 ${CHECKS.length - ok - bad}</div></div>
+      <div class="tile${ISSUES.length ? ' warn' : ''}"><div class="k">一致性问题</div><div class="v">${ISSUES.length}<small>条</small></div></div>
+    </div>
+    <div class="card"><h2>对象一览 <span class="hint">对象是网上的圈；点对象名看这一圈，全网见 <a data-goto="network">全网</a>，谁能直连谁见 <a data-goto="matrix">矩阵</a></span></h2>
+      <table><thead><tr><th class="nw">对象</th><th class="nw">主表 · 键</th><th>其它成员表</th><th class="nw">被谁指着</th><th>成员表还指向</th><th class="nw">状态</th></tr></thead><tbody>${otable}</tbody></table>
+      ${UNASSIGNED.length ? `<div class="small mute" style="margin-top:10px">还没归指向的关系列 ${UNASSIGNED.length} 个：${UNASSIGNED.slice(0, 8).map((u) => `${esc(u.asset)}.${esc(u.column)}`).join('、')}${UNASSIGNED.length > 8 ? '…' : ''}</div>` : ''}</div>
+    <div class="two">
+      <div class="card"><h2>一致性问题 <span class="hint">数据检查发现的、数据与模型不一致的地方</span></h2>${issues || '<div class="mute">没有发现。</div>'}</div>
+      <div class="card"><h2>模型说明</h2><ol class="notes">${strs(M.notes).map((n) => `<li>${esc(n)}</li>`).join('')}</ol>
+        ${arr(dict(M.reminders).gaps).length || arr(dict(M.reminders).reminders).length ? `<div class="small mute" style="margin-top:8px">出稿时的提醒：缺口 ${arr(dict(M.reminders).gaps).length} 条、提醒 ${arr(dict(M.reminders).reminders).length} 条（见 object_model.md 抬头）</div>` : ''}</div>
+    </div>`;
 }
 function renderSrc() {
-  const src = SOURCES.map((s) => `<tr data-asset-row="${esc(s.asset)}"><td class="nw">${assetLink(s.asset)}</td><td class="nw">${badge(s.role, 't-navy')}</td>
-      <td class="small wide">${feedText(s.feeds)}</td>
-      <td class="nw">${arr(s.anchor).length ? `<code>${esc(s.anchor.join(', '))}</code>` : '—'}</td>
-      <td class="nw">${s.anchor_unique === true ? badge('一对一', 't-green') : s.anchor_unique === false ? badge('一对多', 't-amber') : '—'}</td>
-      <td class="small nw">${esc(s.grain || '')}<div class="mute mono" style="font-size:11.5px">${esc(s.grain_columns || '')}</div><div>${esc(s.time_basis || '')}</div></td>
-      <td class="nw">${badge(s.manual_status === 'verified' ? '已验证' : s.manual_status, s.manual_status === 'verified' ? 't-green' : 't-gray')}</td></tr>`).join('');
+  const src = NODES.map((n) => `<tr data-asset-row="${esc(n.asset)}"><td class="nw">${assetLink(n.asset)}</td><td class="nw">${n.object && objByName(n.object) ? objectLink(n.object) : '<span class="mute">未归属</span>'}${n.role ? badge(n.role, 't-navy') : ''}</td>
+      <td class="small wide">${esc(n.one_sentence || '')}</td><td class="nw"><code>${esc(n.grain || '')}</code></td><td class="nw">${n.rows != null ? num(n.rows) : '—'}</td>
+      <td class="nw">${badge(n.manual_status === 'verified' ? '已验证' : n.manual_status, n.manual_status === 'verified' ? 't-green' : 't-gray')}</td></tr>`).join('');
+  const prof = PROFILE.map((r) => `<tr><td class="nw" style="font-family:var(--mono);font-size:12px">${esc(r.sid || '')}</td><td class="nw">${esc(r.object || '')}</td><td class="nw">${assetLink(r.asset)}</td><td class="nw"><code>${esc(r.column)}</code></td>
+      <td class="nw">${num(r.row_cnt)}</td><td class="nw">${num(r.notnull_cnt)}</td><td class="nw">${num(r.distinct_cnt)}</td><td class="nw">${r.object ? num(r.matched_cnt) : '—'}</td><td class="nw">${r.object ? pct(r.match_rate) : '—'}</td>
+      <td class="nw">${r.object ? (r.identity === true ? badge('全部匹配', 't-green') : r.holds === true ? badge('阈值内', 't-amber') : r.holds === false ? badge('不成立', 't-red') : badge('判不了', 't-gray')) : badge('只留证', 't-gray')}</td></tr>`).join('');
   const ck = CHECKS.map((c) => `<tr data-check="${esc(c.id)}"><td class="nw" style="font-family:var(--mono);font-size:12px">${esc(c.id)}</td><td class="nw">${esc(c.kind)}</td>
-      <td class="small mono">${esc(arr(c.assets).join('、'))}</td><td>${esc(c.purpose)}</td>
+      <td class="small">${esc(arr(c.assets).join('、'))}</td><td>${esc(c.purpose)}</td>
       <td class="nw"><code>${esc(c.claim || '仅记录')}</code></td>
       <td class="nw">${c.holds === true ? badge('成立', 't-green') : c.holds === false ? badge('不成立', 't-red') : badge('仅记录', 't-gray')}</td>
       <td class="nw" style="font-family:var(--mono);font-size:12px">${esc(c.result)}</td>
       <td class="nw small">${c.sql ? `<details><summary class="mute">SQL</summary><pre class="sql">${esc(c.sql)}</pre></details>` : '—'}</td></tr>`).join('');
   $('p-src').innerHTML = `
-    <div class="card"><h2>数据映射 <span class="hint">每张表映射到模型的哪些部分；用哪几列认出对象，决定一对一还是一对多</span></h2>
-      <table><thead><tr><th class="nw">数据源</th><th class="nw">角色</th><th>映射到</th><th class="nw">对象标识列</th><th class="nw">行数</th><th class="nw">粒度与时间口径</th><th class="nw">资产说明书</th></tr></thead><tbody>${src}</tbody></table></div>
-    <div class="card"><h2>数据检查 <span class="hint">表与表之间的检查，是关系和动作的证据；每张表自己的粒度键检查记在各自的资产说明书里</span></h2>
-      <table><thead><tr><th class="nw">编号</th><th class="nw">类型</th><th class="nw">涉及的表</th><th>目的</th><th class="nw">主张</th><th class="nw">结论</th><th class="nw">结果</th><th class="nw">SQL</th></tr></thead><tbody>${ck}</tbody></table></div>
-    ${ISSUES.length ? `<div class="small mute">一致性问题 ${ISSUES.length} 条，见 <a data-goto="overview">概览</a>。</div>` : ''}`;
+    <div class="card"><h2>表 <span class="hint">每张表归哪个对象、一行是什么；表自己的粒度键检查记在它的资产说明书里</span></h2>
+      <table><thead><tr><th class="nw">表</th><th class="nw">归属</th><th>一行是什么</th><th class="nw">粒度键</th><th class="nw">行数</th><th class="nw">说明书</th></tr></thead><tbody>${src}</tbody></table></div>
+    <div class="card"><h2>指向检查 <span class="hint">每个指向一行：非空值里有多少能在主表里找到；由工具按模型里写的指向起草</span></h2>
+      <table><thead><tr><th class="nw">语句</th><th class="nw">对象</th><th class="nw">表</th><th class="nw">列</th><th class="nw">行数</th><th class="nw">非空值</th><th class="nw">去重</th><th class="nw">找到</th><th class="nw">匹配率</th><th class="nw">结论</th></tr></thead><tbody>${prof || '<tr><td colspan="10" class="mute">还没记录</td></tr>'}</tbody></table></div>
+    <div class="card"><h2>检查 <span class="hint">模型自己写的 SQL 与主张；指向检查也记成一笔，编号可供引用</span></h2>
+      <table><thead><tr><th class="nw">编号</th><th class="nw">类型</th><th>涉及的表</th><th>目的</th><th class="nw">主张</th><th class="nw">结论</th><th class="nw">结果</th><th class="nw">SQL</th></tr></thead><tbody>${ck || '<tr><td colspan="8" class="mute">还没有检查</td></tr>'}</tbody></table></div>`;
 }
 
 document.addEventListener('click', (e) => {
-  const gr = e.target.closest('[data-goto-rel]'); if (gr) { closeDrawer(); return goTab('rel', `#p-rel [data-rel="${gr.dataset.gotoRel}"]`); }
+  const og = e.target.closest('[data-object-go]'); if (og) { closeDrawer(); return goTab('object', null, {object: og.dataset.objectGo}); }
+  const lg = e.target.closest('[data-line-go]'); if (lg) { closeDrawer(); return goTab('line', null, {line: lg.dataset.lineGo}); }
   const goto = e.target.closest('[data-goto]'); if (goto) { closeDrawer(); return goTab(goto.dataset.goto); }
   const ck = e.target.closest('[data-check]'); if (ck) { closeDrawer(); return goTab('src', `tr[data-check="${ck.dataset.check}"]`); }
-  const al = e.target.closest('[data-asset]'); if (al) return openDrawer(al.dataset.asset);
-  const rl = e.target.closest('[data-rel]'); if (rl) { closeDrawer(); return goTab('rel', `#p-rel [data-rel="${rl.dataset.rel}"]`); }
+  const al = e.target.closest('[data-asset]'); if (al && al.dataset.asset) return openDrawer(al.dataset.asset);
   const ac = e.target.closest('[data-act]'); if (ac) { closeDrawer(); return goTab('act', `#p-act .act[data-act="${ac.dataset.act}"]`); }
 });
 $('mask').addEventListener('click', closeDrawer);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+let rzTimer;
+window.addEventListener('resize', () => {          // 窗口变了按新宽度重排
+  clearTimeout(rzTimer); rzTimer = setTimeout(() => { if ($('p-network').classList.contains('on')) renderNetworkPage(); if ($('p-line').classList.contains('on')) renderLinePage(); }, 150);
+});
 
 // 每一页独立渲染：哪一页出错就在哪一页说明，不拖垮别的页（模型写得再不规范，页面也不该白屏）
 function safe(id, fn) {
@@ -915,9 +960,9 @@ function safe(id, fn) {
   }
 }
 renderNav(); renderHead();
-safe('p-overview', renderOverview); safe('p-def', renderDef); safe('p-props', renderProps);
-safe('p-rel', renderRel); safe('p-act', renderAct); safe('p-src', renderSrc);
-goTab(TABS.some(([id]) => id === location.hash.slice(1)) ? location.hash.slice(1) : 'overview');
+safe('p-overview', renderOverview); safe('p-matrix', renderMatrix); safe('p-act', renderAct); safe('p-src', renderSrc);
+const start = parseHash();
+goTab(TABS.some(([id]) => id === start) ? start : 'overview');
 </script>
 </body>
 </html>

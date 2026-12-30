@@ -26,7 +26,9 @@ SHARED = ["CheckError", "_FORBIDDEN", "ensure_readonly",
           "_agg", "_eval", "evaluate_claim",
           # 把一笔检查说清楚：结论、原因、数据实际是什么、是恒等式还是阈值——两个技能的 log --try 与报告共用
           "_fmt_val", "_n2", "_unparse", "_counterexamples", "explain_claim", "claim_type", "CLAIM_TYPE_LABELS", "summarize_table",
-          "_now", "read_log", "append_log"]
+          "_now", "read_log", "append_log",
+          # 语句结果按编号记（画像 / 指向检查共用一个办法）：只认第一张表、不拿报错或被截断的结果当证据、编号 + SQL 是一条语句的身份
+          "_first_table", "_SID_RE", "statement_fingerprint", "make_statement_result", "match_result_files"]
 
 # 赋值语句前面的说明注释（ast 的行区间不含它），按名字补回去
 LEADING_COMMENTS = {

@@ -1,29 +1,31 @@
 #!/usr/bin/env python3
-"""object —— 对象语义模型入口（对象本体技能 dws-object-ontology）。
+"""object —— 对象语义模型（网）入口（对象本体技能 dws-object-ontology）。
 
-对象技能是**模型当分析师**：读各表的资产说明书，判断一组表描述的对象是什么、表和表怎么连，
-写成一份结构化的对象语义模型，再用数据验证。本入口是工具那一侧，只做三件事：
-    从各表说明书拼跨表事实（不读知识草稿、不解析 SQL）
-    起草关联列画像 SQL（纯统计，数据验证的第一步）
+对象技能是**模型当分析师**：读各表的资产说明书，判断哪些表描述同一个对象、哪张表的哪一列指向谁，一块一块写成网，
+再用数据验证。本入口是工具那一侧，只做四件事：
+    从各表说明书拼跨表事实，按"指向"分页（不读知识草稿、不解析 SQL）
+    按模型写的指向起草检查 SQL（一个对象一条语句、每组指向一行）
     记模型做的数据检查：模型写一句主张，工具按结果算真假
+    按模型推网（边、直连、悬空）、提提醒、渲染
 
 用法:
-    python run.py --object-dir {对象目录}                                  # 准备：认出下面的资产目录并登记 + 跨表事实 + 空骨架 + 画像脚本
-    python run.py --object-dir {对象目录} --assets {资产目录1},{资产目录2},…   # 资产目录不在对象目录下时，逐个指定（登记 + 准备）
-    python run.py --object-dir {对象目录} --stage inspect --asset 表名 | --column 列名 | --search 关键字
+    python run.py --object-dir {网目录}                                  # 准备：认出下面的资产目录并登记 + 跨表事实 + 骨架
+    python run.py --object-dir {网目录} --assets {资产目录1},{资产目录2},…   # 资产目录不在网目录下时，逐个指定（登记 + 准备）
+    python run.py --object-dir {网目录} --stage inspect --object 键列名 | --asset 表名 | --column 列名 | --search 关键字
     python run.py --stage schema                                           # 模型的结构 + 怎么记检查（不用带 --object-dir）
-    python run.py --object-dir {对象目录} --stage log-profile --result-file _internal/object/profile/results
-    python run.py --object-dir {对象目录} --stage log --purpose "…" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.txt
-    python run.py --object-dir {对象目录} --stage report       # 重判全部记录，出检查报告
-    python run.py --object-dir {对象目录} --stage check        # 模型的提醒（缺口 / 提醒），不拦
-    python run.py --object-dir {对象目录} --stage render       # 出 object_model.md / .json / .html
+    python run.py --object-dir {网目录} --stage put --file 块.json           # 把一块（一个对象 / 动作与问题）合并进网
+    python run.py --object-dir {网目录} --stage check                        # 提醒 + 按指向起草检查语句（profile/ 每条一个文件）
+    python run.py --object-dir {网目录} --stage log-profile --result-file _internal/object/profile/results
+    python run.py --object-dir {网目录} --stage log [--try] --purpose "…" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.json
+    python run.py --object-dir {网目录} --stage report       # 重判全部记录，出检查报告
+    python run.py --object-dir {网目录} --stage render       # 出 object_model.md / .json / .html
 
-对象级在资产级的上一层：{对象目录} 是放着几张表的资产目录的那一层文件夹，对象语义模型就放在这里（和资产目录同级）；
-{资产目录} 是它的直接子文件夹（/analyze 的输出目录，资产本体技能 dws-asset-ontology 出的 asset_manual.json 也在里面）。
-只指定对象目录，下面的资产目录自动认出来；资产目录散在别处时才用 --assets。对象级只读各表的资产说明书。
-本技能往对象目录里写：
-    object_model.md / .json / .html       对象语义模型
-    _internal/object/                     assets.json、facts.md、model_skeleton.json、model.json、profile.sql、
+对象级在资产级的上一层：{网目录} 是放着几张表的资产目录的那一层文件夹（直接放着，或隔一层业务文件夹），对象语义模型就放在这里；
+{资产目录} 是 /analyze 的输出目录，资产本体技能 dws-asset-ontology 出的 asset_manual.json 也在里面。
+只指定网目录，下面的资产目录自动认出来；资产目录散在别处时才用 --assets。对象级只读各表的资产说明书。
+本技能往网目录里写：
+    object_model.md / .json / .html       对象语义模型（网）
+    _internal/object/                     assets.json、facts.md、model_skeleton.json、model.json、profile_script.json、profile/、
                                           data_log.jsonl、data_evidence.json、verification_report.md
 查数据由模型经库访问能力（内网是 dbkit）执行，本技能不连库。
 
@@ -36,6 +38,7 @@ import argparse
 import re
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -46,15 +49,14 @@ import object_checks as oc  # noqa: E402
 import object_model as om  # noqa: E402
 import object_view as ov  # noqa: E402
 
-STAGES = ("prepare", "inspect", "schema", "log-profile", "log", "report", "check", "render")
+STAGES = ("prepare", "inspect", "schema", "put", "check", "log-profile", "log", "report", "render")
 STAGES_WITHOUT_DIR = ("schema",)
 
 
 def _open(args, discover: bool = False) -> tuple:
     """--object-dir → (跨表事实, 登记方式, 没认出的子文件夹)。没登记、某张表没说明书都是参数错误（exit 2）。
 
-    只有 prepare 会登记：带 --assets 就按指定的登记，不带就按"一个文件夹 = 一个对象"认对象目录下的资产目录；
-    其余阶段一律凭登记表。
+    只有 prepare 会登记：带 --assets 就按指定的登记，不带就认网目录下的资产目录；其余阶段一律凭登记表。
     """
     try:
         assets, mode, skipped = ov.load_registered(
@@ -75,29 +77,33 @@ def _model_path(args) -> Path:
     return Path(args.model) if args.model else ov.work_dir_of(args.object_dir) / "model.json"
 
 
-def _load_model(args) -> dict:
-    p = _model_path(args)
-    if not p.exists():
-        print(f"错误: 找不到模型 {p}——把 model_skeleton.json 另存为 model.json，按 `--stage schema` 的说明写好后重试",
-              file=sys.stderr)
-        sys.exit(2)
+def _load_json(p: Path, what: str) -> dict:
     try:
-        model = om.load_model(p)
+        data = json.loads(Path(p).read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as e:
         print(f"错误: {p} 不是合法 JSON：{e}", file=sys.stderr)
         sys.exit(1)
-    if not isinstance(model, dict):
+    if not isinstance(data, dict):
         print(f"错误: {p} 的最外层必须是 JSON 对象", file=sys.stderr)
         sys.exit(1)
-    return model
+    return data
+
+
+def _load_model(args) -> dict:
+    p = _model_path(args)
+    if not p.exists():
+        print(f"错误: 找不到模型 {p}——先 `--stage put --file 块.json` 把对象块一块一块放进去（块照 model_skeleton.json 里预填的改）",
+              file=sys.stderr)
+        sys.exit(2)
+    return _load_json(p, "模型")
 
 
 def _read_text(inline: str, paths, what: str) -> str:
-    """结果文本：内联 > 文件。--result-file 可以给多次，也可以给目录——目录下按文件名顺序把 *.json / *.txt / *.result / *.csv 都读进来，文件之间空一行。"""
+    """结果 / SQL 文本：内联 > 文件。--result-file 可以给多次，也可以给目录。"""
     if inline:
         return inline
     if isinstance(paths, (str, Path)) and not str(paths):
-        return ""                                   # 没给（argparse 的空字符串），别把 Path("") 当成当前目录
+        return ""
     out = []
     for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
         p = Path(p)
@@ -106,10 +112,21 @@ def _read_text(inline: str, paths, what: str) -> str:
             sys.exit(2)
         files = sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
         if p.is_dir() and not files:
-            print(f"错误: {what}目录里没有结果文件（*.txt / *.result / *.csv）：{p}", file=sys.stderr)
+            print(f"错误: {what}目录里没有结果文件（*.json / *.txt / *.result / *.csv）：{p}", file=sys.stderr)
             sys.exit(2)
         out += [f.read_text(encoding="utf-8-sig", errors="replace") for f in files]
     return "\n\n".join(out)
+
+
+def _result_files(paths) -> list:
+    files = []
+    for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
+        p = Path(p)
+        if not p.exists():
+            print(f"错误: 结果文件不存在 {p}", file=sys.stderr)
+            sys.exit(2)
+        files += sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
+    return files
 
 
 def _next(*lines: str) -> None:
@@ -123,19 +140,33 @@ def _verdict(c: dict) -> str:
     return {True: "成立", False: "不成立", None: "只留证，不判" if not c.get("claim") else "判不了"}[c.get("holds")]
 
 
-def _judge(args, facts: dict) -> dict:
-    """重判全部记录 → 证据 side-car + 检查报告。各表的资产说明书不动。"""
+# ── 模型 + 证据 + 脚本：三样总是一起算 ──
+
+def _pipeline(args, facts: dict, model: dict) -> tuple:
+    """按模型推网 → 起草语句（编号沿用旧的）→ 重判日志 → 证据落盘。返回 (证据, 脚本, 检查结果)。"""
     work = _work(args.object_dir)
-    ev = oc.judge(oc.read_log(work / "data_log.jsonl"))
-    oc.save_evidence(ev, work)
-    name = ""
-    if _model_path(args).exists():
+    old = oc.load_evidence(work)
+    prev = {}
+    if (work / "profile_script.json").exists():
         try:
-            name = str((om.load_model(_model_path(args)).get("object") or {}).get("name") or "")
-        except (json.JSONDecodeError, OSError, AttributeError):
-            name = ""
-    (work / "verification_report.md").write_text(oc.render_verification_report(ev, name), encoding="utf-8")
-    return ev
+            prev = json.loads((work / "profile_script.json").read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            prev = {}
+    net = om.build_network(model, facts, None)
+    script = oc.build_profile_script(net, facts, prev)
+    ev = oc.judge(oc.read_log(work / "data_log.jsonl"), known=old.get("ids") or {}, script=script)
+    oc.save_evidence(ev, work)
+    (work / "profile_script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    result = om.check_model(model, facts, ev)
+    return ev, script, result
+
+
+def _write_script(args, script: dict) -> Path:
+    work = _work(args.object_dir)
+    (work / "profile.sql").write_text(oc.render_script_sql(script), encoding="utf-8")
+    oc.remove_stale_files(work / "profile", script)               # 每条语句一个文件：给只认单条语句的库访问工具直接执行
+    (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
+    return work / "profile"
 
 
 # ── 准备与看事实 ──
@@ -144,105 +175,249 @@ def stage_prepare(args) -> None:
     facts, mode, skipped = _open(args, discover=not args.assets)   # 先验各表的说明书（不合格就不留任何东西；登记在这里落盘）
     work = _work(args.object_dir)
     assets = facts["assets"]
-    print(f"对象目录: {args.object_dir}")
-    print(("认出" if mode == "auto" else "登记") + f" {len(assets)} 个资产目录（都是这个对象的表）："
-          + "、".join(a["name"] for a in assets))
+    print(f"网目录: {args.object_dir}")
+    print(("认出" if mode == "auto" else "登记") + f" {len(assets)} 个资产目录：" + "、".join(a["name"] for a in assets))
     drafts = [a["name"] for a in assets if a.get("status") != "verified"]
-    print(f"资产说明书：已验证 {len(assets) - len(drafts)} 张" + (f"，还没验证 {len(drafts)} 张（{'、'.join(drafts)}）——"
-          "——没验证的说明书不能作为依据，先回资产本体技能验证到已验证" if drafts else ""))
+    print(f"资产说明书：已验证 {len(assets) - len(drafts)} 张" + (f"，还没验证 {len(drafts)} 张（{'、'.join(drafts[:10])}{'…' if len(drafts) > 10 else ''}）——"
+          "没验证的说明书不能作为依据，先回资产本体技能验证到已验证" if drafts else ""))
     if skipped:
-        print(f"没当作资产目录的子文件夹：{'、'.join(d.name for d in skipped)}（里面没有 {ov.MANUAL_NAME}，没当作这个对象的表）")
+        print(f"没当作资产目录的子文件夹：{'、'.join(d.name for d in skipped[:10])}{'…' if len(skipped) > 10 else ''}（往下两层里没有 asset_manual.json）")
     pending = ov.pending_asset_dirs(args.object_dir) if mode == "auto" else []
     if pending:
-        print(f"还没出说明书的子文件夹（只有 /analyze 的草稿，没登记为这个对象的表）：{'、'.join(d.name for d in pending)}——先跑资产本体技能：")
-        for d in pending:
+        print(f"还没出说明书的文件夹（只有 /analyze 的草稿，没登记为表）：{'、'.join(d.name for d in pending[:10])}{'…' if len(pending) > 10 else ''}——先跑资产本体技能：")
+        for d in pending[:10]:
             print(f"    {ov.asset_skill_command(d)}")
-    text = ov.render_facts(facts)
-    (work / "facts.md").write_text(text, encoding="utf-8")
+    (work / "facts.md").write_text(ov.render_facts(facts), encoding="utf-8")
     sk_path = om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")
-    script = oc.build_profile_script(facts)
-    sql_path = work / "profile.sql"
-    sql_path.write_text(oc.render_script_sql(script), encoding="utf-8")
-    oc.write_script_files(script, work / "profile")            # 每条语句一个文件：给只认单条语句的库访问工具直接执行
-    (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
     print(f"facts（跨表事实）: {work / 'facts.md'}")
-    print(f"model_skeleton: {sk_path}")
-    print(f"profile（关联列画像，数据验证的第一步）: {work / 'profile'}（每条语句一个文件；profile.sql 只是给人看的清单）")
+    print(f"model_skeleton（预填了显而易见的对象块）: {sk_path}")
     print()
-    print(text, end="")
-    _next("读上面的事实；要看细：`--stage inspect --column 列名`、`--asset 表名`、`--search 关键字`",
-          f"写模型：把 model_skeleton.json 另存为 {work / 'model.json'}，按 `--stage schema` 填；写完 `--stage check`",
-          "查数据（必做）：用 dbkit 逐个执行 profile/ 下的文件（每条语句一个文件，<数据日期> 换成实际值），"
-          "结果按编号存成 profile/results/编号.json；`--stage log-profile --result-file _internal/object/profile/results` 记下；"
-          "自己的疑问写成 SQL + 一句主张，`--stage log` 记下")
+    print(ov.render_summary(facts), end="")
+    _next("一个对象一批：`--stage inspect --object 键列名`（或表名、主体名）看那一页——老家是谁、哪些表的哪些列指着它、证据是什么",
+          "把 model_skeleton.json 里那一块复制出来改（成员表归谁、指向留哪些、角色名叫什么），存成块.json，"
+          "`--stage put --file 块.json` 合并进网；没有预填的对象（没接入主表的、别的表没指着的）也这样写一块放进去",
+          "动作、问题、说明另写一块 {\"actions\": […], \"issues\": […], \"notes\": […]}，同样 put",
+          "都放进去后 `--stage check`：列缺口和提醒，并按你写的指向起草检查语句；结构看 `--stage schema`")
 
 
 def stage_inspect(args) -> None:
     facts = _open(args)[0]
-    text = ov.inspect_facts(facts, asset=args.asset, column=args.column, search=args.search, limit=args.limit)
+    text = ov.inspect_facts(facts, object=args.object, asset=args.asset, column=args.column, search=args.search, limit=args.limit)
+    if args.object and not text.startswith("未找到"):
+        h = ov.find_hub(facts, args.object)
+        p = _model_path(args)
+        block = None
+        if p.exists():
+            try:
+                for o in om.objects_of(_load_json(p, "模型")):
+                    if str(o.get("source") or "").strip() == h["asset"] or str(om._obj(o.get("key")).get("column") or "").lower() == h["column"].lower():
+                        block = o
+                        break
+                if block is not None:
+                    text += "\n## 网里现在的这一块（要改就改好再 put）\n\n```json\n" + json.dumps({"object": block}, ensure_ascii=False, indent=2) + "\n```\n"
+            except SystemExit:
+                pass
+        if block is None:
+            sk_path = ov.work_dir_of(args.object_dir) / "model_skeleton.json"
+            if sk_path.exists():
+                for o in om.objects_of(_load_json(sk_path, "骨架")):
+                    if str(o.get("source") or "").strip() == h["asset"]:
+                        text += "\n## 预填的块（复制出来改，`--stage put --file 块.json`）\n\n```json\n" + json.dumps({"object": o}, ensure_ascii=False, indent=2) + "\n```\n"
+                        break
     print(text, end="" if text.endswith("\n") else "\n")
     if text.startswith("未找到"):
         sys.exit(1)
+
+
+# ── 模型：一块一块合并、提醒 ──
+
+def _print_check(args, result: dict, script: dict, ev: dict) -> None:
+    print(om.format_notes(result))
+    print()
+    cov = result["objects"]
+    print(f"状态: {result['status']}" + ("（没有缺口；有主表的对象都已验证）" if result["status"] == "verified" else
+                                         f"（对象 {len(cov)} 个：已验证 {sum(1 for o in cov if o['status'] == 'verified')}、"
+                                         f"草稿 {sum(1 for o in cov if o['status'] == 'draft')}、未接入主表 {sum(1 for o in cov if o['status'] == 'dangling')}）"))
+    for o in cov:
+        tag = {"verified": "已验证", "draft": "草稿", "dangling": "未接入主表"}[o["status"]]
+        print(f"  - {o['name']}：{tag}" + (f"（{'；'.join(o['why'])}）" if o.get("why") else "")
+              + f"｜指向 {o['pointers']} 条：通过 {o['verified']}、含告警 {o['warned']}、未通过 {o['refuted']}、未验证 {o['unchecked']}")
+    work = _work(args.object_dir)
+    done = {r["sid"] for r in (ev.get("profile") or {}).get("rows") or []}
+    pending = [s for s in script["statements"] if s["id"] not in done]
+    if script["statements"]:
+        print()
+        print(f"检查语句: {work / 'profile'}（每条语句一个文件，第一行就是 SELECT）" + (f"；还没跑的：{'、'.join(s['id'] for s in pending)}" if pending else "；都记过了"))
+    for s in stale_lines(ev):
+        print(f"  [对不上] {s}", file=sys.stderr)
+    if result["gaps"]:
+        _next("按上面的「缺口」改块，`--stage put --file 块.json`，再 `--stage check`")
+        return
+    lines = []
+    if pending:
+        lines.append(f"用 dbkit 逐个执行 profile/ 下的这些文件：{'、'.join(s['id'] for s in pending)}（<数据日期> 换成实际值），"
+                     "结果选 JSON 输出、原样存进 profile/results/编号.json，`--stage log-profile --result-file _internal/object/profile/results` 记下"
+                     "（默认主张是全部匹配；想表达基本匹配就带 --claim \"all(match_rate >= 0.99)\"）")
+    for o in cov:
+        if o["refuted"]:
+            lines.append(f"对象「{o['name']}」有 {o['refuted']} 条指向数据没对上（见缺口）：不能用于取数就在那一条上标 reliable: false 并写 issue；"
+                         "指向错了就改；改好 put、再 check")
+    unassigned = result["network"]["unassigned"]
+    if unassigned:
+        lines.append(f"还有 {len(unassigned)} 个关系列没归指向（见提醒）：指向没接入的对象就建一个 source 为 null 的对象；不是真的关系列就不用管")
+    lines.append("改完 `--stage put` → `--stage check`；没有缺口了 `--stage render` 出模型，然后向用户汇报")
+    _next(*lines)
+
+
+def stale_lines(ev: dict) -> list:
+    return list(ev.get("stale") or [])
+
+
+def stage_put(args) -> None:
+    facts = _open(args)[0]
+    if not str(args.file or "").strip():
+        print("错误: put 要带 --file（一块 JSON：{\"object\": {…}}，或 {\"actions\": […], \"issues\": […], \"notes\": […]}）", file=sys.stderr)
+        sys.exit(2)
+    p = Path(args.file)
+    if not p.exists():
+        print(f"错误: 块文件不存在 {p}", file=sys.stderr)
+        sys.exit(2)
+    block = _load_json(p, "块")
+    model = _load_json(_model_path(args), "模型") if _model_path(args).exists() else om.empty_model()
+    try:
+        model, placed = om.put_block(model, block)
+    except ValueError as e:
+        print(f"错误: {e}", file=sys.stderr)
+        sys.exit(2)
+    om.save_model(model, _model_path(args))
+    print(f"已合并进 {_model_path(args)}：{placed}（对象现有 {len(om.objects_of(model))} 个：{'、'.join(o['name'] for o in om.objects_of(model)) or '无'}）")
+    ev, script, result = _pipeline(args, facts, model)
+    _write_script(args, script)
+    _print_check(args, result, script, ev)
+
+
+def stage_check(args) -> None:
+    facts = _open(args)[0]
+    model = _load_model(args)
+    ev, script, result = _pipeline(args, facts, model)
+    _write_script(args, script)
+    _print_check(args, result, script, ev)
 
 
 # ── 数据检查：记录与算主张 ──
 
 _AFTER_DATA = ("读检查报告：成立的检查，在模型对应信息的 evidence 里写它的编号（如 O003），confirmation 改成 data；"
                "不成立的，要有下文（见下）",
-               "改完 `--stage check`，最后 `--stage render`")
+               "改好块 `--stage put`，`--stage check`，最后 `--stage render`")
 
 
-def _result_tables(paths) -> list:
-    """结果目录 / 文件 → 每个文件解析出的表（一个文件一条语句的结果；dbkit 的 JSON 原样存盘，也认文本表格）。
-    按文件名里的语句编号排序（S001…），没有编号的按文件名排。"""
-    files = []
-    for p in ([paths] if isinstance(paths, (str, Path)) else list(paths or [])):
-        p = Path(p)
-        if not p.exists():
-            print(f"错误: 结果文件不存在 {p}", file=sys.stderr)
-            sys.exit(2)
-        files += sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in (".json", ".txt", ".result", ".csv")) if p.is_dir() else [p]
-    if not files:
-        return []
-    sid = lambda f: (re.search(r"(S\d{3})", f.stem).group(1) if re.search(r"(S\d{3})", f.stem) else "S999", f.name)
-    tables, bad = [], []
-    for f in sorted(files, key=sid):
-        try:
-            ts = oc.parse_result_text(f.read_text(encoding="utf-8-sig", errors="replace"))
-        except oc.CheckError as e:
-            bad.append(f"{f.name}：{e}")
-            continue
-        tables += ts
-    return tables, bad
+def _logged_at(text: str):
+    try:
+        return datetime.strptime(str(text)[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    except ValueError:
+        return None
 
 
 def stage_log_profile(args) -> None:
     facts = _open(args)[0]
-    script = oc.build_profile_script(facts)
-    if args.result.strip():
-        tables, bad = [oc.parse_result_text(args.result)], []
-    else:
-        tables, bad = _result_tables(args.result_file)
-    if not tables:
-        print("错误: 画像结果为空——用 dbkit 逐个执行 profile/ 下的文件，结果（JSON）按编号存进 profile/results/S001.json，"
-              "--result-file 带上这个目录", file=sys.stderr)
-        sys.exit(2)
-    for b in bad:
-        print(f"  [跳过] {b}", file=sys.stderr)
+    model = _load_model(args)
+    ev_old, script, _r = _pipeline(args, facts, model)
     work = _work(args.object_dir)
-    try:
-        entry = oc.make_profile(tables, script)
-    except oc.CheckError as e:
-        print(f"错误: {e}", file=sys.stderr)
+    files = _result_files(args.result_file)
+    by_sid, unknown = oc.match_result_files(files, script)
+    if args.result.strip():
+        m = re.search(r"(S\d{3})", args.sid or "", re.IGNORECASE)
+        if not m:
+            print("错误: 内联结果要带 --sid S001（是哪条语句的结果）", file=sys.stderr)
+            sys.exit(2)
+        by_sid = {m.group(1).upper(): [Path(".") / f"{m.group(1)}.json"]}
+        files = [Path(".") / f"{m.group(1)}.json"]
+    if not by_sid:
+        print("错误: 结果目录里没有按语句编号命名的文件（S001.json…）——用 dbkit 逐个执行 profile/ 下的文件，"
+              "结果（JSON）按编号存进 profile/results/S001.json，--result-file 带上这个目录", file=sys.stderr)
         sys.exit(2)
-    oc.append_log(work / "data_log.jsonl", entry)
-    ev = _judge(args, facts)
-    if ev["profile"] is None:
-        print("错误: 画像没有记上（结果里没有数据行）", file=sys.stderr)
-        sys.exit(2)
-    print(f"画像已记录：{len(ev['profile']['rows'])} 行（每张表的每个关联列一行）")
+    for f in unknown:
+        print(f"  [跳过] {f.name}：文件名里没有语句编号（S001…）", file=sys.stderr)
+    log = work / "data_log.jsonl"
+    old_entries = [e for e in oc.read_log(log) if e.get("type") == "statement"]
+    noted, skipped = [], 0
+    for sid in sorted(by_sid):
+        s = next(x for x in script["statements"] if x["id"] == sid)
+        f = by_sid[sid][-1]
+        tables = []
+        bad = None
+        if args.result.strip():
+            try:
+                tables = oc.parse_result_text(args.result)
+            except oc.CheckError as e:
+                bad = str(e)
+        else:
+            try:
+                tables = oc.parse_result_text(f.read_text(encoding="utf-8-sig", errors="replace"))
+            except oc.CheckError as e:
+                bad = str(e)
+        if bad:
+            print(f"  [跳过] {sid}（{f.name}）：{bad}", file=sys.stderr)
+            continue
+        entry = oc.make_statement_result(sid, tables, s["fingerprint"])
+        if args.claim.strip():
+            entry["claim"] = args.claim.strip()                        # 记结果时带的主张优先于语句的默认主张
+        same = [e for e in old_entries if str(e.get("sid")).upper() == sid and e.get("fingerprint") == s["fingerprint"]
+                and e.get("claim", "") == entry.get("claim", "")]
+        if same and not args.result.strip() and not args.claim.strip():
+            at = _logged_at(same[-1].get("logged_at", ""))
+            if at is not None and f.stat().st_mtime <= at + 1:        # 文件没变、指纹没变：不重复记
+                skipped += 1
+                continue
+        oc.append_log(log, entry)
+        noted.append(sid)
+    if not noted:
+        if skipped:
+            print(f"结果没变（{skipped} 条语句记过了），没有重复记；要看现状 `--stage report`")
+            _next(*_AFTER_DATA)
+        else:
+            print("错误: 没有记上任何结果", file=sys.stderr)
+            sys.exit(2)
+        return
+    ev = oc.judge(oc.read_log(log), known=ev_old.get("ids") or {}, script=script)
+    oc.save_evidence(ev, work)
+    (work / "verification_report.md").write_text(oc.render_verification_report(ev, "网"), encoding="utf-8")
+    rows = ev["profile"]["rows"] if ev.get("profile") else []
+    print(f"已记下 {len(noted)} 条语句的结果：{'、'.join(noted)}（指向检查共 {len(rows)} 行，每个指向一行）")
+    for sid in noted:
+        s = next(x for x in script["statements"] if x["id"] == sid)
+        rs = [r for r in rows if r["sid"] == sid]
+        if s["kind"] == "pointers":
+            ok = sum(1 for r in rs if r.get("identity") is True)
+            warn = sum(1 for r in rs if r.get("identity") is not True and r.get("holds") is True)
+            bad = [r for r in rs if r.get("identity") is not True and r.get("holds") is not True]
+            print(f"  {sid} {s['purpose']}：{len(rs)} 行——全部匹配 {ok}｜阈值内 {warn}｜没对上 {len(bad)}")
+            for r in bad:
+                print(f"    - {r['asset']}.{r['column']}：非空 {_n(r.get('notnull_cnt'))}、在主表找到 {_n(r.get('matched_cnt'))}、"
+                      f"匹配率 {oc._rate(r.get('match_rate'))}")
+        else:
+            print(f"  {sid} {s['purpose']}：{len(rs)} 行")
+    for st in stale_lines(ev):
+        print(f"  [对不上] {st}", file=sys.stderr)
     print(f"检查报告: {work / 'verification_report.md'}")
-    _next(*_AFTER_DATA)
+    _next(*_after_profile(ev))
+
+
+def _n(v) -> str:
+    return "未取到" if v is None else str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+
+
+def _after_profile(ev: dict) -> list:
+    rows = (ev.get("profile") or {}).get("rows") or []
+    bad = [r for r in rows if r.get("object") and r.get("identity") is not True and r.get("holds") is not True]
+    lines = []
+    if bad:
+        lines.append("没对上的指向要有下文：这组键不能用于取数 → 在那一条指向上标 reliable: false 并写 issue；指向错了 → 改；"
+                     "只是想表达基本匹配、有少数例外 → 重记这条：`--stage log-profile --result-file … --claim \"all(match_rate >= 0.99)\"`")
+    lines += list(_AFTER_DATA)
+    if stale_lines(ev):
+        lines.insert(0, "结果对不上当前语句（指向改过）：重跑上面列的语句再记")
+    return lines
 
 
 def _try_check(args, tables: list) -> None:
@@ -304,13 +479,20 @@ def stage_log(args) -> None:
     except oc.CheckError as e:
         print(f"错误: {e}", file=sys.stderr)
         sys.exit(2)
-    before = len(oc.judge(oc.read_log(work / "data_log.jsonl"))["checks"])
+    model = _load_json(_model_path(args), "模型") if _model_path(args).exists() else om.empty_model()
+    ev_old, script, _r = _pipeline(args, facts, model)
+    before = len(ev_old["checks"])
     oc.append_log(work / "data_log.jsonl", entry)
-    ev = _judge(args, facts)
-    if len(ev["checks"]) != before + 1:      # 刚记的这笔被判不了之外的原因拒了（不合形）
-        print(f"错误: 这笔检查没记上——{ev['errors'][-1]['error'] if ev['errors'] else '未知原因'}", file=sys.stderr)
+    ev = oc.judge(oc.read_log(work / "data_log.jsonl"), known=ev_old.get("ids") or {}, script=script)
+    oc.save_evidence(ev, work)
+    (work / "verification_report.md").write_text(oc.render_verification_report(ev, "网"), encoding="utf-8")
+    if len(ev["errors"]) > len(ev_old["errors"]):      # 刚记的这笔被判不了之外的原因拒了（不合形）
+        print(f"错误: 这笔检查没记上——{ev['errors'][-1]['error']}", file=sys.stderr)
         sys.exit(2)
-    c = ev["checks"][-1]
+    fp = oc.fingerprint(entry)
+    c = next(x for x in ev["checks"] if oc.fingerprint(x) == fp)
+    if len(ev["checks"]) == before and c["logged_at"] != entry["logged_at"]:
+        print("（这笔检查之前记过，内容一样：编号不变）")
     first = "；".join(c.get("actual") or [])
     print(f"已记录 {c['id']} {c['kind']}" + (f"（{'、'.join(c['assets'])}）" if c["assets"] else "")
           + f" → {_verdict(c)}" + (f"（{first}）" if first else "") + (f"｜{c['note']}" if c["note"] else ""))
@@ -332,105 +514,65 @@ def stage_log(args) -> None:
 def stage_report(args) -> None:
     facts = _open(args)[0]
     work = _work(args.object_dir)
-    ev = _judge(args, facts)
+    model = _load_json(_model_path(args), "模型") if _model_path(args).exists() else om.empty_model()
+    ev, _script, _r = _pipeline(args, facts, model)
     held = sum(1 for c in ev["checks"] if c["holds"] is True)
-    print(f"已重判 {len(ev['checks'])} 笔检查：成立 {held}｜不成立 {sum(1 for c in ev['checks'] if c['holds'] is False)}"
-          f"｜其余只留证或判不了")
-    prof = (ev.get("profile") or {}).get("rows") or []
-    print(f"关联列画像：{len(prof)} 行" if prof else "关联列画像：还没记录")
+    rows = (ev.get("profile") or {}).get("rows") or []
+    print(f"已重判 {len(ev['checks'])} 笔检查：成立 {held}｜不成立 {sum(1 for c in ev['checks'] if c['holds'] is False)}｜其余只留证或判不了")
+    print(f"指向检查：{len(rows)} 行（每个指向一行）" if rows else "指向检查：还没记录")
     for e in ev.get("errors") or []:
-        print(f"  [判不了] {e['id']}: {e['error']}", file=sys.stderr)
+        print(f"  [判不了] {e.get('id', '')}: {e['error']}", file=sys.stderr)
+    for st in stale_lines(ev):
+        print(f"  [对不上] {st}", file=sys.stderr)
+    (work / "verification_report.md").write_text(oc.render_verification_report(ev, "网"), encoding="utf-8")
     print(f"report: {work / 'verification_report.md'}")
 
 
-# ── 模型：提醒与渲染 ──
-
-def _why(result: dict) -> str:
-    reasons = []
-    if result["gaps"]:
-        reasons.append(f"缺口 {len(result['gaps'])} 条")
-    if result["unchecked"]:
-        reasons.append(f"两端都有数据、还没验证的关系 {len(result['unchecked'])} 条")
-    key = result["key"]
-    if key["column"] and key["in_grain"] is not True:
-        reasons.append(f"对象标识列 {key['column']} 不在主数据源的粒度键里")
-    elif key["in_grain"] is True and key["source_status"] != "verified":
-        reasons.append("主数据源的资产说明书还没到已验证")
-    return "（" + "；".join(reasons) + "）" if reasons else ""
-
-
-def stage_check(args) -> None:
-    facts = _open(args)[0]
-    model = _load_model(args)
-    ev = oc.load_evidence(_work(args.object_dir))
-    result = om.check_model(model, facts, ev)
-    print(om.format_notes(result))
-    print()
-    print(f"状态: {result['status']}" + ("（没有缺口；对象标识已随主数据源的说明书验证；两端都有数据的关系都已用数据验证）"
-                                   if result["status"] == "verified" else _why(result)))
-    if result["gaps"]:
-        _next("按上面的「缺口」改 model.json，再 `--stage check`")
-        return
-    lines = []
-    if result["key"]["in_grain"] is not True:
-        lines.append("对象标识列要在主数据源的粒度键里：换标识列，或换主数据源")
-    elif result["key"]["source_status"] != "verified":
-        lines.append(f"主数据源 {str((model.get('object') or {}).get('source') or '')} 的资产说明书还没到已验证："
-                     "先回到那张表跑资产本体技能（数据验证）")
-    if result["unchecked"]:
-        lines.append(f"用数据验证这几条关系：{('、'.join(result['unchecked']))}——写 SQL 查引用完整性，"
-                     "`--stage log --kind 引用完整性 --claim \"orphan_cnt = 0\" --sql \"…\" --result-file …`")
-        lines.append("把检查编号写进对应关系的 evidence，confirmation 改成 data")
-    if (ev.get("profile") or {}).get("rows") is None:
-        lines.insert(0, "用 dbkit 逐个执行 profile/ 下的文件，结果存进 profile/results/，`--stage log-profile --result-file` 带上这个目录")
-    if lines:
-        lines.append("改完 `--stage check`")
-        _next(*lines)
-    else:
-        _next("`--stage render` 出模型，然后向用户汇报")
-
+# ── 渲染 ──
 
 def stage_render(args) -> None:
     facts = _open(args)[0]
     model = _load_model(args)
-    ev = oc.load_evidence(_work(args.object_dir))
+    ev, _script, result = _pipeline(args, facts, model)
     md_path = ov.model_path_of(args.object_dir)
     md_path.write_text(om.render_model(model, facts, ev, object_dir=args.object_dir, round_no=args.round), encoding="utf-8")
     full = om.materialize(model, facts, ev, object_dir=args.object_dir)
     md_path.with_suffix(".json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
     md_path.with_suffix(".html").write_text(om.render_html(full, facts), encoding="utf-8")
-    result = om.check_model(model, facts, ev)
     print(f"model: {md_path}（状态 {result['status']}；缺口 {len(result['gaps'])}｜提醒 {len(result['reminders'])}）")
     print(f"model（结构化全量内容）: {md_path.with_suffix('.json')}")
     print(f"model（网页视图）: {md_path.with_suffix('.html')}")
-    _next("向用户汇报：模型路径、状态、一句话结论（这个对象是什么、表和表怎么连）、做了哪些检查、有哪些一致性问题；"
+    _next("向用户汇报：模型路径、状态、一句话结论（有几个对象、表和表怎么连）、做了哪些检查、有哪些一致性问题；"
           "用大白话，拿具体的表和列举例")
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="对象语义模型：读各表的资产说明书 → 模型分析（自己查数据）→ 对象语义模型")
-    p.add_argument("--object-dir", default="", help="对象目录：放着这几张表的资产目录的文件夹（一个文件夹 = 一个对象）；模型也放在这里，与资产目录同级")
+        description="对象语义模型（网）：读各表的资产说明书 → 模型一块一块写对象与指向（自己查数据）→ 对象语义模型")
+    p.add_argument("--object-dir", default="", help="网目录：放着这几张表的资产目录的文件夹（直接放着，或隔一层业务文件夹）；模型也放在这里")
     p.add_argument("--assets", action="append", default=[], metavar="目录1,目录2,…",
-                   help="prepare：资产目录不在对象目录下时逐个指定（逗号分隔，或重复 --assets；每个目录里要有 asset_manual.json）")
-    p.add_argument("--stage", default="prepare", choices=STAGES, help="阶段（省略=prepare：跨表事实 + 空骨架 + 关联列画像脚本）")
+                   help="prepare：资产目录不在网目录下时逐个指定（逗号分隔，或重复 --assets；每个目录里要有 asset_manual.json）")
+    p.add_argument("--stage", default="prepare", choices=STAGES, help="阶段（省略=prepare：登记 + 跨表事实 + 骨架）")
+    p.add_argument("--object", default="", help="inspect：一个对象一批——老家那一页（键列名 / 表名 / 主体名）")
     p.add_argument("--asset", default="", help="inspect：只看某张表（名字子串）")
     p.add_argument("--column", default="", help="inspect：某列在各表里是什么")
     p.add_argument("--search", default="", help="inspect：关键字（列名 / 中文名 / 族名）")
     p.add_argument("--limit", type=int, default=60, help="inspect --search：最多列出多少条")
+    p.add_argument("--file", default="", help="put：一块 JSON 文件（{\"object\": {…}}，或带 actions / issues / notes 的那块）")
     # log
     p.add_argument("--purpose", default="", help="log：这次检查想确认什么")
     p.add_argument("--kind", default="", help="log：检查类型，随手填一个词（引用完整性/基数/冗余一致性…），只用于展示")
     p.add_argument("--tables", default="", help="log：这次检查涉及哪些表（资产名，逗号分隔，可省；只用于展示）")
-    p.add_argument("--claim", default="", help="log：一句能判真假的主张，如 \"orphan_cnt = 0\"；不写只留证")
+    p.add_argument("--claim", default="", help="log：一句能判真假的主张，如 \"orphan_cnt = 0\"；log-profile：覆盖语句的默认主张；不写只留证")
     p.add_argument("--scope", default="", help="log：检查范围（如 data_date = '2026-12-18'），只用于展示")
     p.add_argument("--sql", default="", help="log：SQL 原文（内联）")
     p.add_argument("--sql-file", default="", help="log：SQL 原文所在文件")
     p.add_argument("--result", default="", help="log/log-profile：查询结果文本（内联）")
-    p.add_argument("--result-file", action="append", help="log/log-profile：结果文件，可给多次，也可给目录（目录下 *.json/*.txt/*.result/*.csv 按文件名顺序读；dbkit 的 JSON，或表头一行+数据行的 CSV/制表符/竖线/Markdown）")
+    p.add_argument("--sid", default="", help="log-profile：内联结果（--result）是哪条语句的（如 S001）")
+    p.add_argument("--result-file", action="append", help="log/log-profile：结果文件，可给多次，也可给目录（log-profile 按文件名里的编号 S001 认；dbkit 的 JSON，或表头一行+数据行）")
     p.add_argument("--try", dest="try_", action="store_true", help="log：只试算不落账——按结果算出结论、数据实际是什么、实测摘要，看完再决定怎么写")
     # model
-    p.add_argument("--model", default="", help="check/render：模型路径（默认 _internal/object/model.json）")
+    p.add_argument("--model", default="", help="模型路径（默认 _internal/object/model.json）")
     p.add_argument("--round", type=int, default=1, help="render：第几轮（写进抬头）")
     return p
 
@@ -440,14 +582,13 @@ def main():
     args = parser.parse_args()
     if args.stage not in STAGES_WITHOUT_DIR and not str(args.object_dir or "").strip():
         parser.error("--object-dir 必填")
-    # --assets 只在 prepare 登记时用；写法随意：逗号分隔、重复 --assets 都认
     args.assets = [x.strip() for item in (args.assets or []) for x in str(item).replace("；", ",").split(",") if x.strip()]
     args.tables = [x.strip() for x in args.tables.replace("；", ",").split(",") if x.strip()]
     if args.stage == "schema":
         print(om.model_schema_doc(), end="")
         return
-    {"prepare": stage_prepare, "inspect": stage_inspect, "log-profile": stage_log_profile, "log": stage_log,
-     "report": stage_report, "check": stage_check, "render": stage_render}[args.stage](args)
+    {"prepare": stage_prepare, "inspect": stage_inspect, "put": stage_put, "check": stage_check,
+     "log-profile": stage_log_profile, "log": stage_log, "report": stage_report, "render": stage_render}[args.stage](args)
 
 
 if __name__ == "__main__":

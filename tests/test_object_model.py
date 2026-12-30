@@ -1,13 +1,14 @@
-"""对象语义模型的结构、提醒、渲染（object_model，对象本体技能 dws-object-ontology）测试。
+"""对象语义模型（网）的结构、合并、提醒、推导、渲染（object_model，对象本体技能 dws-object-ontology）测试。
 
-模型由模型从头写；工具只守两条底线、其余只提醒。这里锁住：
-    结构同源        说明文档、空骨架、形状检查都从 SPEC 生成；骨架把输入的表先列进 sources
-    每张表都有角色   输入的每张表都要在 sources 里；名字引用要能落地（表、列、族、关系的对端、动作名），名字不能重；
-                    对象标识列要在主数据源的粒度键里——做不到是缺口
-    查没查数据如实   写了 data 要引用有结论的检查；状态升到「已验证」要求主数据源的说明书已验证、
-                    且两端都有数据的每条关系都引用了有结论的检查
-    工具算的部分     关系的验证状态按引用的检查算；数据映射补挂接事实与映射关系；模型写的 notes 不被盖掉
-    渲染            Markdown / json / html 同源；参考模型的静态版与数据验证版与黄金一致
+模型由模型一块一块写；工具只守两条底线、其余只提醒，再从指向推出边、直连、悬空。这里锁住：
+    结构同源        说明文档、骨架、形状检查都从 SPEC 生成；骨架只预填显而易见的对象块（有别的表指着的老家）与指向（同名且只有一个老家）
+    一块一块合并    put_block：同名对象替换、其余追加；动作 / 问题 / 说明整体替换；块里重名、空块报错
+    每张表都有归属   输入的每张表都要恰好归进一个对象的 members；名字引用要能落地（表、列、对象、动作名），对象名不能重，
+                    一列只能指向一个对象；主表的键要在主表的粒度键里；每张表的说明书都要已验证——做不到是缺口
+    查没查数据如实   指向的状态由工具按指向检查算；对象升到「已验证」要求主表的说明书已验证、指进来的指向都验过（通过 / 阈值内 / 标了失效）；
+                    没对上又没交代是缺口；写了 data 的其它信息要引用有结论的检查
+    推导            边只到主表、一个表对一个对象一条；同一个对象的任意两组键可直连；没有主表的对象悬空、不画边
+    渲染            Markdown / json / html 同源；参考模型的静态版与数据验证版与黄金一致；模型写得再不规范也不抛
 运行:
     pytest tests/test_object_model.py -v
 """
@@ -24,10 +25,19 @@ import object_model as om
 import object_view as ov
 
 EXPECTED = Path(__file__).resolve().parent / "fixtures" / "object_level" / "expected"
+INFO, PLAN, FCST, APPL, CUST = "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D", "DWB_OPP_FCST_M", "DWB_OPP_APPROVAL_D", "DIM_CUSTOMER"
 
 
 def _norm(text: str) -> str:
     return re.sub(r"生成时间[： ]\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?", "生成时间 <T>", text)
+
+
+def _obj(model, name):
+    return next(o for o in model["objects"] if o["name"] == name)
+
+
+def _drop(model, name):
+    return {**model, "objects": [o for o in model["objects"] if o["name"] != name]}
 
 
 @pytest.fixture(scope="module")
@@ -37,221 +47,282 @@ def built(opp_built):
 
 class TestSpecIsTheSingleSource:
     def test_doc_and_skeleton_come_from_one_definition(self, built):
-        facts = built["facts"]
-        doc, sk = om.model_schema_doc(), om.model_skeleton(facts)
-        for path, *_ in om.SPEC:
+        doc, sk = om.model_schema_doc(), om.model_skeleton(built["facts"])
+        for path, *_ in om.TOP_SPEC:
             assert f"`{path}`" in doc, path
-        leaves = [p for p, k, *_ in om.SPEC if k not in ("obj", "obj[]")]
-        assert leaves == ["schema_version", "object.name", "object.definition", "object.source", "object.grain",
-                          "object.key.name", "object.key.column", "object.time_basis", "object.count", "object.evidence",
-                          "object.confirmation", "notes"]
-        assert sk["schema_version"] == om.MODEL_SCHEMA_VERSION and sk["object"]["key"] == {"name": "", "column": ""}
-        assert sk["object"]["count"] is None and sk["relations"] == [] and sk["notes"] == []
+        for path, *_ in om.OBJECT_SPEC:
+            assert f"`objects[].{path}`" in doc, path
+        assert set(sk) == {"schema_version", *(_p for _p, _k, *_r in om.TOP_SPEC[1:])} | set()
+        assert sk["schema_version"] == om.MODEL_SCHEMA_VERSION == "2.0" and sk["actions"] == sk["issues"] == sk["notes"] == []
+        for o in sk["objects"]:
+            for path, kind, req, _doc in om.OBJECT_SPEC:
+                parent, key = om._locate(o, path)
+                assert parent is not None and key in parent, (o["name"], path)        # 骨架把每一项都摆好
 
-    def test_skeleton_lists_every_input_table_but_guesses_nothing_else(self, built):
+    def test_skeleton_prefills_only_the_obvious(self, built):
+        """老家被别的表指着的才预填对象块；指向只预填同名、而且全库只有一个老家的；没被指着的老家（方案）不预填。"""
         sk = om.model_skeleton(built["facts"])
-        assert [s["asset"] for s in sk["sources"]] == ["DIM_CUSTOMER", "DWB_OPP_APPROVAL_D", "DWB_OPP_FCST_M",
-                                                        "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D"]   # 从对象目录下认出来的顺序
-        assert all(s["role"] == "" for s in sk["sources"]) and sk["object"]["name"] == ""
-        assert doc_mentions(om.model_schema_doc(), "不存取数路径", "每张表都有角色", "查没查数据要如实", "kind` 自己起名，不设枚举")
+        assert [o["name"] for o in sk["objects"]] == ["客户", "机会点", "机会点审批单"]
+        cust = sk["objects"][0]
+        assert cust["source"] == CUST and cust["key"] == {"name": "客户ID", "column": "cust_id"} and cust["count"] == 60
+        assert cust["members"] == [{"asset": CUST, "role": "主表", "note": ""}]
+        assert [(p["asset"], p["column"], p["role"]) for p in cust["pointers"]] == [(INFO, "cust_id", "客户ID"), (APPL, "cust_id", "客户ID"), (PLAN, "cust_id", "客户ID")]
+        assert all(p["reliable"] is True and p["issue"] == "" for p in cust["pointers"])
+        assert "INNER JOIN" in cust["pointers"][0]["evidence"][0] and cust["pointers"][1]["evidence"] == ["同名"]
+        assert "候选指向见跨表事实" in cust["evidence"][0] and cust["definition"].startswith("这是关于「客户」的当前态表")
 
     def test_schema_doc_is_the_golden(self):
         assert om.model_schema_doc() == (EXPECTED / "schema.md").read_text(encoding="utf-8")
+        doc = om.model_schema_doc()
+        for must in ("先找锚", "再归表", "后起名", "一张表只归一个对象", "source` 写 null", "指向同一对象的表各自一条边到主表",
+                     "每张表都有归属，且依据是校验过的", "查没查数据要如实", "不存取数路径", "先试算再落账", "指向同一对象的表各自一条边到主表"):
+            assert must in doc, must
+
+    def test_expected_dir_contents(self):
+        assert sorted(p.name for p in EXPECTED.iterdir()) == [
+            "facts.md", "object_model.static.md", "object_model.verified.md", "profile.sql", "schema.md", "verification_report.md"]
 
 
-def doc_mentions(doc: str, *needles: str) -> bool:
-    return all(n in doc for n in needles)
+class TestPutBlock:
+    def test_objects_merge_by_name_and_the_rest_is_replaced(self, built):
+        model, _ = om.put_block(om.empty_model(), {"object": {"name": "甲", "definition": "d", "source": None, "key": {}, "members": []}})
+        model, placed = om.put_block(model, {"object": {"name": "乙", "definition": "d", "source": None, "key": {}, "members": []}})
+        assert [o["name"] for o in model["objects"]] == ["甲", "乙"] and "对象 甲、乙" not in placed and "对象 乙" in placed
+        model, placed = om.put_block(model, {"object": {"name": "甲", "definition": "改", "source": None, "key": {}, "members": []}})
+        assert [o["name"] for o in model["objects"]] == ["甲", "乙"] and _obj(model, "甲")["definition"] == "改"    # 同名替换、位置不动
+        model, placed = om.put_block(model, {"objects": [{"name": "丙"}, {"name": "丁"}, {"name": ""}, "不是对象"]})
+        assert [o["name"] for o in model["objects"]] == ["甲", "乙", "丙", "丁"]
+        model, placed = om.put_block(model, {"actions": [{"name": "a"}], "issues": "不是数组", "notes": ["n"]})
+        assert [a["name"] for a in model["actions"]] == ["a"] and model["issues"] == [] and model["notes"] == ["n"]
+        assert model["schema_version"] == "2.0" and "actions 1 条" in placed and "notes 1 条" in placed
+
+    def test_bad_blocks_are_rejected(self, built):
+        model = om.empty_model()
+        with pytest.raises(ValueError, match="重复"):
+            om.put_block(model, {"objects": [{"name": "甲"}, {"name": "甲"}]})
+        with pytest.raises(ValueError, match="没有可合并的内容"):
+            om.put_block(model, {"object": {}})
+        with pytest.raises(ValueError, match="没有可合并的内容"):
+            om.put_block(model, "不是块")
+        with pytest.raises(ValueError, match="没有可合并的内容"):
+            om.put_block(model, {"schema_version": "1.0"})
+
+    def test_reference_model_is_its_blocks_put_together(self, built):
+        from _reference_model import reference_blocks
+        model = om.empty_model()
+        for block in reference_blocks(built["model"]):
+            model, _ = om.put_block(model, block)
+        assert model == built["model"]
 
 
-class TestEveryTableHasARole:
-    def test_reference_model_covers_every_table(self, built):
+class TestEveryTableHasAHome:
+    def test_reference_model_gives_every_table_exactly_one_home(self, built):
         r = om.check_model(built["model"], built["facts"], built["evidence"])
-        assert r["gaps"] == [] and r["status"] == "verified"
+        member_of = r["network"]["member_of"]
+        assert member_of == {INFO: ["机会点"], PLAN: ["机会点"], FCST: ["机会点"], APPL: ["审批单"], CUST: ["客户"]}
 
-    def test_a_table_without_a_role_is_a_gap(self, built):
-        m = copy.deepcopy(built["model"])
-        m["sources"] = [s for s in m["sources"] if s["asset"] != "DIM_CUSTOMER"]
-        r = om.check_model(m, built["facts"], built["evidence"])
-        assert r["status"] == "draft" and [g["where"] for g in r["gaps"]] == ["sources"]
-        assert "DIM_CUSTOMER" in r["gaps"][0]["message"] and "没有角色" in r["gaps"][0]["message"]
+    def test_a_table_without_a_home_or_with_two_is_a_gap(self, built):
+        model = built["model"]
+        r = om.check_model(_drop(model, "客户"), built["facts"], None)
+        assert any("表 DIM_CUSTOMER 没有归属" in g["message"] and g["where"] == "objects.members" for g in r["gaps"])
+        two = copy.deepcopy(model)
+        _obj(two, "审批单")["members"].append({"asset": INFO, "role": "重复"})
+        r = om.check_model(two, built["facts"], None)
+        assert any("DWB_OPP_INFO_D 归进了多个对象：机会点、审批单" in g["message"] for g in r["gaps"])
 
-    @pytest.mark.parametrize("where,edit,needle", [
-        ("asset", lambda m: m["properties"][0]["items"][0]["source"].__setitem__("asset", "NOPE"), "没登记的表 'NOPE'"),
-        ("column", lambda m: m["relations"][0]["keys"][0]["from"].__setitem__("column", "nope"), "没有列 'nope'"),
-        ("family", lambda m: m["properties"][0]["items"][0]["source"].__setitem__("family", "P99"), "没有族 'P99'"),
-        ("to", lambda m: m["relations"][0].__setitem__("to", "DWB_OPP_PLAN_D"), "是一张表的名字——写组成部分的名字"),
-        ("to empty", lambda m: m["relations"][0].__setitem__("to", ""), "没写 to"),
-        ("from", lambda m: m["relations"][0].__setitem__("from", "客户"), "from 必须是对象本身"),
-        ("action ref", lambda m: m["relations"][0].__setitem__("produced_by", "没有的动作"), "引用的动作 '没有的动作' 不存在"),
-        ("affects", lambda m: m["issues"][0].__setitem__("affects", ["没有的关系"]), "不是关系名也不是动作名"),
-        ("acts_on", lambda m: m["actions"][0].__setitem__("acts_on", "没这个"), "「没这个」不是对象、组成部分"),
-        ("recorded_in", lambda m: m["actions"][0]["recorded_in"][0].__setitem__("columns", ["nope"]), "没有列 'nope'"),
-        ("identity_in", lambda m: m["object"]["identity_in"][1].__setitem__("columns", ["nope"]), "没有列 'nope'"),
+    @pytest.mark.parametrize("where, edit, needle", [
+        ("pointers", lambda o: o["pointers"].append({"asset": "NOPE", "column": "cust_id"}), "引用了没登记的表 'NOPE'"),
+        ("pointers", lambda o: o["pointers"].append({"asset": INFO, "column": "nope"}), "DWB_OPP_INFO_D 里没有列 'nope'"),
+        ("pointers", lambda o: o["pointers"].append({"asset": INFO, "column": "opp_id"}), "这一列是对象「机会点」主表的键"),
+        ("members", lambda o: o["members"].append({"asset": "NOPE"}), "引用了没登记的表 'NOPE'"),
+        ("source", lambda o: o.update(source="NOPE"), "引用了没登记的表 'NOPE'"),
     ])
     def test_a_name_that_does_not_resolve_is_a_gap(self, built, where, edit, needle):
-        m = copy.deepcopy(built["model"])
-        edit(m)
-        r = om.check_model(m, built["facts"], built["evidence"])
-        assert r["status"] == "draft" and any(needle in g["message"] for g in r["gaps"]), (where, r["gaps"])
+        model = copy.deepcopy(built["model"])
+        edit(_obj(model, "客户"))
+        gaps = [g["message"] for g in om.check_model(model, built["facts"], None)["gaps"]]
+        assert any(needle in g for g in gaps), (needle, gaps)
 
-    @pytest.mark.parametrize("label", ["relations", "actions", "parts"])
+    def test_the_same_pointer_twice_in_one_block_is_only_a_reminder(self, built):
+        model = copy.deepcopy(built["model"])
+        _obj(model, "客户")["pointers"].append({"asset": INFO, "column": "cust_id"})
+        r = om.check_model(model, built["facts"], None)
+        assert not r["gaps"] and any("在这一块里重复了" in x["message"] for x in r["reminders"])
+
+    def test_actions_and_issues_must_point_at_real_names(self, built):
+        model = copy.deepcopy(built["model"])
+        model["actions"].append({"name": "x", "acts_on": "没这个对象"})
+        model["issues"].append({"kind": "k", "text": "t", "affects": ["没这个对象"], "evidence": ["O001"]})
+        gaps = [g["message"] for g in om.check_model(model, built["facts"], built["evidence"])["gaps"]]
+        assert any("动作「x」作用于的 '没这个对象' 既不是对象名也不是表名" in g for g in gaps)
+        assert any("影响到的 '没这个对象' 不是对象名" in g for g in gaps)
+
+    @pytest.mark.parametrize("label", ["对象", "动作"])
     def test_names_are_keys_so_they_cannot_repeat(self, built, label):
-        m = copy.deepcopy(built["model"])
-        m[label].append(copy.deepcopy(m[label][0]))
-        r = om.check_model(m, built["facts"], built["evidence"])
-        assert any(g["where"] == {"relations": "关系", "actions": "动作", "parts": "组成部分"}[label] and "重复" in g["message"]
-                   for g in r["gaps"])
+        model = copy.deepcopy(built["model"])
+        if label == "对象":
+            model["objects"].append(copy.deepcopy(_obj(model, "客户")))
+        else:
+            model["actions"].append({**copy.deepcopy(model["actions"][0])})
+        assert any(f"{label}名重复" in g["message"] for g in om.check_model(model, built["facts"], None)["gaps"])
 
-    def test_object_key_must_be_a_column_in_the_main_sources_grain(self, built):
-        m = copy.deepcopy(built["model"])
-        m["object"]["key"]["column"] = "cust_id"                     # 在主数据源里，但一个客户不止一行
-        r = om.check_model(m, built["facts"], built["evidence"])
-        assert r["key"] == {"column": "cust_id", "in_grain": False, "source_status": "verified"} and r["status"] == "draft"
-        assert "不在主数据源 DWB_OPP_INFO_D 的粒度键里" in r["gaps"][0]["message"]
-        m["object"]["key"]["column"] = "nope"
-        assert "没有列 'nope'" in om.check_model(m, built["facts"])["gaps"][0]["message"]
-        assert om.check_model(built["model"], built["facts"], built["evidence"])["key"] == {
-            "column": "opp_id", "in_grain": True, "source_status": "verified"}
-
-
-class TestWhereATableSits:
-    """一张表挂在哪个逻辑节点下面：模型在 sources 里写了 node 的按模型，没写按模型里的引用算；哪儿都没挂的归对象节点——
-    图上每张输入的表都看得见。一个节点下有多张表时，表要写清自己在节点里是什么、靠哪几列挂；粒度键相同的表提醒疑似重复。"""
-
-    def test_node_is_derived_from_references_unless_the_model_says_otherwise(self, built):
-        where = om.asset_nodes(built["model"])
-        assert (where["DWB_OPP_PLAN_D"]["node"], where["DWB_OPP_PLAN_D"]["node_role"]) == ("方案", "主表")
-        assert (where["DIM_CUSTOMER"]["node"], where["DWB_OPP_APPROVAL_D"]["node"]) == ("客户", "审批单")   # 关联键的对端
-        assert (where["DWB_OPP_INFO_D"]["node"], where["DWB_OPP_INFO_D"]["node_role"]) == ("机会点", "")  # 主数据源就是对象自己
-        assert all("node_given" not in v or v["node_given"] == "" for v in where.values())
-
-    def test_a_second_table_under_a_node_and_a_suspected_duplicate(self, built):
-        facts, model = copy.deepcopy(built["facts"]), copy.deepcopy(built["model"])
-        twin = copy.deepcopy(next(a for a in facts["assets"] if a["name"] == "DWB_OPP_PLAN_D"))
-        twin["name"], twin["rows"] = "DWB_OPP_PLAN_NODE_D", 180
-        next(a for a in facts["assets"] if a["name"] == "DWB_OPP_PLAN_D")["rows"] = 180
-        facts["assets"].append(twin)
-        facts["same_grain"] = ov.same_grain(facts["assets"])
-        model["sources"].append({"asset": "DWB_OPP_PLAN_NODE_D", "role": "组成部分的数据源", "node": "方案", "node_role": "明细"})
-        msgs = [r["message"] for r in om.check_model(model, facts, built["evidence"])["reminders"]]
-        assert any("没写靠哪几列挂在它的主表上" in m for m in msgs), msgs              # 写了节点内角色，就要说清怎么挂
-        assert any("疑似重复" in m and "180" in m for m in msgs), msgs                   # 粒度键相同、行数相同
-        model["sources"][-1].update(attach_key=["plan_id"])
-        assert not any("attach_key" in r["where"] for r in om.check_model(model, facts, built["evidence"])["reminders"])
-        full = om.materialize(model, facts, built["evidence"])
-        by = {s["asset"]: s for s in full["sources"]}
-        node = by["DWB_OPP_PLAN_NODE_D"]
-        assert (node["node"], node["node_role"], node["attach_key"], node["same_as"]) == ("方案", "明细", ["plan_id"], ["DWB_OPP_PLAN_D"])
-        assert by["DWB_OPP_PLAN_D"]["same_as"] == ["DWB_OPP_PLAN_NODE_D"]
-        assert "节点「方案」的明细，按 `plan_id` 挂" in om.render_model(model, facts, built["evidence"])   # markdown 的数据映射里也看得见
-        model["sources"][-1]["node"] = "方案明细"                                             # 落不了地的节点：提醒，按引用算
-        res = om.check_model(model, facts, built["evidence"])
-        assert any("不是模型里的节点" in r["message"] for r in res["reminders"])
-        assert {s["asset"]: s["node"] for s in om.enrich_sources(model, facts)}["DWB_OPP_PLAN_NODE_D"] == "机会点"
+    def test_object_key_must_be_a_column_in_the_home_tables_grain(self, built):
+        model = copy.deepcopy(built["model"])
+        _obj(model, "客户")["key"] = {"name": "x", "column": "cust_name"}
+        gaps = [g["message"] for g in om.check_model(model, built["facts"], None)["gaps"]]
+        assert any("标识列 cust_name 不在主表 DIM_CUSTOMER 的粒度键里" in g for g in gaps)
+        _obj(model, "客户")["key"] = {"name": "x", "column": ""}
+        assert any("有主表 DIM_CUSTOMER 却没写标识列" in g["message"] for g in om.check_model(model, built["facts"], None)["gaps"])
 
 
 class TestUpstreamGate:
     def test_an_unverified_manual_upstream_is_a_gap(self, built):
-        """对象级对上游有门槛（用户定调：校验过才能作为依据，不然对象级又得自己跑一遍）：哪张表的说明书没验证，就是缺口、到不了已验证。"""
-        facts = copy.deepcopy(built["facts"])
-        next(a for a in facts["assets"] if a["name"] == "DIM_CUSTOMER")["status"] = "draft"
-        res = om.check_model(built["model"], facts, built["evidence"])
-        assert res["status"] == "draft" and any("DIM_CUSTOMER 的资产说明书还没验证（draft）——校验过才能作为依据" in g["message"] for g in res["gaps"])
-        assert om.check_model(built["model"], built["facts"], built["evidence"])["gaps"] == []     # 全部已验证：没有这个缺口
+        facts = {**built["facts"], "assets": [{**a, "status": "draft"} if a["name"] == CUST else a for a in built["facts"]["assets"]]}
+        r = om.check_model(built["model"], facts, built["evidence"])
+        assert any("表 DIM_CUSTOMER 的资产说明书还没验证（draft）" in g["message"] for g in r["gaps"])
+        assert r["status"] == "draft" and next(o for o in r["objects"] if o["name"] == "客户")["status"] == "draft"
 
 
 class TestDataHonesty:
-    def test_static_model_is_a_draft_with_four_unverified_relations(self, built):
+    def test_static_model_is_a_draft_until_the_pointers_are_checked(self, built):
         r = om.check_model(built["static"], built["facts"], None)
-        assert r["status"] == "draft" and r["gaps"] == []
-        assert r["unchecked"] == ["包含方案", "包含预测", "来源于审批单", "属于客户"]
-        assert len(r["reminders"]) == 4 and all("还没用数据验证" in x["message"] for x in r["reminders"])
-        assert built["static"]["relations"][0]["multiplicity"] == {"from": "1", "to": "1..N"}      # 想当然：至少一个
+        assert r["status"] == "draft" and not r["gaps"] and not r["reminders"]
+        assert r["unchecked"] == ["机会点", "机会点", "机会点", "客户", "客户", "客户", "审批单"]          # 按对象顺序列出没验的指向
+        by = {o["name"]: o for o in r["objects"]}
+        assert by["机会点"]["status"] == "draft" and "指向未验证 3 条" in by["机会点"]["why"]
+        assert by["产品"]["status"] == "dangling" and "没法做指向检查" in by["产品"]["why"][0]      # 没有主表：不画边，也不算未验证
+        assert "产品" not in r["unchecked"] and by["产品"]["pointers"] == 2
 
-    def test_verified_needs_the_main_source_verified_and_every_two_sided_relation_checked(self, built):
-        facts, ev = built["facts"], built["evidence"]
-        assert om.check_model(built["model"], facts, ev)["status"] == "verified"
-        assert om.check_model(built["model"], facts, None)["status"] == "draft"          # 没查数据
-        f2 = copy.deepcopy(facts)
-        next(a for a in f2["assets"] if a["name"] == "DWB_OPP_INFO_D")["status"] = "draft"
-        r = om.check_model(built["model"], f2, ev)
-        assert r["status"] == "draft" and any("没到已验证" in x["message"] for x in r["reminders"])
-        assert any("资产说明书还没验证" in g["message"] for g in r["gaps"])       # 主数据源没验证：既是缺口，也到不了已验证
-        m = copy.deepcopy(built["model"])
-        m["relations"][1]["evidence"] = [e for e in m["relations"][1]["evidence"] if not e.startswith("O")]
-        assert om.check_model(m, facts, ev)["unchecked"] == ["包含预测"]                      # 去掉引用的检查就又没验证了
+    def test_verified_needs_every_pointer_checked_and_the_home_verified(self, built):
+        r = om.check_model(built["model"], built["facts"], built["evidence"])
+        assert r["status"] == "verified" and not r["unchecked"] and not r["gaps"] and not r["reminders"]
+        by = {o["name"]: o for o in r["objects"]}
+        assert by["机会点"]["status"] == "verified" and (by["机会点"]["verified"], by["机会点"]["warned"]) == (2, 1)
+        assert by["客户"]["status"] == "verified" and by["客户"]["verified"] == 3 and by["审批单"]["status"] == "verified"
+        # 指向检查的结果作废（比如语句变了）：指进来的指向全成了未验证，对象回到草稿
+        r = om.check_model(built["model"], built["facts"], None)
+        assert r["status"] == "draft" and next(o for o in r["objects"] if o["name"] == "客户")["status"] == "draft"
+
+    def test_a_pointer_that_did_not_match_is_a_gap_unless_explained(self, built):
+        """默认主张下预测表的 3 行孤儿让那条指向不成立：标了 reliable: false 并写原因才算有了交代。"""
+        script = oc.build_profile_script(om.build_network(built["static"], built["facts"], None), built["facts"], None)
+        from _opp_sim import make_db
+        con, entries = make_db(), []
+        for s in script["statements"]:
+            entries.append(oc.make_statement_result(s["id"], oc.parse_result_text(__import__("_opp_sim").to_json(
+                __import__("_opp_sim").run_sql(con, s["sql"].replace("<数据日期>", "2026-12-18")))), s["fingerprint"]))
+        ev = oc.judge(entries, script=script)
+        r = om.check_model(built["model"], built["facts"], ev)
+        assert r["status"] == "draft"
+        assert any("DWB_OPP_FCST_M.opp_id → 机会点：数据没对上（663 个非空值里 3 个在主表里找不到）" in g["message"] for g in r["gaps"])
+        model = copy.deepcopy(built["model"])
+        p = next(p for p in _obj(model, "机会点")["pointers"] if p["asset"] == FCST)
+        p.update(reliable=False, issue="遗留预测")
+        r = om.check_model(model, built["facts"], ev)
+        assert not r["gaps"] and r["status"] == "verified"                                   # 交代了：含告警，仍可出稿
+        p.update(reliable=True, issue="")
+        next(x for x in _obj(model, "机会点")["pointers"] if x["asset"] == FCST)["notes"] = []
+        r2 = om.check_model(model, built["facts"], ev)
+        assert any("没对上" in g["message"] for g in r2["gaps"])
 
     def test_data_needs_a_cited_check_with_a_verdict(self, built):
-        m = copy.deepcopy(built["model"])
-        m["actions"][1]["confirmation"] = "data"
-        m["actions"][1]["evidence"] = ["说明书里说 apply_no 为空表示不是审批转来的"]
-        r = om.check_model(m, built["facts"], built["evidence"])
-        assert any(x["where"] == "actions[1]" and "写了 data" in x["message"] for x in r["reminders"]) and r["gaps"] == []
-        m = copy.deepcopy(built["model"])
-        m["object"]["evidence"] = m["object"]["evidence"] + ["O999 不存在的检查"]
-        assert any("O999 不存在" in x["message"] for x in om.check_model(m, built["facts"], built["evidence"])["reminders"])
-        assert any("没写角色" in x["message"] for x in om.check_model(om.model_skeleton(built["facts"]), built["facts"])["reminders"])
+        model = copy.deepcopy(built["model"])
+        _obj(model, "客户")["confirmation"] = "data"
+        reminders = [r["message"] for r in om.check_model(model, built["facts"], built["evidence"])["reminders"]]
+        assert any("写了 data（数据验证过），但 evidence 里没有引用有结论的检查" in m for m in reminders)
+        _obj(model, "客户")["evidence"].append("O999 不存在")
+        assert any("引用的检查 O999 不存在" in r["message"] for r in om.check_model(model, built["facts"], built["evidence"])["reminders"])
 
-    def test_data_showing_a_claim_false_is_still_evidence(self, built):
-        """被数据否证的检查也算验证过：包含预测引用的 O003 不成立，但关系仍是「验证过（含告警）」。"""
-        full = om.materialize(built["model"], built["facts"], built["evidence"])
-        rel = {r["name"]: r for r in full["relations"]}
-        assert {k: v["verification"] for k, v in rel.items()} == {
-            "包含方案": "data_warn", "包含预测": "data_warn", "来源于审批单": "data_warn", "属于客户": "data_warn",
-            "针对产品": "static", "由客户经理负责": "static"}
-        assert rel["包含预测"]["cited"][:2] == ["O004", "O003"] and rel["包含方案"]["multiplicity"] == {"from": "1", "to": "0..N"}
+    def test_reminders_that_do_not_block(self, built):
+        model = copy.deepcopy(built["model"])
+        _obj(model, "审批单")["members"].append({"asset": PLAN, "note": "挂错了"})      # 归进来、却没有一列直接指向主表
+        _obj(model, "客户")["members"][0].pop("role", None)
+        _obj(model, "客户经理")["pointers"] = [{"asset": CUST, "column": "manager_id", "role": "客户的客户经理"}]
+        model["objects"].append({"name": "孤儿", "source": INFO, "key": {"column": "opp_id"}, "members": [{"asset": INFO, "role": "主表"}], "pointers": []})
+        r = om.check_model(model, built["facts"], built["evidence"])
+        messages = [x["message"] for x in r["reminders"]]
+        assert any("表 DWB_OPP_PLAN_D 归在对象「审批单」里，但没有一列直接指向主表 DWB_OPP_APPROVAL_D" in m for m in messages)
+        assert any("表 DIM_CUSTOMER 在对象「客户」里没写角色" in m for m in messages)
+        assert any("对象「孤儿」既没有指向它的列、也没有别的成员表" in m for m in messages)
+        assert any("有 1 个关系列还没归指向" in m and "DWB_OPP_INFO_D.manager_id" in m for m in messages)
+        assert any("孤儿」的主表 DWB_OPP_INFO_D 没列在 members 里" in m for m in messages) is False      # 主表列了就不提醒
 
     def test_never_raises_on_junk(self, built):
-        for junk in (None, [], "x", {"object": "nope", "relations": [{"keys": "x"}], "sources": [{"asset": 1}]}):
+        for junk in (None, [], "x", {"objects": "x", "actions": {}}, {"objects": [{"name": "a", "key": "x", "members": "x", "pointers": [{"asset": 1}]}],
+                                 "actions": [{"name": 1, "acts_on": [], "recorded_in": "x"}], "issues": [1, {"affects": "x"}]}):
             r = om.check_model(junk, built["facts"], built["evidence"])
-            assert r["status"] == "draft" and r["gaps"]
-            assert om.render_model(junk, built["facts"], built["evidence"]).startswith("# 对象语义模型")
-            assert om.format_notes(r)
+            assert r["status"] == "draft"
+            om.materialize(junk, built["facts"], built["evidence"]) and om.render_model(junk, built["facts"], built["evidence"])
+            full = om.materialize(junk, built["facts"], built["evidence"])
+            json.dumps(full, ensure_ascii=False)                                           # 推出来的东西都能落盘
+
+
+class TestTheNetworkIsDerived:
+    def test_edges_go_to_the_home_only_one_per_table_and_object(self, built):
+        net = om.build_network(built["model"], built["facts"], built["evidence"])
+        assert [(e["object"], e["from"], e["to"]) for e in net["edges"]] == [            # 按对象名、指向方排
+            ("审批单", INFO, APPL), ("客户", APPL, CUST), ("客户", INFO, CUST), ("客户", PLAN, CUST),
+            ("机会点", APPL, INFO), ("机会点", FCST, INFO), ("机会点", PLAN, INFO)]
+        assert net["edges"][4]["keys"] == [p for p in net["by_object"]["机会点"] if p["asset"] == APPL]
+        assert all(e["multiplicity"]["to"] == "1" for e in net["edges"])
+        assert net["edges"][2]["multiplicity"]["from"] == "0..N" and net["edges"][6]["multiplicity"]["from"] == "0..N"   # 一张审批单可拆成多个机会点
+        assert net["unassigned"] == [] and net["holders"]["客户"] == [INFO, PLAN, APPL]
+
+    def test_direct_joins_dangling_objects_and_states(self, built):
+        net = om.build_network(built["model"], built["facts"], built["evidence"])
+        assert om.direct_joins(net)["机会点"] == [PLAN, FCST, APPL] and om.direct_joins(net)["产品"] == [INFO, APPL]
+        states = {(p["object"], p["asset"]): p["verification"] for p in net["pointers"]}
+        assert states[("机会点", FCST)] == "data_warn" and states[("机会点", PLAN)] == "data" and states[("客户", INFO)] == "data"
+        assert states[("产品", INFO)] == "static" and states[("客户经理", CUST)] == "static"             # 悬空：做不了检查
+        assert not [e for e in net["edges"] if e["object"] in ("产品", "客户经理", "区域")]
+        full = om.materialize(built["model"], built["facts"], built["evidence"], object_dir=str(built["root"]))
+        node = next(n for n in full["nodes"] if n["asset"] == PLAN)
+        assert node["object"] == "机会点" and node["role"] == "方案明细" and [p["object"] for p in node["pointers_out"]] == ["机会点", "客户"]
+        assert node["direct"] == {"机会点": [FCST, APPL], "客户": [INFO, APPL]}                          # 指向同一个对象的其它表可以直接 join
+        info = next(n for n in full["nodes"] if n["asset"] == INFO)
+        assert info["home_of"] == ["机会点"] and [p["asset"] for p in info["pointers_in"]] == [PLAN, FCST, APPL]
+        assert info["manual_html"] == f"{INFO}/asset_manual.html" and info["manual_status"] == "verified"
+        cust = next(n for n in full["nodes"] if n["asset"] == CUST)
+        assert cust["home_of"] == ["客户"] and cust["direct"]["客户经理"] == [INFO] and cust["direct"]["区域"] == []   # 线上只有它自己
+
+    def test_multiplicity_hint_follows_the_pointing_tables_grain(self, built):
+        net = om.build_network(built["model"], built["facts"], built["evidence"])
+        by = {(e["object"], e["from"]): e["multiplicity"]["from"] for e in net["edges"]}
+        assert by[("机会点", FCST)] == "0..N" and by[("审批单", INFO)] == "0..N"            # 指向列不在粒度键里 → 零到多行
+        model = copy.deepcopy(built["model"])
+        model["objects"].append({"name": "方案", "source": PLAN, "key": {"column": "plan_id"}, "members": [{"asset": PLAN}],
+                                 "pointers": [{"asset": FCST, "column": "opp_id"}]})
+        net = om.build_network(model, built["facts"], None)
+        assert len(net["edges"]) == 8 and net["edges"][-1]["multiplicity"] == {"from": "0..N", "to": "1"}
 
 
 class TestMaterializeAndRender:
-    def test_sources_are_enriched_and_feeds_are_computed(self, built):
-        full = om.materialize(built["model"], built["facts"], built["evidence"], object_dir=str(built["root"]))
-        by = {s["asset"]: s for s in full["sources"]}
-        assert set(by) == {"DIM_CUSTOMER", "DWB_OPP_APPROVAL_D", "DWB_OPP_FCST_M", "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D"}
-        assert (by["DWB_OPP_INFO_D"]["anchor"], by["DWB_OPP_INFO_D"]["anchor_unique"]) == (["opp_id"], True)
-        assert (by["DWB_OPP_PLAN_D"]["anchor"], by["DWB_OPP_PLAN_D"]["anchor_unique"], by["DWB_OPP_PLAN_D"]["grain_columns"]) == (
-            ["opp_id"], False, "plan_id, data_date")
-        assert by["DIM_CUSTOMER"]["anchor"] == [] and by["DIM_CUSTOMER"]["grain"] == "每个客户一行"
-        assert by["DWB_OPP_APPROVAL_D"]["manual_html"] == "DWB_OPP_APPROVAL_D/asset_manual.html"   # 资产目录就在对象目录下
-        assert by["DWB_OPP_INFO_D"]["time_basis"] == "按日快照" and by["DWB_OPP_INFO_D"]["feeds"]["object"] == ["定义", "状态", "分类"]
-        assert by["DWB_OPP_PLAN_D"]["feeds"] == {"object": [], "properties": 0, "parts": ["方案"],
-                                                "relations": ["包含方案", "属于客户"], "actions": ["方案创建 / 提交 / 确认"]}
-        assert by["DIM_CUSTOMER"]["feeds"]["relations"] == ["属于客户"] and by["DWB_OPP_INFO_D"]["feeds"]["properties"] == 6
-
     def test_the_models_own_notes_survive_and_the_tool_adds_its_own_fields(self, built):
         full = om.materialize(built["model"], built["facts"], built["evidence"])
-        assert isinstance(full["notes"], list) and "不保存取数路径" in full["notes"][0]
-        assert full["reminders"] == {"gaps": [], "reminders": []} and full["status"] == "verified"
-        assert [c["id"] for c in full["checks"]] == [f"O{i:03d}" for i in range(1, 12)]
-        assert full["checks"][2] == {"id": "O003", "kind": "引用完整性", "assets": ["DWB_OPP_FCST_M", "DWB_OPP_INFO_D"],
-                                     "purpose": "预测.机会点编号 → 机会点.机会点编号：孤立记录数", "claim": "orphan_cnt = 0",
-                                     "holds": False, "sql": full["checks"][2]["sql"], "scope": "", "result": "orphan_cnt=3"}
-        assert len(full["profile"]["rows"]) == len(oc.build_profile_script(built["facts"])["statements"]) == 24
-        assert full["key"] == {"column": "opp_id", "in_grain": True, "source_status": "verified"}
+        assert full["notes"] == built["model"]["notes"] and full["actions"][0]["name"] == "审批通过并转化"
+        assert {"objects", "nodes", "edges", "direct_joins", "unassigned", "checks", "profile", "coverage", "status", "reminders", "generated_at"} <= set(full)
+        assert full["coverage"] == {"assets": 5, "verified_manuals": 5, "objects": 6, "dangling": 3, "verified_objects": 3,
+                                    "pointers": 12, "edges": 7, "unassigned": 0,
+                                    "pointer_states": {"data": 6, "data_warn": 1, "refuted": 0, "unchecked": 0, "static": 5}}
+        assert [c["id"] for c in full["checks"]] == [f"O{i:03d}" for i in range(1, 11)] and full["checks"][0]["kind"] == "指向检查"
+        obj = next(o for o in full["objects"] if o["name"] == "机会点")
+        assert obj["status"] == "verified" and obj["holders"] == [PLAN, FCST, APPL] and obj["actions"] == ["审批通过并转化", "直接创建", "阶段推进", "赢单 / 输单", "客户转派"]
+        assert obj["pointers"][1]["stats"]["orphan_cnt"] == 3 and "member_of" not in obj["pointers"][0]
 
     def test_markdown_json_html_come_from_the_same_content(self, built):
-        facts, ev, root = built["facts"], built["evidence"], str(built["root"])
-        md = om.render_model(built["model"], facts, ev, object_dir=root)
-        full = om.materialize(built["model"], facts, ev, object_dir=root)
-        for must in ("# 对象语义模型：机会点", "**已验证**", "## 定义", "### 在各张表里的标识", "### 状态：阶段", "## 属性", "## 组成部分",
-                     "## 关系", "### 组合｜包含预测", "机会点 **0..1** ── **0..N** 预测", "**验证通过（含告警）**（O004、O003、O009、O011）",
-                     "## 动作", "### 客户转派（作用于 机会点）", "## 数据映射", "## 一致性问题", "**引用悬空**：预测表有 3 行",
-                     "## 依据与数据检查", "检查 11 笔：成立 6｜不成立 4", "- O008 冗余一致性", "→ 不成立", "## 说明"):
-            assert must in md, must
-        static = om.render_model(built["static"], facts, None, object_dir=root)
-        assert "**草稿**（关系未验证 4 条）" in static and "客户转派" not in static and "**未做数据验证**" in static
-        html = om.render_html(full, facts)
-        assert "__PAYLOAD__" not in html and "<script src=" not in html
+        root = str(built["root"])
+        full = om.materialize(built["model"], built["facts"], built["evidence"], object_dir=root)
+        md = om.render_model(built["model"], built["facts"], built["evidence"], object_dir=root)
+        html = om.render_html(full, built["facts"])
+        assert md.startswith("# 对象语义模型（网）：6 个对象 · 5 张表") and "> 状态：**已验证**" in md and "没有提醒" in md
+        assert "指向同一个对象的任意两组键可以直接相等 join，不必经过主表" in md
+        assert "## 全网" in md and "| **机会点** | DWB_OPP_INFO_D · `opp_id` | DWB_OPP_INFO_D、DWB_OPP_PLAN_D、DWB_OPP_FCST_M | 3 张 | 产品、审批单、客户、客户经理 | 已验证 |" in md
+        assert "## 表 × 指向" in md and "| DWB_OPP_PLAN_D | 机会点 | `opp_id` 所属机会点 | `cust_id` 建方案时的客户 |  |  |  |  |" in md
+        assert "| DWB_OPP_FCST_M | `opp_id` | 所属机会点 | 验证通过（含告警） | 663 | 660 | 99.6% |  |" in md
+        assert "## 对象：客户经理" in md and "- 标识：`manager_id`（客户经理编号）" in md and "主表：没有主表（网里只有指向它的列）" in md
         payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))
-        assert payload["model"] == full and set(payload["assets"]) == {a["name"] for a in facts["assets"]}
-        fam = next(f for f in payload["assets"]["DWB_OPP_PLAN_D"]["families"] if f["name"] == "引用副本")
-        assert [c["name"] for c in fam["columns"]] == ["opp_name", "cust_id"] and fam["columns"][0]["origin"][0]["table"] == "ods.ods_opp_info"
+        assert payload["model"]["status"] == "verified" and set(payload["assets"]) == {INFO, PLAN, FCST, APPL, CUST}
+        assert "__PAYLOAD__" not in html and "const DATA = JSON.parse" in html
 
     def test_golden_files(self, built):
         root = str(built["root"])
@@ -260,8 +331,6 @@ class TestMaterializeAndRender:
             (EXPECTED / "object_model.static.md").read_text(encoding="utf-8")
         assert _norm(om.render_model(built["model"], built["facts"], built["evidence"], object_dir=root)) == \
             (EXPECTED / "object_model.verified.md").read_text(encoding="utf-8")
-        assert oc.render_verification_report(built["evidence"], "机会点") == (EXPECTED / "verification_report.md").read_text(encoding="utf-8")
-
-    def test_expected_dir_contents(self):
-        assert sorted(p.name for p in EXPECTED.iterdir()) == [
-            "facts.md", "object_model.static.md", "object_model.verified.md", "profile.sql", "schema.md", "verification_report.md"]
+        assert oc.render_verification_report(built["evidence"], "网") == (EXPECTED / "verification_report.md").read_text(encoding="utf-8")
+        assert re.sub(r"生成时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "生成时间：<T>", oc.render_script_sql(built["script"])) == \
+            (EXPECTED / "profile.sql").read_text(encoding="utf-8")

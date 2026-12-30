@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""object_checks —— 对象级的数据检查：关联列画像、记账、主张求值、报告。
+"""object_checks —— 对象级的数据检查：指向检查脚本、记账、主张求值、报告。
 
 与资产级（dws-asset-ontology/references/ontology_checks.py）是同一套办法：模型写 SQL、写一句主张，工具按结果算真假。
 两个技能各自独立安装、互不 import，所以「结果怎么读、主张怎么写、日志怎么记」这一段是从资产级**原样拷贝**的
 （标了【与资产级同源】的区间，一个字都没改）；tests/test_object_checks.py 守着两份必须逐字一致——
 主张的写法只能有一套，模型在两个技能里学到的习惯才不会打架。
 
-    build_profile_script(facts)      关联列画像：每张表每个关联列的行数、去重数、空值数（数据验证的第一步）
-    make_profile / make_check       一条记录（画像 / 模型自己的检查）
-    judge(entries)                  重算全部记录 → 证据（检查编号 O001…）
-    render_verification_report      检查报告
+    build_profile_script(net, facts, prev)   指向检查：每个对象一条语句、每组指向一行
+    make_check / judge(entries, script)      记录（模型自己的检查 / 语句结果）→ 证据（检查编号 O001…，每个指向一行）
+    render_verification_report               检查报告
 
 Author: 院博
 """
@@ -638,26 +637,73 @@ def append_log(path, entry: dict) -> int:
     return n + 1
 
 
+def _first_table(tables: list, empty_msg: str) -> dict:
+    """结果里的第一张表；dbkit 报了错、或结果被截断的，不拿来当证据。"""
+    if not tables:
+        raise CheckError(empty_msg)
+    table = tables[0]
+    if table.get("error"):
+        raise CheckError(f"dbkit 报错：{table['error']}")
+    if table.get("truncated"):
+        raise CheckError(f"结果被截断：count={table['truncated']}，只返回 {len(table['rows'])} 行——缩小范围（加 WHERE 或 LIMIT）重跑")
+    return table
+
+
+_SID_RE = re.compile(r"(S\d{3})", re.IGNORECASE)
+
+
+def statement_fingerprint(sid: str, sql: str) -> str:
+    """一条语句的身份：编号 + SQL。脚本重新生成后 SQL 变了，旧结果就对不上，会被要求重跑这一条。"""
+    return hashlib.sha1(f"{sid}|{' '.join(str(sql or '').split())}".encode("utf-8")).hexdigest()[:12]
+
+
+def make_statement_result(sid: str, tables: list, fingerprint: str = "", logged_at: str = "") -> dict:
+    """一条画像语句执行后的结果 → 记录条目。只认第一张表；没有数据行也照样记（空表就是这条语句的结果）。"""
+    t = _first_table(tables, f"语句 {sid} 的结果里没有解析到任何表（需要 dbkit 的 JSON，或表头一行 + 数据行）")
+    return {"type": "statement", "sid": str(sid or "").upper(), "fingerprint": fingerprint or "",
+            "columns": t["columns"], "rows": t["rows"],
+            "note": f"结果里有 {len(tables)} 张表，只记第一张" if len(tables) > 1 else "",
+            "logged_at": logged_at or _now()}
+
+
+def match_result_files(files: list, script: dict) -> tuple:
+    """结果文件 → ({编号: [文件…]}, [认不出编号的文件…])。按文件名里的语句编号（S001）认。"""
+    known = {s["id"].upper() for s in (script or {}).get("statements") or []}
+    out, unknown = {}, []
+    for p in files:
+        m = _SID_RE.search(Path(p).stem)
+        sid = m.group(1).upper() if m else ""
+        if sid in known:
+            out.setdefault(sid, []).append(Path(p))
+        else:
+            unknown.append(Path(p))
+    return out, unknown
+
+
 # 【与资产级同源】到此为止
 # ═══════════════════════════════════════════════════════════════
 
-
 CLAIM_DOC = """# 怎么记一笔数据检查
 
-查数据用库访问能力执行 SQL（内网是 dbkit）。SQL 由你写、你执行；把结果原样存成文本文件
-（表头一行 + 数据行；CSV、制表符、竖线、Markdown 表格都认；dbkit 输出末尾的 `_N rows in … ms_` 脚注、BOM、
-表格边框会自动丢掉），然后记一笔：
+查数据用库访问能力执行 SQL（内网是 dbkit），**结果选 JSON 输出、原样存盘**（dbkit 返回的 {ok, data, columns} 整个存下来；
+也认表头一行 + 数据行的 CSV / 制表符 / 竖线 / Markdown 文本），然后记一笔：
 
-    python {skill_dir}/run.py --object-dir {对象目录} --stage log --purpose "这次检查想确认什么" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "SELECT …" --result-file r.txt
+    python {skill_dir}/run.py --object-dir {网目录} --stage log --purpose "这次检查想确认什么" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "SELECT …" --result-file r.json
 
-- `--kind` 随手填一个词（引用完整性 / 基数 / 冗余一致性 / 唯一性 …），只用于展示
-- `--assets` 这次检查涉及哪些表（资产名，逗号分隔，可省）
-- `--claim` 一句能判真假的主张：不写函数就是工具按结果逐行算、全部为真才算「成立」；不写就只留证、不判
-- 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in 都认
-- 结果是多行也不用改成一行：按列汇总再比写 `max(orphan_rate) < 0.01`、`sum(diff_cnt) = 0`、`count(v) = 4`、
-  `distinct(v) = 3`、`count_rows() = 0`；按行判写 `all(cnt > 0)`、`any(status = '失败')`
-- 让 SQL 返回一行数字，主张对着数字写，最不容易判不了。结果为空或列名对不上，工具会记「判不了」
+- **先试算再落账**：结果在本地，加 `--try` 工具当场算出成立不成立、数据实际是什么、实测摘要，不落账不占编号；看完去掉 `--try` 落账
+- `--kind` 随手填一个词（引用完整性 / 基数 / 冗余一致性 / 唯一性 …），只用于展示；`--tables` 涉及哪些表（只用于展示）
+- `--claim` 一句能判真假的主张；**两种记录，别混着写**：恒等式断言（唯一性、两列一致、按定义重算）写精确值 `orphan_cnt = 0`、
+  `diff_cnt = 0`；实测 + 阈值（取值有哪些、几种组合、分布）写合理范围 `distinct(v) <= 10`、`max(n) / sum(n) < 0.9`，不猜精确值
+- 主张里的列名就是 SQL 结果的别名。数字、字符串、比较、and/or/not、加减乘除、括号、in 都认；判空写 `v is null`
+- 结果是多行不用改成一行：按列汇总再比写 `max(orphan_rate) < 0.01`、`sum(diff_cnt) = 0`、`count(v) = 4`；按行判写 `all(cnt > 0)`；
+  某行的值为空算未知、不判违规，数清没参与的行数
+- 不成立不是结论，是待办：恒等式不成立是真发现 → 改模型或写进 issues，在依据里引用它的编号；阈值不成立 → 改阈值重记（先 `--try`）或照原样落账并解释；
+  SQL 写错了 → 改了重查，在依据里写「O003 当时写错，O004 重查成立」
 - 写了 `data`（数据验证过）的信息，在它的 evidence 里引用检查编号（如 `O003`，成立或不成立都算）
+
+指向检查（每个指向在主表里找得到吗）由 `--stage check` 按你写的指向起草：一个对象一条语句、每组指向一行，
+执行、结果按编号存进 profile/results/，`--stage log-profile --result-file _internal/object/profile/results` 记下即可，不用自己写 SQL；
+默认主张是全部匹配成立，想表达"基本能匹配、有少数例外"就在 log-profile 时带 `--claim "all(match_rate >= 0.99)"`。
 
 对象级常见的写法（跨表，别忘带上各表的必带条件，如数据日期）：
     引用完整性    SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_plan_d p
@@ -676,57 +722,130 @@ CLAIM_DOC = """# 怎么记一笔数据检查
                   --claim "key_cnt = row_cnt"
 """
 
-# ── 关联列画像（只含事实）──
+# ── 指向检查脚本（按模型里写的指向起草；只含事实，不含判断）──
 
-def key_columns(facts: dict) -> dict:
-    """每张表要画像的列：出现在多张表里的同名列 + 这张表自己的粒度键。{资产名: [列名]}"""
-    shared = {s["name"] for s in facts.get("shared_names") or []}
-    out = {}
-    for a in facts.get("assets") or []:
-        names = []
-        for c in a["columns"]:
-            if (c["name"] in shared or c["in_grain"]) and c["name"] not in names:
-                names.append(c["name"])
-        out[a["name"]] = names
-    return out
+DEFAULT_POINTER_CLAIM = "all(matched_cnt = notnull_cnt)"
+ROW_NUMS = ("row_cnt", "notnull_cnt", "distinct_cnt", "matched_cnt", "match_rate")
 
 
-def build_profile_script(facts: dict) -> dict:
-    """关联列画像：每张表每个关联列的行数、去重数、空值数。只带各表说明书里的必带条件，不含任何判断。"""
-    stmts, skipped = [], []
-    for a in facts["assets"]:
-        if not a["table"]:
-            skipped.append(a["name"])
+def _obj(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _col(a: dict, name: str) -> str:
+    """列名按说明书里的实际大小写落回去（模型写的是小写也行）；找不到就原样返回。"""
+    low = str(name or "").strip().lower()
+    return next((c["name"] for c in a["columns"] if c["name"].lower() == low), str(name or "").strip())
+
+
+def _has_col(a: dict, name: str) -> bool:
+    return any(c["name"].lower() == str(name or "").strip().lower() for c in a["columns"])
+
+
+def _where(a: dict) -> str:
+    w = " AND ".join(f["condition"] for f in a["must_filters"] if f.get("condition"))
+    return f" WHERE {w}" if w else ""
+
+
+def _sub(a: dict, cols: list, alias: str, distinct: bool = False) -> str:
+    return (f"(SELECT {'DISTINCT ' if distinct else ''}{', '.join(cols)} FROM {a['table']}{_where(a)}) {alias}")
+
+
+def _q(text: str) -> str:
+    return str(text).replace("'", "''")
+
+
+def pointer_statement(o: dict, pointers: list, assets: dict) -> dict:
+    """一个有主表、有指向的对象 → 一条语句：每组指向一行（行数 / 非空值 / 去重 / 能在主表找到 / 匹配率）。
+
+    两边各自先过滤（必带条件写在各自的子查询里，列名不会撞），再左连接：指向列 = 主表的键，加上两边都有的分区列
+    （快照表之间的关联要带上数据日期）。主表那一边去重：主表的键即使不唯一也不会把行数乘多。
+    """
+    home = assets[str(o.get("source") or "").strip()]
+    key = _col(home, str(_obj(o.get("key")).get("column") or ""))
+    shared = [p for p in home["partition_columns"] if p in {c["name"].lower() for c in home["columns"]}]
+    h_sub = _sub(home, [key] + [_col(home, p) for p in shared], "h", distinct=True)
+    parts, covered = [], []
+    for p in pointers:
+        t = assets.get(str(p.get("asset") or "").strip())
+        if not t or not t["table"]:
             continue
-        where = " AND ".join(f["condition"] for f in a["must_filters"] if f.get("condition"))
-        where = f"\nWHERE {where}" if where else ""
-        for col in key_columns(facts)[a["name"]]:
-            stmts.append({
-                "id": f"S{len(stmts) + 1:03d}", "kind": "key_column", "asset": a["name"], "column": col,
-                "purpose": f"{a['name']}.{col}：行数、去重数、空值数",
-                "sql": f"SELECT COUNT(*) AS row_cnt, COUNT(DISTINCT {col}) AS distinct_cnt, "
-                       f"SUM(CASE WHEN {col} IS NULL THEN 1 ELSE 0 END) AS null_cnt\nFROM {a['table']}{where}",
-            })
-    return {"schema_version": "1.0", "kind": "profile", "script_id": "profile_object",
-            "generated_at": _now(), "statements": stmts, "skipped": skipped}
+        c = _col(t, str(p.get("column") or ""))
+        both = [_col(t, x) for x in shared if _has_col(t, x)]
+        on = f"t.{c} = h.{key}" + "".join(f" AND t.{x} = h.{_col(home, s)}" for x, s in zip(both, [y for y in shared if _has_col(t, y)]))
+        parts.append(
+            f"SELECT '{_q(t['name'])}' AS src, '{_q(c)}' AS col, COUNT(*) AS row_cnt, COUNT(t.{c}) AS notnull_cnt, "
+            f"COUNT(DISTINCT t.{c}) AS distinct_cnt, COUNT(h.{key}) AS matched_cnt, "
+            f"CASE WHEN COUNT(t.{c}) = 0 THEN 1 ELSE ROUND(COUNT(h.{key}) * 1.0 / COUNT(t.{c}), 4) END AS match_rate\n"
+            f"FROM {_sub(t, [c] + both, 't')}\nLEFT JOIN {h_sub}\n  ON {on}")
+        covered.append([t["name"], c])
+    if not parts:
+        return {}
+    return {"kind": "pointers", "key": o["name"], "object": o["name"], "asset": home["name"], "pointers": covered,
+            "purpose": f"指向「{o['name']}」的列都能在主表 {home['name']} 里找到吗（每组指向一行）",
+            "claim": DEFAULT_POINTER_CLAIM, "sql": "\nUNION ALL\n".join(parts)}
+
+
+def build_profile_script(net: dict, facts: dict, prev: dict = None) -> dict:
+    """指向检查脚本：每个有主表、有指向的对象一条语句（每组指向一行）。
+
+    语句编号跟着对象走、只增不减：脚本重新生成后同一个对象沿用旧编号——SQL 没变的结果不用重跑；指向增减了 SQL 变、
+    换新指纹，旧结果作废、重跑这一条。删掉的对象编号不给别的用。
+    """
+    assets = {a["name"]: a for a in facts["assets"]}
+    stmts, skipped = [], []
+    for o in net["objects"]:
+        source = str(o.get("source") or "").strip()
+        if not source or source.lower() == "null":
+            continue
+        if source not in assets or not assets[source]["table"]:
+            skipped.append(o["name"])
+            continue
+        ps = net["by_object"].get(o["name"]) or []
+        if not ps:
+            continue
+        if any(p["asset"] not in assets or not assets[p["asset"]]["table"] for p in ps):
+            skipped.append(o["name"])
+            continue
+        s = pointer_statement(o, ps, assets)
+        if s:
+            stmts.append(s)
+    prev_map = {(s.get("kind"), s.get("key") or ""): s["id"] for s in (prev or {}).get("statements") or [] if s.get("id")}
+    taken = {i for i in prev_map.values()}
+    for s in stmts:
+        old = prev_map.get((s["kind"], s["key"]))
+        if old:
+            s["id"] = old
+    counter = max([int(i[1:]) for i in taken if str(i)[1:].isdigit()] or [0])
+    for s in stmts:
+        if not s.get("id"):
+            counter += 1
+            s["id"] = f"S{counter:03d}"
+    stmts.sort(key=lambda s: s["id"])
+    for s in stmts:
+        s["fingerprint"] = statement_fingerprint(s["id"], s["sql"])
+    return {"schema_version": "2.0", "kind": "profile", "script_id": "object_pointers",
+            "generated_at": _now(), "statements": stmts, "skipped": sorted(set(skipped))}
 
 
 def render_script_sql(script: dict) -> str:
     """给人看的清单：注释 + 全部语句。真正要执行的是 write_script_files 落下的每条一个文件（只认单条语句的工具用那个）。"""
     ensure_readonly(script)
-    lines = ["-- 关联列画像脚本：对象级数据验证的第一步",
+    lines = ["-- 指向检查脚本：对象级数据验证",
              f"-- 生成时间：{script['generated_at']}",
              "-- 这只是清单；逐条执行的文件在同目录的 profile/ 下（每个文件一条语句，可直接交给 dbkit 这类只认单条语句的工具），",
              "-- 条件里的占位符（如 <数据日期>）换成实际值再执行；结果（dbkit 的 JSON 输出，原样存）按编号存成 profile/results/编号.json，",
              "-- 再 --stage log-profile --result-file profile/results 记下",
              ""]
     for s in script["statements"]:
-        lines.append(f"-- [{s['id']}] {s['purpose']}")
+        lines.append(f"-- [{s['id']}] {s['purpose']}" + (f"  默认主张：{s['claim']}" if s.get("claim") else ""))
         lines.append(s["sql"].rstrip() + ";")
         lines.append("")
     if script.get("skipped"):
-        lines.append(f"-- 没有目标表、无法画像的表（说明书是旧版，没有加工事实）：{'、'.join(script['skipped'])}")
+        lines.append(f"-- 没有目标表、无法检查的对象：{'、'.join(script['skipped'])}")
     return "\n".join(lines).rstrip() + "\n"
+
+
 def write_script_files(script: dict, folder) -> list:
     """每条语句一个文件：只有语句本身（第一行就是 SELECT，不带注释、不带分号）——给只认单条语句的库访问工具直接执行。"""
     ensure_readonly(script)
@@ -740,29 +859,21 @@ def write_script_files(script: dict, folder) -> list:
     return out
 
 
+def remove_stale_files(folder, script: dict) -> list:
+    """profile/ 下语句文件按脚本重新落一遍；编号已经不在脚本里的旧文件删掉（结果目录不动，记过的结果还在日志里）。"""
+    folder = Path(folder)
+    keep = set()
+    for p in write_script_files(script, folder):
+        keep.add(p.name)
+    gone = []
+    for p in sorted(folder.glob("*.sql")):
+        if p.name not in keep:
+            p.unlink()
+            gone.append(p.name)
+    return gone
+
 
 # ── 记录条目 ──
-
-def make_profile(tables: list, script: dict = None, logged_at: str = "") -> dict:
-    """画像结果（多条语句、每条一张表）→ 一条画像记录：每条语句一行，带上表与列。"""
-    script = script or {}
-    stmts = script.get("statements") or []
-    tables = [t for t in tables if t.get("rows")]
-    if stmts and len(tables) != len(stmts):
-        raise CheckError(f"结果里有 {len(tables)} 张表，脚本是 {len(stmts)} 条语句，对不上号——逐个执行 profile/ 下的文件，"
-                         "每条结果存一个文件到 profile/results/（按编号命名），再 --result-file profile/results")
-    rows = []
-    for i, t in enumerate(tables):
-        if not t.get("rows"):
-            continue
-        s = stmts[i] if i < len(stmts) else {}
-        row = {"asset": s.get("asset", ""), "column": s.get("column", "")}
-        row.update({str(c).strip().lower(): v for c, v in zip(t["columns"], t["rows"][0])})
-        rows.append(row)
-    if not rows:
-        raise CheckError("画像结果为空：没有解析到任何数据行")
-    return {"type": "profile", "script_id": script.get("script_id", ""), "rows": rows, "logged_at": logged_at or _now()}
-
 
 def make_check(purpose: str, sql: str, tables: list, kind: str = "", claim: str = "", assets=None,
                scope: str = "", logged_at: str = "") -> dict:
@@ -773,7 +884,7 @@ def make_check(purpose: str, sql: str, tables: list, kind: str = "", claim: str 
     if not sql:
         raise CheckError("要带 SQL 原文（--sql 或 --sql-file）")
     if not tables:
-        raise CheckError("结果为空：没有解析到任何表（需要表头一行 + 数据行）")
+        raise CheckError("结果为空：没有解析到任何表（需要 dbkit 的 JSON，或表头一行 + 数据行）")
     table = tables[0]
     names = claim_names(claim)
     if names:
@@ -792,10 +903,18 @@ def _int(v):
     return int(n) if n is not None and n.is_integer() else (n if n is not None else None)
 
 
+def _float(v):
+    n = _num(v)
+    return n if n is not None else None
+
+
 def fingerprint(entry: dict, prefix: str = "") -> str:
     """一笔检查的内容指纹：类型、目的、SQL、主张（空白归一）。同一笔检查不管记几次、排在第几位，指纹都一样。"""
-    text = prefix + "|".join(" ".join(str(entry.get(k) or "").split()) for k in ("check_kind", "purpose", "sql", "claim"))
-    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+    text = prefix + "|".join(" ".join(str(entry.get(k) or "").split())
+                             for k in ("check_kind", "purpose", "sql", "claim"))                     # 记录条目上的字段名
+    if not entry.get("check_kind") and entry.get("kind"):
+        text = prefix + "|".join(" ".join(str(v or "").split()) for v in (entry.get("kind"), entry.get("purpose"), entry.get("sql"), entry.get("claim")))
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]          # 判过的检查上叫 kind，也算得出同一个指纹
 
 
 def _id_factory(ids: dict, letter: str):
@@ -809,6 +928,8 @@ def _id_factory(ids: dict, letter: str):
             ids[fp] = f"{letter}{counter[0]:03d}"
         return ids[fp]
     return get
+
+
 def _check_note(e: dict, ex: dict) -> str:
     """记录上的备注：模型写的优先；否则判不了时说原因、成立时说有几行空值没参与。只留证的没有备注。"""
     if e.get("note"):
@@ -820,32 +941,74 @@ def _check_note(e: dict, ex: dict) -> str:
     return f"{ex['skipped']} 行的值为空，没参与判断" if ex["skipped"] else ""
 
 
-def judge(entries: list, known: dict = None) -> dict:
-    """重算全部记录 → 证据。检查编号按内容派生（见 _id_factory；编号表 ids 跟着证据文件保存）；坏记录隔离进 errors，不影响其余。
+def _statement_rows(sid: str, s: dict, e: dict, claim: str) -> list:
+    """一条语句的结果 → 每个指向一行（带这一行按主张算的结论）。列画像语句的行没有对象、不算结论。"""
+    cols = [str(c).strip().lower() for c in e.get("columns") or []]
+    rows = []
+    for r in e.get("rows") or []:
+        rec = dict(zip(cols, [_cell(v) for v in r]))
+        row = {"sid": sid, "object": s.get("object", "") if s["kind"] == "pointers" else "", "asset": str(rec.get("src", s.get("asset", ""))),
+               "column": str(rec.get("col", ""))}
+        row.update({k: _float(rec.get(k)) for k in ("row_cnt", "notnull_cnt", "distinct_cnt")})
+        if s["kind"] == "pointers":
+            row.update({k: _float(rec.get(k)) for k in ("matched_cnt", "match_rate")})
+            a, b = row.get("matched_cnt"), row.get("notnull_cnt")
+            row["orphan_cnt"] = (int(b - a) if a is not None and b is not None else None)
+            row["identity"] = (a == b) if a is not None and b is not None else None
+            row["holds"] = evaluate_claim(claim, {"columns": e.get("columns") or [], "rows": [r]}) if claim else None
+            row["claim"] = claim
+        rows.append(row)
+    return rows
 
-    同一笔检查在记录里出现多次（比如重跑又记了一笔），只留最近的一次、编号不变。
+
+def judge(entries: list, known: dict = None, script: dict = None) -> dict:
+    """重算全部记录 → 证据。
+
+    两种记录：statement（指向检查语句的结果，按编号）和 check（模型自己的检查）。指向检查的结论按脚本里的主张逐行算：
+    每个指向一行，带 identity（全部匹配）/ holds（主张在这一行成立吗）；整条语句也记成一笔检查（kind 指向检查），
+    编号按内容派生（见 _id_factory；编号表 ids 跟着证据文件保存）。坏记录隔离进 errors；脚本里已经没有的语句、
+    或语句变了（SQL 指纹对不上）的结果进 stale，不影响其余。同一笔检查出现多次只留最近的一次、编号不变。
     """
-    ids, checks, profile, errors, by_fp = dict(known or {}), [], None, [], {}
+    ids, checks, profile, errors, stale, by_fp = dict(known or {}), [], None, [], [], {}
     cid = _id_factory(ids, "O")
+    latest, model_entries, stmt_checks = {}, [], {}
     for e in entries:
         if not isinstance(e, dict):
-            errors.append({"id": cid({"purpose": str(e)[:80]}, "error") if isinstance(e, str) else "", "error": "记录不是 JSON 对象"})
+            errors.append({"id": "", "error": "记录不是 JSON 对象"})
             continue
-        if e.get("type") == "profile":
-            try:
-                profile = {"rows": [{"asset": r.get("asset", ""), "column": r.get("column", ""),
-                                     "row_cnt": _int(r.get("row_cnt")), "distinct_cnt": _int(r.get("distinct_cnt")),
-                                     "null_cnt": _int(r.get("null_cnt"))}
-                                    for r in e.get("rows") or [] if isinstance(r, dict)],
-                           "logged_at": e.get("logged_at", "")}
-                if not profile["rows"]:
-                    raise CheckError("画像结果为空：没有解析到任何数据行")
-            except CheckError as ex:
-                errors.append({"id": cid(e, "profile"), "error": str(ex)})
+        if e.get("type") == "statement":
+            latest[str(e.get("sid") or "").upper()] = e
+        elif e.get("type") == "check":
+            model_entries.append(e)
+        else:
+            errors.append({"id": cid(e, "unknown") if e.get("type") == "check" else "", "error": f"认不出类型的记录 {e.get('type')!r}"})
+    stmts = {str(s["id"]).upper(): s for s in (script or {}).get("statements") or []}
+    rows, logged = [], []
+    for sid in sorted(latest):
+        e, s = latest[sid], stmts.get(sid)
+        if s is None:
+            stale.append(f"{sid}：脚本里已经没有这条语句（指向改了或对象删了），结果不再采用")
             continue
-        if e.get("type") != "check":
-            errors.append({"id": cid(e, "unknown"), "error": "认不出类型的记录"})
+        if e.get("fingerprint") and s.get("fingerprint") and e["fingerprint"] != s["fingerprint"]:
+            stale.append(f"{sid}：语句变了（{s.get('purpose', '')}），旧结果对不上——重跑这条再记")
             continue
+        if e.get("logged_at"):
+            logged.append(e["logged_at"])
+        try:
+            claim = str(e.get("claim") or s.get("claim") or "")        # 记结果时带的主张优先（想表达"基本匹配"就带阈值）
+            rows += _statement_rows(sid, s, e, claim)
+            if s["kind"] == "pointers":
+                ex = explain_claim(claim, {"columns": e.get("columns") or [], "rows": e.get("rows") or []})
+                check = {"kind": "指向检查", "assets": [s.get("asset", "")] + [a for a, _c in s.get("pointers") or [] if a != s.get("asset")],
+                         "purpose": s.get("purpose", ""), "scope": "", "sql": s.get("sql", ""), "claim": claim,
+                         "columns": list(e.get("columns") or []), "rows": list(e.get("rows") or []), "holds": ex["holds"],
+                         "note": f"语句 {sid}" if ex["holds"] is not None else ex["note"], "actual": ex["actual"],
+                         "claim_type": ex["claim_type"], "logged_at": e.get("logged_at", ""), "sid": sid}
+                # 一条语句只留最近的一次结果；编号跟着语句走（算编号时不看主张：同一语句换个主张重记，编号不变）
+                stmt_checks[sid] = {**check, "id": cid({**check, "claim": ""})}
+        except CheckError as ex:
+            errors.append({"id": sid, "error": str(ex)})
+    for e in model_entries:
         try:
             ex = explain_claim(e.get("claim", ""), {"columns": e.get("columns") or [], "rows": e.get("rows") or []})
         except CheckError as cx:
@@ -858,8 +1021,10 @@ def judge(entries: list, known: dict = None) -> dict:
                                  "rows": list(e.get("rows") or []), "holds": ex["holds"],
                                  "note": _check_note(e, ex),
                                  "actual": ex["actual"], "claim_type": ex["claim_type"], "logged_at": e.get("logged_at", "")}
-    checks = list(by_fp.values())
-    return {"checks": checks, "profile": profile, "errors": errors, "ids": ids}
+    checks = [stmt_checks[sid] for sid in sorted(stmt_checks)] + list(by_fp.values())
+    if rows:
+        profile = {"rows": rows, "logged_at": max(logged) if logged else ""}
+    return {"checks": checks, "profile": profile, "errors": errors, "stale": stale, "ids": ids}
 
 
 def check_map(evidence: dict) -> dict:
@@ -885,47 +1050,70 @@ def save_evidence(evidence: dict, work) -> Path:
 
 def load_evidence(work) -> dict:
     p = Path(work) / "data_evidence.json"
+    empty = {"checks": [], "profile": None, "errors": [], "stale": [], "ids": {}}
     if not p.exists():
-        return {"checks": [], "profile": None, "errors": []}
+        return empty
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
-        return {"checks": [], "profile": None, "errors": []}
-    return data if isinstance(data, dict) else {"checks": [], "profile": None, "errors": []}
+        return empty
+    data = data if isinstance(data, dict) else {}
+    for k, v in empty.items():
+        data.setdefault(k, v)
+    return data
 
 
 def _n(v) -> str:
     return "未取到" if v is None else str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
 
 
-def render_verification_report(evidence: dict, object_name: str = "") -> str:
+def _rate(v) -> str:
+    return "—" if v is None else f"{float(v) * 100:.1f}%"
+
+
+def row_verdict(r: dict) -> str:
+    if r.get("identity") is True:
+        return "全部匹配"
+    if r.get("holds") is True:
+        return "阈值内"
+    if r.get("holds") is False:
+        return "不成立"
+    return "判不了" if r.get("claim") else "只留证"
+
+
+def render_verification_report(evidence: dict, title: str = "") -> str:
     checks = (evidence or {}).get("checks") or []
-    profile = (evidence or {}).get("profile") or {}
+    rows = ((evidence or {}).get("profile") or {}).get("rows") or []
     held = sum(1 for c in checks if c["holds"] is True)
     failed = sum(1 for c in checks if c["holds"] is False)
-    L = [f"# 数据检查报告：{object_name}" if object_name else "# 数据检查报告", "",
+    L = [f"# 数据检查报告：{title}" if title else "# 数据检查报告", "",
          f"- 检查 {len(checks)} 笔" + (f"：成立 {held}｜不成立 {failed}｜其余只留证或判不了" if checks else "")]
-    rows = profile.get("rows") or []
-    L += ["", "## 关联列画像"]
     if rows:
-        L += ["| 表 | 列 | 行数 | 去重数 | 空值数 |", "|---|---|---|---|---|"]
-        L += [f"| {r.get('asset', '')} | {r.get('column', '')} | {_n(r.get('row_cnt'))} | {_n(r.get('distinct_cnt'))} | {_n(r.get('null_cnt'))} |"
-              for r in rows]
+        L += ["", "## 指向检查", "", "| 语句 | 对象 | 表 | 列 | 行数 | 非空值 | 去重 | 能在主表找到 | 匹配率 | 结论 |", "|---|---|---|---|---|---|---|---|---|---|"]
+        L += [f"| {r.get('sid', '')} | {r.get('object', '')} | {r.get('asset', '')} | {r.get('column', '')} | "
+              f"{_n(r.get('row_cnt'))} | {_n(r.get('notnull_cnt'))} | {_n(r.get('distinct_cnt'))} | {_n(r.get('matched_cnt'))} | "
+              f"{_rate(r.get('match_rate'))} | {row_verdict(r) if r.get('object') else '只留证'} |" for r in rows]
     else:
-        L.append("- 还没有记录关联列画像")
+        L += ["", "## 指向检查", "", "- 还没有记录"]
     L += ["", "## 检查记录"]
     if checks:
         L += ["| 编号 | 类型 | 涉及的表 | 目的 | 主张 | 结论 |", "|---|---|---|---|---|---|"]
         cell = lambda x: str(x if x is not None else "").replace("|", "｜").replace("\n", " ")  # noqa: E731
         for c in checks:
-            verdict = {True: "成立", False: "不成立",
-                       None: "只留证，不判" if not c["claim"] else "判不了"}[c["holds"]]
+            verdict = {True: "成立", False: "不成立", None: "只留证，不判" if not c["claim"] else "判不了"}[c["holds"]]
             actual = "；".join(c.get("actual") or [])
             shown = f"{verdict}（{actual or c.get('note') or ''}）" if (actual or c.get("note")) else verdict
             L.append(f"| {c['id']} | {cell(c['kind'])} | {cell('、'.join(c['assets']))} | {cell(c['purpose'])} | "
                      f"{CLAIM_TYPE_LABELS.get(c.get('claim_type') or claim_type(c['claim']), '') if c['claim'] else ''} `{cell(c['claim'])}` | {cell(shown)} |")
     else:
         L.append("- 还没有记录任何数据检查")
+    failed_rows = [r for r in rows if r.get("object") and r.get("identity") is not True]
+    if failed_rows:
+        L += ["", "## 没全部匹配的指向", "",
+              "每个指向的结论：全部匹配 / 阈值内 / 不成立。不成立的要有下文——这组键不能用于取数就在指向上标 `reliable: false` 并写 `issue`；"
+              "指向错了就改；想表达「基本能匹配、有少数例外」就 log-profile 时带阈值主张（如 `all(match_rate >= 0.99)`）。", ""]
+        L += [f"- {r['sid']} {r['object']} ← {r['asset']}.{r['column']}：{row_verdict(r)}，非空 {_n(r.get('notnull_cnt'))}、找到 {_n(r.get('matched_cnt'))}，"
+              f"匹配率 {_rate(r.get('match_rate'))}" for r in failed_rows]
     failed = [c for c in checks if c["holds"] is False]
     if failed:
         L += ["", "## 不成立的检查要有下文",
@@ -933,6 +1121,9 @@ def render_verification_report(evidence: dict, object_name: str = "") -> str:
               "阈值不成立是和预期差得远：改阈值重记（先 `--try` 试算），或照原样落账并在模型里解释。", ""]
         L += [f"- {c['id']}（{CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')}）：`{c['claim']}`；数据实际：{'；'.join(c.get('actual') or [])}"
               for c in failed]
+    stale = (evidence or {}).get("stale") or []
+    if stale:
+        L += ["", "## 对不上的结果", ""] + [f"- {s}" for s in stale]
     errors = (evidence or {}).get("errors") or []
     if errors:
         L += ["", "## 判不了的记录"]

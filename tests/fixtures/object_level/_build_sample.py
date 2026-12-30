@@ -44,7 +44,7 @@ import ontology_view as oav  # noqa: E402
 from _opp_build import ASSETS  # noqa: E402
 from _opp_sim import DATE, make_db, run_sql, to_json  # noqa: E402
 from _reference_manuals import asset_manual  # noqa: E402
-from _reference_model import MODEL_CHECKS, reference_model  # noqa: E402
+from _reference_model import MODEL_CHECKS, THRESHOLD_CLAIM, reference_blocks, reference_model  # noqa: E402
 
 OUT = ROOT / "docs" / "samples" / "object_level"
 EXPECTED = HERE / "expected"
@@ -140,30 +140,50 @@ def build_object(root, con, assets=None) -> dict:
 
 def _build_object(root, con, assets) -> dict:
     root = Path(root)
-    write_manuals(assets, root)                                   # 资产级在下一层：资产目录是对象目录的直接子文件夹
-    facts = ov.build_facts(ov.load_assets(root, discover=True))   # 一个文件夹 = 一个对象：只给对象目录，自动认出来
+    write_manuals(assets, root)                                   # 资产级在下一层：资产目录是网目录的直接子文件夹
+    facts = ov.build_facts(ov.load_assets(root, discover=True))   # 只给网目录，自动认出下面的资产目录
     work = ov.work_dir_of(root)
     work.mkdir(parents=True, exist_ok=True)
-    # prepare
+    # prepare：跨表事实 + 骨架
     (work / "facts.md").write_text(ov.render_facts(facts), encoding="utf-8")
     om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")
-    script = oc.build_profile_script(facts)
-    (work / "profile.sql").write_text(oc.render_script_sql(script), encoding="utf-8")
-    static = reference_model(facts)                                   # 我先凭说明书里的事实写一版
+    # 我（模型）一块一块 put：先凭说明书里的事实写一版（静态版）
+    static = reference_model(facts)
+    model = om.empty_model()
+    for block in reference_blocks(static):
+        model, _placed = om.put_block(model, block)
+    assert model == static
     static_result = om.check_model(static, facts, None)
-    # 数据验证：关联列画像 + 我自己的检查（dbkit 的活由 sqlite 假库代劳；<数据日期> 换成实际日期）
-    entries = [oc.make_profile([run_sql(con, s["sql"].replace("<数据日期>", DATE)) for s in script["statements"]], script)]
+    # check：按我写的指向起草语句（一个对象一条、每组指向一行）
+    net = om.build_network(static, facts, None)
+    script = oc.build_profile_script(net, facts, None)
+    (work / "profile.sql").write_text(oc.render_script_sql(script), encoding="utf-8")
+    oc.write_script_files(script, work / "profile")
+    (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
+    # 数据验证：指向检查逐条执行（dbkit 的活由 sqlite 假库代劳；<数据日期> 换成实际日期），结果按编号记
+    log = work / "data_log.jsonl"
+    entries = []
+    for s in script["statements"]:
+        tables = oc.parse_result_text(to_json(run_sql(con, s["sql"].replace("<数据日期>", DATE))))
+        entries.append(oc.make_statement_result(s["id"], tables, s["fingerprint"]))
+    # 我看了结果：机会点的 3 条指向里有 1 条没全部匹配（预测表 3 行孤儿）——它仍是可用的键，按阈值把这一条重记
+    s1 = script["statements"][0]
+    assert s1["key"] == "机会点"
+    again = oc.make_statement_result(s1["id"], oc.parse_result_text(to_json(run_sql(con, s1["sql"].replace("<数据日期>", DATE)))), s1["fingerprint"])
+    again["claim"] = THRESHOLD_CLAIM
+    entries.append(again)
+    # 我自己的检查（SQL 我写、主张我写，真假由工具算）
     for c in MODEL_CHECKS:
         entries.append(oc.make_check(c["purpose"], c["sql"], [run_sql(con, c["sql"])], kind=c["kind"], claim=c["claim"],
                                      assets=c["assets"]))
-    log = work / "data_log.jsonl"
     for e in entries:
         oc.append_log(log, e)
-    evidence = oc.judge(oc.read_log(log))
+    evidence = oc.judge(oc.read_log(log), script=script)
     oc.save_evidence(evidence, work)
-    assert not evidence["errors"] and len(evidence["checks"]) == len(MODEL_CHECKS), evidence["errors"]
-    (work / "verification_report.md").write_text(oc.render_verification_report(evidence, "机会点"), encoding="utf-8")
-    # 我按数据改模型，再出
+    (work / "profile_script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    assert not evidence["errors"] and not evidence["stale"], evidence
+    (work / "verification_report.md").write_text(oc.render_verification_report(evidence, "网"), encoding="utf-8")
+    # 我按数据改模型（数据验证版），再出
     model = reference_model(facts, evidence)
     result = om.check_model(model, facts, evidence)
     assert result["status"] == "verified" and not result["gaps"] and not result["reminders"], result
@@ -173,7 +193,7 @@ def _build_object(root, con, assets) -> dict:
     (root / "object_model.json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
     (root / "object_model.html").write_text(om.render_html(full, facts), encoding="utf-8")
     return {"assets": assets, "facts": facts, "evidence": evidence, "static": static, "model": model,
-            "static_result": static_result, "result": result, "full": full, "root": root}
+            "static_result": static_result, "result": result, "full": full, "root": root, "script": script}
 
 
 def _norm_time(text: str) -> str:

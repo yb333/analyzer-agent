@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""object_model —— 对象语义模型的结构化内容（model.json）：结构说明、空骨架、提醒、渲染。
+"""object_model —— 对象语义模型（网）的结构化内容（model.json）：结构说明、骨架、合并、提醒、渲染。
 
-模型由模型从头写：对象是什么、哪些表是主数据源 / 组成部分 / 关联对象、关系怎么连、有哪些动作，
-都是模型的判断。工具只做四件事，而且前三件同出一个结构定义（SPEC）——说明文档、空骨架、形状检查不会对不上：
+模型由模型一块一块写：每个对象一块（定义、主表、键、成员表、指进来的指向），外加动作、问题、说明。
+网是推出来的——工具按"哪张表的哪一列装的是哪个对象的标识"推出边（只到主表）、直连（同一个对象的任意两组键）、
+悬空（没有主表的对象）。工具做四件事，而且前三件同出一个结构定义（SPEC）——说明文档、骨架、形状检查不会对不上：
     model_schema_doc()          结构说明 + 怎么记检查（`--stage schema` 打给模型看）
-    model_skeleton(facts)        一张空骨架，省得手敲括号
+    model_skeleton(facts)        骨架：只预填显而易见的对象块与指向，省得手敲括号
+    put_block(model, block)      把一块合并进网（同名对象替换，其余追加；动作 / 问题 / 说明整体替换）
     check_model(m, facts, ev)    提醒（不拦）：只守两条底线，其余只提醒
     materialize / render_model / render_html   渲染（json / Markdown / 网页）
 
 两条底线（与资产级同一条规矩）：
-    每张表都有角色   输入的每张表都要在 sources 里；名字引用要能落地——表名、列名、族编号、关系指向的节点、
-                    动作名都要真存在；对象标识列要在主数据源的粒度键里。做不到是缺口
-    查没查数据如实   写了 data（数据验证过）的信息要引用一笔有结论的检查；状态升到「已验证」要求主数据源的
-                    说明书已验证（对象标识在主表里是否唯一，沿用那张表的粒度键检查），且两端都有数据的
-                    每条关系都引用了有结论的检查
-其余一律是提醒。模型随时能出，缺口和提醒写在抬头。关系与动作用名字互相引用，不设编号；不存取数路径。
-关系的「验证通过 / 含告警 / 未通过 / 未验证」由工具按引用的检查算，模型不写。
+    每张表都有归属，且依据是校验过的   输入的每张表都要恰好归进一个对象的 members；名字引用要能落地——表名、列名、
+                                      对象名、动作名都要真存在；主表的键要在它的粒度键里；每张表的说明书都已验证
+    查没查数据要如实                 对象升到「已验证」要求：主表的说明书已验证（对象标识在主表里唯一，沿用那张表的
+                                      粒度键检查），且指进来的每个指向都有一笔有结论的指向检查（成立，或阈值内，或标了失效）
+其余一律是提醒。模型随时能出，缺口和提醒写在抬头。对象与动作用名字互相引用，不设编号；不存取数路径。
+指向的「验证通过 / 含告警 / 未通过 / 未验证」由工具按指向检查的结果算，模型不写。
 
 Author: 院博
 """
@@ -31,122 +32,135 @@ from pathlib import Path
 from object_checks import CLAIM_DOC, check_map, cited_ids
 from object_view import ROLE_LABELS
 
-MODEL_SCHEMA_VERSION = "1.0"
+MODEL_SCHEMA_VERSION = "2.0"
 
 CONFIRMATIONS = ("static", "data")
 CONFIRMATION_LABELS = {"static": "从资产说明书里的事实得出", "data": "数据验证过"}
 CONF_DOC = ("确认程度：static（从各表说明书里的事实得出）或 data（数据验证过，evidence 里要引用检查编号，"
             "如 O003；成立或不成立都算）；不写按 static")
-VERIFICATION_LABELS = {"data": "数据验证通过", "data_warn": "验证通过（含告警）",
-                       "refuted": "验证未通过", "static": "未做数据验证"}
+VERIFICATION_LABELS = {"data": "验证通过", "data_warn": "验证通过（含告警）",
+                       "refuted": "验证未通过", "static": "未做数据验证", "unchecked": "未验证"}
+VERIFIED_STATES = ("data", "data_warn")
+RULE_DOC = ("**怎么取数**：指向同一个对象的任意两组键可以直接相等 join，不必经过主表（少一张表，孤儿行也不丢）；"
+            "要用到对象的属性或靠它过滤时再经过主表。画出来的边只到主表——同一个对象的表之间不直接连线。")
 
-# ── 结构的唯一出处：说明文档、空骨架、形状检查都从这里生成 ──
-# (路径, 类型, 必填, 说明)   类型：str / str[] / obj / obj[] / num；必填的数组可以是为空的
-SPEC = [
+# ── 结构的唯一出处：说明文档、骨架、形状检查都从这里生成 ──
+# (路径, 类型, 必填, 说明)   类型：str / str[] / str|null / obj / obj[] / num
+TOP_SPEC = [
     ("schema_version", "str", True, f'固定写 "{MODEL_SCHEMA_VERSION}"'),
-    ("object", "obj", True, "对象本身"),
-    ("object.name", "str", True, "对象名：这组表共同描述的那个对象（各表说明书 row.subject 里最贴切的那个说法）"),
-    ("object.definition", "str", True, "定义：一句话说清这个对象是什么"),
-    ("object.source", "str", True, "主数据源：哪个资产的说明书把这个对象当作主体（填资产名）"),
-    ("object.grain", "str", False, "一行是什么，如「每个机会点一行」"),
-    ("object.key", "obj", True, "对象标识"),
-    ("object.key.name", "str", False, "标识的业务名，如「机会点编号」"),
-    ("object.key.column", "str", True, "标识列：在主数据源里唯一确定一个对象的列名"),
-    ("object.identity_in", "obj[]", False, "在各张表里怎么认出它"),
-    ("object.state", "obj[]", False, "状态：阶段、结果这类会变的取值"),
-    ("object.classifications", "obj[]", False, "分类：按某一列把对象分成几类"),
-    ("object.time_basis", "str", False, "时间口径"),
-    ("object.count", "num", False, "现有多少个（查过数据才填）"),
-    ("object.evidence", "str[]", False, "依据：指向各表说明书里的事实；数据验证过的写检查编号（如 O003）"),
-    ("object.confirmation", "str", False, CONF_DOC),
-    ("properties", "obj[]", True, "属性，按组：对象自己有的东西"),
-    ("parts", "obj[]", True, "组成部分：挂在对象下面的明细 / 度量（它们不是独立的对象）"),
-    ("relations", "obj[]", True, "关系：对象和组成部分、关联对象、来源之间怎么连"),
+    ("objects", "obj[]", True, "对象（网上的圈）：每个对象一块，一块一块写、一块一块合并（`--stage put --file 块.json`）"),
     ("actions", "obj[]", True, "动作：对象身上会发生的事，以及记录在哪"),
-    ("sources", "obj[]", True, "数据映射：输入的每张表在模型里是什么角色"),
     ("issues", "obj[]", True, "一致性问题：数据检查发现的、数据与模型对不上的地方，没有就留空数组"),
     ("notes", "str[]", False, "说明：怎么读这份模型"),
 ]
+OBJECT_SPEC = [
+    ("name", "str", True, "对象名：这一圈表共同描述的那个对象（业务叫法）"),
+    ("definition", "str", True, "定义：一句话说清这个对象是什么"),
+    ("source", "str|null", True, "主表（老家）：一行一个对象、别的表指着它的那张表（填资产名）；网里没有它的主表就写 null"),
+    ("key", "obj", True, "对象标识"),
+    ("key.name", "str", False, "标识的业务名，如「机会点编号」"),
+    ("key.column", "str", False, "标识列：在主表里唯一确定一个对象的列名（source 为 null 时可空）"),
+    ("grain", "str", False, "一行是什么，如「每个机会点一行」"),
+    ("state", "obj[]", False, "状态：阶段、结果这类会变的取值"),
+    ("classifications", "obj[]", False, "分类：按某一列把对象分成几类"),
+    ("time_basis", "str", False, "时间口径"),
+    ("count", "num", False, "现有多少个（查过数据才填）"),
+    ("members", "obj[]", True, "成员：归这个对象的表（主表也列进来）；一张表只归一个对象"),
+    ("pointers", "obj[]", False, "指进来的指向：哪些表的哪一列装的是这个对象的标识——网的底料，边和直连都从它推出来"),
+    ("properties", "obj[]", False, "属性，按组：对象自己有的东西"),
+    ("evidence", "str[]", False, "依据：指向各表说明书里的事实；数据验证过的写检查编号（如 O003）"),
+    ("confirmation", "str", False, CONF_DOC),
+    ("notes", "str[]", False, "说明"),
+]
 ITEMS = {
-    "object.identity_in": "每项 asset、columns（用它里面的哪几列认出对象）、unique（在这张表里一个对象是否只有一行）、"
-                          "how（一句话）",
-    "object.state": "每项 name、asset、column（取值列）、code_column（代码列，可省）、values（取值）、"
-                    "flow（流转，用 → 写成一行，分叉用 |，如「进行中 → 已赢 | 已输」）、note、evidence、confirmation",
-    "object.classifications": "每项 name、by（asset、column）、values（每项 value、count）、evidence、confirmation",
+    "state": "每项 name、asset、column（取值列）、code_column（代码列，可省）、values（取值）、"
+             "flow（流转，用 → 写成一行，分叉用 |，如「进行中 → 已赢 | 已输」）、note、evidence、confirmation",
+    "classifications": "每项 name、by（asset、column）、values（每项 value、count）、evidence、confirmation",
+    "members": "每项 asset（资产名）、role（这张表在对象里是什么：主表 / 明细 / 观察记录 / 同一对象的另一份数据 …随手写）、note",
+    "pointers": "每项 asset、column（哪张表的哪一列）、role（角色名：这列在这张表里叫什么，如 所属机会点 / 审批人 / 客户经理——"
+                "取数时按它挑键）、reliable（false = 这组键不能用于取数，要在 issue 里写一句原因）、issue、evidence、notes。"
+                "指向同一对象的多组列都记进来（一张表对一个对象只有一条边，边里带几组键）",
     "properties": "每项 name（组名）、items（每项 name、source（asset、family 族的编号、column）、measure（度量的口径）、"
                   "values、copies（别处的副本：asset、family、note）、evidence、confirmation）",
-    "parts": "每项 name、kind（随手写：明细 / 度量 / …）、source（资产名）、grain（这个部分的粒度）、key（它自己的键）、"
-             "attach_key（用来挂在对象上的列）、cardinality（如 1:N）、per_object（每个对象平均有几个）、"
-             "properties（**数组**，每一项就是一个属性，写法同上面临属性 items 里的一项：name、source、measure、values、"
-             "copies…）、carried_copies（表里另带的副本：asset、columns、note）、evidence、confirmation",
-    "relations": "每项 kind（类型，自己起名：组合 / 来源 / 关联 / …）、name（关系的名字，别处靠名字引用它）、"
-                 "from、to（对象名 / 组成部分名 / 关联对象名）、multiplicity（from、to 两端的基数，如 1 / 0..1 / 0..N）、"
-                 "keys（关联键：每项 from（asset、column）、to（asset、column；对端没有数据源时可省）、"
-                 "reliable（这组键能不能用于取数）、issue（失效的原因，一句短话）、issue_on（失效的是哪一侧的列：from / to；"
-                 "不写就按「不在主数据源里的那一侧」算）、note），"
-                 "target（对端没有数据源时：known=false、note）、produced_by / changed_by（哪个动作产生 / 改变这条关系，"
-                 "填动作名）、warn（图上标的一句短话）、evidence、confirmation、notes",
-    "actions": "每项 name（别处靠名字引用它）、acts_on（作用于谁：对象名或组成部分名）、effect（带来什么改变）、"
+    "actions": "每项 name（别处靠名字引用它）、acts_on（作用于谁：对象名或表名）、effect（带来什么改变）、"
                "recorded_in（记录在哪：每项 asset、columns）、basis（依据：事件记录 / 状态快照 / 数据推断，随手写）、"
                "evidence、confirmation、notes",
-    "sources": "每项 asset（资产名）、role（角色：主数据源 / 组成部分的数据源 / 关联对象的数据源 / 不属于本对象 …随手写）、"
-               "grain（这张表一行是什么，一句话，可省）、node（这张表挂在哪个逻辑节点下面：组成部分名 / 关联对象名 / 对象名——"
-               "一个节点下有多张表时才需要写，不写按模型里的引用算）、node_role（它在这个节点里是什么：主表 / 明细 / 扩展 …随手写）、"
-               "attach_key（靠哪几列挂在节点的主表上，可省）、note（是重复接入的表就在这里注明）",
-    "issues": "每项 kind、text、affects（影响到哪些关系或动作，填名字）、evidence",
+    "issues": "每项 kind、text、affects（影响到哪些对象、动作或表，填名字）、evidence",
 }
-# 没写就算缺口的必填项（其余必填项没写只提醒）
-CORE = ("object.name", "object.source", "object.key.column")
-_TYPE_LABEL = {"str": "字符串", "str[]": "字符串数组", "obj": "对象", "obj[]": "对象数组", "num": "数字"}
-_KINDS = {"str": str, "str[]": list, "obj": dict, "obj[]": list, "num": (int, float)}
+_TYPE_LABEL = {"str": "字符串", "str[]": "字符串数组", "str|null": "字符串或 null", "obj": "对象", "obj[]": "对象数组", "num": "数字"}
 _TEMPLATE = Path(__file__).resolve().parent / "templates" / "object_model_view.html"
 
 
 # ═══════════════════════════════════════════════════════════════
-# 结构说明与空骨架（都从 SPEC 生成）
+# 结构说明与骨架（都从 SPEC 生成）
 # ═══════════════════════════════════════════════════════════════
 
+def _cell(text) -> str:
+    return str(text if text is not None else "").replace("|", "｜").replace("\n", " ")
+
+
 def model_schema_doc() -> str:
-    L = [f"# 对象语义模型结构（schema {MODEL_SCHEMA_VERSION}）", "",
-         "一组表的资产说明书 → 一份对象语义模型。JSON 对象，由你从头写（`prepare` 阶段会落一份空骨架 "
-         "`model_skeleton.json`，另存为 `model.json` 再填）。它回答：这个对象是什么、有哪些属性和组成部分、"
-         "和别的对象怎么连、身上会发生什么、每张表在模型里是什么角色。",
-         "",
-         "**关系与动作用名字互相引用，不设编号；不存取数路径**——路径在提问时从关系里现算。", "",
+    L = [f"# 对象语义模型（网）结构（schema {MODEL_SCHEMA_VERSION}）", "",
+         "各表的资产说明书 → 一张对象语义模型（网）。节点是表，边是表和表之间经验证的连接，对象是一圈表 + 定义。"
+         "JSON 对象，由你一块一块写：`prepare` 落的 `model_skeleton.json` 里预填了显而易见的对象块，把一块复制出来改好，"
+         "`--stage put --file 块.json` 合并进网（块是 `{\"object\": {…}}`；动作、问题、说明是另一块 "
+         "`{\"actions\": […], \"issues\": […], \"notes\": […]}`）。", "",
+         "**你写的只有三样**：对象块（定义、主表、键、成员表）、指进来的指向（哪张表的哪一列装的是这个对象的标识、角色名）、"
+         "动作与问题。边只到主表、同一个对象的两组键可以直接 join、没有主表的对象悬空——都是工具从指向推出来的，不用你画。", "",
+         "**对象与动作用名字互相引用，不设编号；不存取数路径**。", "",
          "| 字段 | 必填 | 写什么 |", "|---|---|---|"]
-    for path, kind, req, doc in SPEC:
-        cell = doc + (f"。{ITEMS[path]}" if path in ITEMS else "")
-        L.append(f"| `{path}` | {'是' if req else '否'} | {_cell(cell)} |")
-    L += ["", "## 关系怎么写", "",
-          "- `kind` 自己起名，不设枚举。视图只按关键词决定节点摆在哪一边（来源 / 派生 / 转化类放上边），线型只表达验证与否。",
-          "- `multiplicity` 写两端的基数：`1`（恰好一个）、`0..1`（可有可无）、`0..N`（零到多个）、`1..N`（至少一个）。"
-          "两端都有数据的关系，基数要用数据查过再写。",
-          "- `keys` 可以有多组：能用于取数的 `reliable: true`；失效的（冗余副本过期、回写不完整）标 `reliable: false` "
-          "并在 `issue` 里写一句原因。",
-          "- 证据分三等，写在 `evidence` 里：各表说明书 `facts.relations` 里有的（加工中已关联）> 物理来源相同（血缘同源）> "
-          "只凭同名列、经数据验证。没有字段可连的两张表不要硬凑。",
-          "- 对端没有数据源的对象（如只有一列产品代码）照样写关系，`target` 里写 `known: false`，keys 里只写本方那一列。",
-          "", "## 工具只守两条底线，其余只提醒（不拦出稿）", "",
-          "1. **每张表都有角色，且依据是校验过的**：输入的每张表都要在 `sources` 里（不属于这个对象的也写一笔，role 里说明），"
-          "每张表的资产说明书都要已验证（校验过才能作为依据，不然对象级又得自己跑一遍）；"
-          "名字引用要能落地——表名、列名、族编号、关系指向的节点、动作名都要真存在，名字不能重复；"
-          "对象标识列要在主数据源的粒度键里。做不到是缺口，`--stage check` 会全量列出。",
-          "2. **查没查数据要如实**：写了 `data` 的信息要在 evidence 里引用检查编号（成立或不成立都算）。"
-          "状态升到「已验证」要求：主数据源的资产说明书已验证，且两端都有数据的每条关系都引用了有结论的检查。",
-          "",
-          "其余都只是提醒，不影响出稿：必填的数组是空的、关系没写关联键、没写基数、没写依据。模型照样出，提醒写在抬头。",
-          "哪些表算同一个对象、关系叫什么、基数是多少，由你判断；概要里「同名列」「加工里已关联的」只是事实。",
-          "", CLAIM_DOC]
+    for path, kind, req, doc in TOP_SPEC:
+        L.append(f"| `{path}` | {'是' if req else '否'} | {_cell(doc)} |")
+    for path, kind, req, doc in OBJECT_SPEC:
+        L.append(f"| `objects[].{path}` | {'是' if req else '否'} | {_cell(doc + ('。' + ITEMS[path] if path in ITEMS else ''))} |")
+    L += ["", "## 对象怎么划", "",
+          "- 先找锚：老家 = 粒度键去掉分区列后只剩一列的表，那一列是一个身份的键（概要里的老家表）。被别的表指着的锚多半是一个对象。",
+          "- 再归表：每张表问一句「它的行离开哪个身份就没意义」——离开机会点就没意义的（方案、预测、审批产品）归机会点的 members；"
+          "自己有身份、被多个对象引用的（客户、产品）独立成对象；粒度键和某张老家表相同的，多半是同一对象的另一份数据。",
+          "- 后起名：对象名用业务叫法，定义、状态、分类照各表说明书里的事实写。一张表只归一个对象；圈画大画小不影响边。",
+          "- 没有主表的对象（网里只有指向它的列、没有以它为键的表）：照样建对象，`source` 写 null、`key.column` 可空，"
+          "把指向它的列记进 pointers——网里不画边，但指向它的两组键可以直接 join。", "",
+          "## 指向怎么写", "",
+          "- 指向记在**被指向的对象**里：`DWB_OPP_PLAN_D.opp_id` 指向机会点，就写在机会点块的 pointers 里。指向同一对象的表各自一条边到主表。",
+          "- 一张表里有好几列指向同一个对象（创建人 / 审批人 / 客户经理都指向员工）：都记进来，各带角色名——边只有一条，键有几组。",
+          "- 角色名取那列的中文名（资产说明书里写好的），不合适就改；取数时按角色名挑键。",
+          "- 同名不同义的列（机会点的 manager_id 和客户的 manager_id）不要硬凑成一个对象：各建各的，或者只记一个、另一个写进 issues。", "",
+          "## 工具只守两条底线，其余只提醒（不拦出稿）", "",
+          "1. **每张表都有归属，且依据是校验过的**：输入的每张表都要恰好归进一个对象的 `members`；每张表的资产说明书都要已验证"
+          "（校验过才能作为依据，不然对象级又得自己跑一遍）；名字引用要能落地——表名、列名、对象名、动作名都要真存在，"
+          "对象名不能重，一列只能指向一个对象；主表的键要在主表的粒度键里。做不到是缺口，`--stage check` 会全量列出。",
+          "2. **查没查数据要如实**：对象升到「已验证」要求主表的资产说明书已验证，且指进来的每个指向都有一笔有结论的指向检查"
+          "（全部匹配成立；或阈值内；或数据没对上但标了 `reliable: false` 并写了原因）。指向检查的 SQL 由 `--stage check` 按你写的"
+          "指向起草（一个对象一条语句，每组指向一行），执行、存结果、`--stage log-profile` 记下即可，不用在依据里引用编号。"
+          "写了 `data` 的其它信息（定义、状态、动作）要在 evidence 里引用一笔有结论的检查。", "",
+          "其余都只是提醒，不影响出稿：成员表没直接连到主表、关系列还没归指向、没写依据、没写基数。模型照样出，提醒写在抬头。", "",
+          RULE_DOC, "", CLAIM_DOC]
     return "\n".join(L) + "\n"
 
 
 def model_skeleton(facts: dict) -> dict:
-    """一份空模型：只有结构与输入的表名，不含任何判断。"""
+    """骨架：只预填显而易见的对象块与指向（同名、而且全库只有这一个老家）；其余结构留空。不含任何需要模型反复改的判断。"""
     sk = {"schema_version": MODEL_SCHEMA_VERSION}
-    for path, kind, _req, _doc in SPEC[1:]:
-        parent, key = _locate(sk, path, create=True)
-        parent[key] = {k: v for k, v in (("obj", {}), ("obj[]", []), ("str", ""), ("str[]", []), ("num", None))}[kind]
-    sk["sources"] = [{"asset": a["name"], "role": "", "note": ""} for a in facts["assets"]]
+    for path, kind, _req, _doc in TOP_SPEC[1:]:
+        sk[path] = {"obj[]": [], "str[]": []}[kind]
+    assets = {a["name"]: a for a in facts["assets"]}
+    for h in facts.get("hubs") or []:
+        cands = [c for c in h["candidates"] if c["prefill"]]
+        if not cands:
+            continue                      # 没有别的表指着它的老家：多半是某个对象的组成部分，归表时再定
+        a = assets[h["asset"]]
+        o = {"name": h["subject"] or h["asset"], "definition": h["one_sentence"] or "", "source": h["asset"],
+             "key": {"name": h["comment"] or h["column"], "column": h["column"]},
+             "grain": f"每个{h['subject'] or h['asset']}一行" if h["subject"] else "",
+             "state": [], "classifications": [], "time_basis": a["time_basis"], "count": h.get("rows"),
+             "members": [{"asset": h["asset"], "role": "主表", "note": ""}],
+             "pointers": [{"asset": c["asset"], "column": c["column"], "role": c["comment"] or c["column"],
+                           "reliable": True, "issue": "", "evidence": list(c["evidence"].values()), "notes": []}
+                          for c in cands],
+             "properties": [], "evidence": [f"{h['asset']} 的资产说明书：主体「{h['subject']}」，粒度键 {', '.join(h['grain'])}"
+                                            f"（{h['status'] or '草稿'}）；候选指向见跨表事实"],
+             "confirmation": "static", "notes": []}
+        sk["objects"].append(o)
     return sk
 
 
@@ -161,56 +175,60 @@ def save_model(model: dict, path) -> Path:
     return p
 
 
+def empty_model() -> dict:
+    m = {"schema_version": MODEL_SCHEMA_VERSION}
+    for path, kind, _req, _doc in TOP_SPEC[1:]:
+        m[path] = {"obj[]": [], "str[]": []}[kind]
+    return m
+
+
+def put_block(model: dict, block) -> tuple:
+    """把模型写的一块合并进网。
+
+    块是 {"object": {…}}（一块对象）或 {"objects": […]}（几块）；同名对象替换、其余追加，顺序照模型给的来。
+    块里有 actions / issues / notes 的，整体替换对应那部分。返回 (合并后的模型, 说明文字)。
+    """
+    model = dict(model if isinstance(model, dict) else empty_model())
+    for path, kind, _req, _doc in TOP_SPEC[1:]:
+        model.setdefault(path, {"obj[]": [], "str[]": []}[kind])
+    model["schema_version"] = MODEL_SCHEMA_VERSION
+    block = block if isinstance(block, dict) else {}
+    objs = [_obj(o) for o in ([block["object"]] if _obj(block.get("object")) else _items(block, "objects"))]
+    objs = [o for o in objs if str(o.get("name") or "").strip()]
+    placed = []
+    if objs:
+        names = [str(o["name"]).strip() for o in objs]
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"这一块里对象名重复：{'、'.join(dup)}")
+        new_by_name, seen, merged = dict(zip(names, objs)), set(), []
+        for o in _items(model, "objects"):                     # 同名的原地替换、位置不动；新加的排在后面
+            n = str(o.get("name") or "").strip()
+            merged.append(new_by_name[n] if n in new_by_name else o)
+            seen.add(n)
+        model["objects"] = merged + [o for n, o in zip(names, objs) if n not in seen]
+        placed.append("对象 " + "、".join(names))
+    for key in ("actions", "issues", "notes"):
+        if key in block:
+            model[key] = block[key] if isinstance(block[key], list) else []
+            placed.append(f"{key} {len(model[key])} 条")
+    if not placed:
+        raise ValueError("这一块里没有可合并的内容：要 {\"object\": {…}} / {\"objects\": […]}，或带 actions / issues / notes")
+    return model, "；".join(placed)
+
+
 # ═══════════════════════════════════════════════════════════════
 # 小工具
 # ═══════════════════════════════════════════════════════════════
 
-def _locate(obj, path: str, create: bool = False):
-    """路径 → (所在的容器, 末级键)。上级不是对象（也没让建）时返回 (None, 键)。"""
-    parts = path.split(".")
-    cur = obj
-    for key in parts[:-1]:
-        if not isinstance(cur, dict):
-            return None, parts[-1]
-        if key not in cur or not isinstance(cur[key], dict):
-            if create and key not in cur:
-                cur[key] = {}
-            else:
-                return None, parts[-1]
-        cur = cur[key]
-    return (cur if isinstance(cur, dict) else None), parts[-1]
-
-
-def _get(model, path: str, default=None):
-    parent, key = _locate(model, path)
-    if parent is None or key not in parent:
-        return default
-    v = parent[key]
-    return default if v is None else v
-
-
-def _empty(v) -> bool:
-    return v is None or v == "" or v == [] or v == {}
-
-
-def _strs(v) -> list:
-    if v is None:
-        return []
-    if isinstance(v, str):
-        return [v] if v.strip() else []
-    if isinstance(v, (list, tuple)):
-        return [str(x) for x in v if x is not None and str(x).strip()]
-    return [str(v)]
-
-
-def _items(model, path: str) -> list:
-    """对象数组：不是列表就当空，列表里不是对象的项跳过。"""
-    v = _get(model, path, [])
-    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
-
-
 def _obj(v) -> dict:
     return v if isinstance(v, dict) else {}
+
+
+def _items(container, key: str) -> list:
+    """对象数组：不是列表就当空，列表里不是对象的项跳过。"""
+    v = container.get(key) if isinstance(container, dict) else None
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
 
 def _items_like(v) -> list:
@@ -224,19 +242,25 @@ def _items_like(v) -> list:
     return []
 
 
-def _property_groups(model: dict) -> list:
-    """顶层 properties：按组（name + items）；写得扁平（直接列属性，没有分组）也认。返回 [(组名, [属性])]。"""
+def _strs(v) -> list:
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v] if v.strip() else []
+    if isinstance(v, (list, tuple)):
+        return [str(x) for x in v if x is not None and str(x).strip()]
+    return [str(v)]
+
+
+def _property_groups(o: dict) -> list:
+    """对象的属性：按组（name + items）；写得扁平（直接列属性，没有分组）也认。返回 [(组名, [属性])]。"""
     groups, flat = [], []
-    for g in _items(model, "properties"):
+    for g in _items(o, "properties"):
         if "items" in g or "group" in g:
             groups.append((str(g.get("name") or g.get("group") or ""), _items_like(g.get("items"))))
         else:
             flat.append(g)
     return groups + ([("未分组", flat)] if flat else [])
-
-
-def _cell(text) -> str:
-    return str(text if text is not None else "").replace("|", "｜").replace("\n", " ")
 
 
 def _short(message: str, limit: int = 600) -> str:
@@ -259,19 +283,139 @@ def _c(item: dict, cmap: dict) -> str:
     return text + (f"（{'、'.join(ids)}）" if ids and label == "data" else "")
 
 
+def objects_of(model: dict) -> list:
+    return [o for o in _items(model, "objects") if str(o.get("name") or "").strip()]
+
+
+def _lc(v) -> str:
+    return str(v or "").strip().lower()
+
+
+# ═══════════════════════════════════════════════════════════════
+# 把网推出来：归属、指向、边、直连、悬空
+# ═══════════════════════════════════════════════════════════════
+
+def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
+    """从模型推网。全是推导，不含判断：
+
+    member_of   {资产名: [对象名…]}                 归属（正常只有一个）
+    pointers    所有指向的扁平列表，带 object / to（主表里的键列）/ verification
+    by_object   {对象名: [指向…]}  out_of  {资产名: [指向…]}  holders {对象名: [资产名…]}
+    edges       边：一张表对一个对象一条，只到主表，带几组键
+    unassigned  关系列里没归指向、也不是自己身份的列 [(资产, 列)]
+    """
+    assets = {a["name"]: a for a in facts["assets"]}
+    cols = {n: {_lc(c["name"]): c for c in a["columns"]} for n, a in assets.items()}
+    rows = {(str(r.get("object") or ""), str(r.get("asset") or ""), _lc(r.get("column"))): r
+            for r in ((evidence or {}).get("profile") or {}).get("rows") or [] if isinstance(r, dict)}
+    objs = objects_of(model)
+    names = [o["name"] for o in objs]
+    member_of = {a: [] for a in assets}
+    for o in objs:
+        for m in _items(o, "members"):
+            a = str(m.get("asset") or "").strip()
+            if a in member_of and o["name"] not in member_of[a]:
+                member_of[a].append(o["name"])
+    pointers, seen = [], {}
+    for o in objs:
+        source, key = str(o.get("source") or "").strip(), _lc(_obj(o.get("key")).get("column"))
+        for p in _items(o, "pointers"):
+            asset, column = str(p.get("asset") or "").strip(), str(p.get("column") or "").strip()
+            row = rows.get((o["name"], asset, _lc(column)))
+            dup = seen.get((asset, _lc(column)))
+            pointers.append({**p, "object": o["name"], "asset": asset, "column": column,
+                             "role_shown": str(p.get("role") or "").strip() or (cols.get(asset, {}).get(_lc(column), {}).get("comment") or column),
+                             "to": key if source else "", "home": source,
+                             "verification": _pointer_state(p, row, dangling=not source),
+                             "stats": {k: row.get(k) for k in ("row_cnt", "notnull_cnt", "distinct_cnt", "matched_cnt", "orphan_cnt", "match_rate", "sid")}
+                             if row else None,
+                             "duplicate_of": dup, "member_of": member_of.get(asset, [])})
+            seen.setdefault((asset, _lc(column)), o["name"])
+    by_object, out_of, holders = {}, {}, {}
+    for p in pointers:
+        by_object.setdefault(p["object"], []).append(p)
+        out_of.setdefault(p["asset"], []).append(p)
+        holders.setdefault(p["object"], [])
+        if p["asset"] not in holders[p["object"]]:
+            holders[p["object"]].append(p["asset"])
+    edges = {}
+    for p in pointers:
+        if not p["home"]:
+            continue                                         # 没有主表的对象：悬空，不画边
+        edges.setdefault((p["asset"], p["object"]), {"from": p["asset"], "to": p["home"], "object": p["object"], "keys": []})
+        edges[(p["asset"], p["object"])]["keys"].append(p)
+    edge_list = []
+    for e in edges.values():
+        states = [k["verification"] for k in e["keys"]]
+        edge_list.append({**e, "verification": _combine(states),
+                          "multiplicity": {"from": _side_multiplicity(e["from"], e["keys"], assets), "to": "1" if e["keys"][0]["home"] else "?"}})
+    edge_list.sort(key=lambda e: (e["object"], e["from"]))
+    assigned = {(_lc(p["asset"]), _lc(p["column"])) for p in pointers}
+    unassigned = []
+    for a in facts["assets"]:
+        core = {_lc(c) for c in a["grain_core"]}
+        for c in a["columns"]:
+            if c["role"] == "relation" and _lc(c["name"]) not in core and (a["name"].lower(), _lc(c["name"])) not in assigned:
+                unassigned.append({"asset": a["name"], "column": c["name"], "comment": c["comment"]})
+    return {"objects": objs, "names": names, "member_of": member_of, "pointers": pointers, "by_object": by_object,
+            "out_of": out_of, "holders": holders, "edges": edge_list, "unassigned": unassigned}
+
+
+def _pointer_state(p: dict, row: dict, dangling: bool = False) -> str:
+    """指向的验证状态由工具算：按指向检查里那一行算。没有主表的对象做不了指向检查，算未做数据验证。"""
+    unreliable = p.get("reliable") is False
+    explained = unreliable and bool(str(p.get("issue") or "").strip())
+    if not row:
+        return "static" if (explained or dangling) else "unchecked"
+    if row.get("identity") is True:
+        return "data_warn" if unreliable else "data"
+    if row.get("holds") is True or explained:
+        return "data_warn"
+    return "refuted"
+
+
+def _combine(states: list) -> str:
+    """一条边（几组键）的验证状态：有一组没验证就没验证；有一组没对上就没对上；都过了，有告警就是含告警。"""
+    if not states:
+        return "unchecked"
+    if any(s == "unchecked" for s in states):
+        return "unchecked"
+    if any(s == "refuted" for s in states):
+        return "refuted"
+    if any(s in ("static", "data_warn") for s in states):
+        return "data_warn"
+    return "data"
+
+
+def _side_multiplicity(asset: str, keys: list, assets: dict) -> str:
+    """指向方这一端的基数：列在它的粒度键里 → 每个对象至多一行；否则零到多行。"""
+    core = {_lc(c) for c in assets.get(asset, {}).get("grain_core", [])}
+    if any(_lc(k["column"]) in core for k in keys) and len(core) == 1:
+        return "0..1"
+    return "0..N"
+
+
+def direct_joins(net: dict) -> dict:
+    """{对象名: [装了它的表…]}——指向同一个对象的任意两组键可以直接 join（取数时现算，不存）。"""
+    return {o: list(h) for o, h in net["holders"].items()}
+
+
 # ═══════════════════════════════════════════════════════════════
 # 提醒（不拦）
 # ═══════════════════════════════════════════════════════════════
 
 def check_model(model, facts: dict, evidence: dict = None) -> dict:
-    """对模型做一遍检查，返回 {gaps, reminders, status, unchecked, key}。
+    """对模型做一遍检查，返回 {gaps, reminders, status, unchecked, objects, key}。
 
-    gaps        缺口：核心没写、输入的表没有角色、名字引用落不了地、标识列不在主数据源的粒度键里
+    gaps        缺口：表没归属 / 归属多个、名字引用落不了地、主表的键不在粒度键里、指向的数据没对上又没交代
     reminders   提醒：其余一切，不影响出稿
-    unchecked   两端都有数据、但还没用数据验证的关系名
-    status      verified（没有缺口，标识列已随主数据源的说明书验证，且没有未验证的关系）/ draft
+    unchecked   没验证的指向 [(对象, 表, 列)]
+    objects     每个对象的状态与原因
+    status      verified（没有缺口，有主表的对象都已验证）/ draft
     """
-    gaps, reminders, unchecked = [], [], []
+    gaps, reminders, unchecked, ostatus = [], [], [], []
+    cmap = check_map(evidence or {})
+    assets = {a["name"]: a for a in facts["assets"]}
 
     def gap(where, message):
         gaps.append({"where": where, "message": message})
@@ -279,59 +423,52 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
     def remind(where, message):
         reminders.append({"where": where, "message": message})
 
-    cmap = check_map(evidence or {})
-    assets = {a["name"]: a for a in facts["assets"]}
-    key_info = {"column": "", "in_grain": None, "source_status": ""}
     if not isinstance(model, dict):
         gap("$", "模型必须是 JSON 对象")
-        return {"gaps": gaps, "reminders": reminders, "status": "draft", "unchecked": unchecked, "key": key_info}
+        return {"gaps": gaps, "reminders": reminders, "status": "draft", "unchecked": unchecked, "objects": ostatus, "key": {}}
 
     # ── 形状：直接从 SPEC 走一遍 ──
-    for path, kind, req, _doc in SPEC:
-        parent, key = _locate(model, path)
-        if parent is None:
-            remind(path, "上级不是对象，这一项读不到")
-            continue
-        v = parent.get(key)
-        if _empty(v) or (kind == "str" and isinstance(v, str) and not v.strip()):
+    for path, kind, req, _doc in TOP_SPEC:
+        v = model.get(path)
+        if _empty(v):
             if req and kind in ("str", "str[]"):
-                (gap if path in CORE else remind)(path, f"{path} 没写")
+                remind(path, f"{path} 没写")
             continue
-        if not isinstance(v, _KINDS[kind]) or (kind == "num" and isinstance(v, bool)):
+        if not _kind_ok(v, kind):
             remind(path, f"{path} 应为{_TYPE_LABEL[kind]}，现在是 {type(v).__name__}，按空的读")
     if model.get("schema_version") != MODEL_SCHEMA_VERSION:
         remind("schema_version", f"schema_version 应为 {MODEL_SCHEMA_VERSION}，现在是 {model.get('schema_version')!r}")
+    for n, o in enumerate(_items(model, "objects")):
+        for path, kind, req, _doc in OBJECT_SPEC:
+            parent, key = _locate(o, path)
+            if parent is None:
+                remind(f"objects[{n}].{path}", "上级不是对象，这一项读不到")
+                continue
+            v = parent.get(key)
+            if _empty(v) or (kind == "str" and isinstance(v, str) and not v.strip()):
+                if req and kind in ("str", "str[]"):
+                    remind(f"objects[{n}].{path}", f"对象「{o.get('name', '')}」的 {path} 没写")
+                continue
+            if not _kind_ok(v, kind):
+                remind(f"objects[{n}].{path}", f"对象「{o.get('name', '')}」的 {path} 应为{_TYPE_LABEL[kind]}，现在是 {type(v).__name__}，按空的读")
 
-    cols = {n: {c["name"].lower(): c for c in a["columns"]} for n, a in assets.items()}
-    fams = {n: {g["id"] for g in a["groups"]} for n, a in assets.items()}
+    net = build_network(model, facts, evidence)
+    objs, names = net["objects"], net["names"]
 
     def asset_ok(name, where) -> bool:
-        if name in assets:
+        if str(name or "").strip() in assets:
             return True
         gap(where, f"引用了没登记的表 {name!r}（输入的表：{'、'.join(assets)}）")
         return False
 
     def column_ok(asset, column, where) -> bool:
+        asset = str(asset or "").strip()
         if not asset_ok(asset, where):
             return False
-        if str(column or "").strip().lower() in cols[asset]:
+        if _lc(column) in {_lc(c["name"]) for c in assets[asset]["columns"]}:
             return True
         gap(where, f"{asset} 里没有列 {column!r}（列名见那张表的资产说明书，或 `--stage inspect --asset {asset}`）")
         return False
-
-    def family_ok(asset, family, where) -> bool:
-        if not asset_ok(asset, where):
-            return False
-        if str(family or "").strip() in fams[asset]:
-            return True
-        gap(where, f"{asset} 里没有族 {family!r}（族的编号见那张表的资产说明书）")
-        return False
-
-    def source_ok(s, where) -> None:
-        s = _obj(s)
-        if column_ok(s.get("asset"), s.get("column"), where):
-            if s.get("family"):
-                family_ok(s.get("asset"), s.get("family"), where)
 
     def support(item: dict, where):
         """写了 data 的信息有没有引用一笔有结论的检查；引用的检查存不存在。"""
@@ -348,205 +485,230 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
             remind(where, f"确认程度 {conf!r} 不在 {CONFIRMATIONS} 里，按原样显示")
 
     no_evidence = []
-    prop_items = [(gi, gn, n, it) for gi, (gn, its) in enumerate(_property_groups(model)) for n, it in enumerate(its)]
 
     def noted(label, item, where):
         if not _strs(item.get("evidence")):
             no_evidence.append(label)
         support(item, where)
 
-    obj = _obj(model.get("object"))
-    name = str(obj.get("name") or "").strip()
-    parts, relations = _items(model, "parts"), _items(model, "relations")
-    actions, sources, issues = _items(model, "actions"), _items(model, "sources"), _items(model, "issues")
-    groups = _items(model, "properties")
-
-    def names_of(items):
-        return [str(x.get("name") or "").strip() for x in items]
-
     # ── 名字是引用的键：不能空、不能重 ──
-    for label, items in (("组成部分", parts), ("关系", relations), ("动作", actions)):
-        names = names_of(items)
-        for n, x in enumerate(items):
-            if not names[n]:
-                remind(f"{label}[{n}].name", f"{label}没写名字——别处靠名字引用它")
-        dup = sorted({x for x in names if x and names.count(x) > 1})
+    for label, items in (("对象", objs), ("动作", _items(model, "actions"))):
+        ns = [str(x.get("name") or "").strip() for x in items]
+        dup = sorted({x for x in ns if x and ns.count(x) > 1})
         if dup:
             gap(label, f"{label}名重复：{'、'.join(dup)}——名字是别处引用的键，不能重")
-    part_names, action_names, rel_names = (set(names_of(x)) - {""} for x in (parts, actions, relations))
-    targets = {str(r.get("to") or "").strip() for r in relations if str(r.get("to") or "").strip() not in part_names} - {""}
+    action_names = {str(x.get("name") or "").strip() for x in _items(model, "actions")} - {""}
 
-    def node_ok(x, where) -> bool:
-        if x and (x == name or x in part_names or x in targets):
-            return True
-        gap(where, f"「{x}」不是对象、组成部分，也不是别的关系里出现过的关联对象")
-        return False
+    # ── 每张表的归属：恰好一个对象 ──
+    for a in facts["assets"]:
+        homes = net["member_of"].get(a["name"], [])
+        if not homes:
+            gap("objects.members", f"表 {a['name']} 没有归属：把它列进它所属对象的 members（它的行是谁的事，就归谁）")
+        elif len(homes) > 1:
+            gap("objects.members", f"表 {a['name']} 归进了多个对象：{'、'.join(homes)}——一张表只归一个对象")
 
     # ── 对象 ──
-    source, key = str(obj.get("source") or "").strip(), str(_obj(obj.get("key")).get("column") or "").strip()
-    if asset_ok(source, "object.source") and key:
-        if column_ok(source, key, "object.key.column"):
-            main = assets[source]
-            in_grain = key.lower() in [g.lower() for g in main["grain"]]
-            key_info = {"column": key, "in_grain": in_grain, "source_status": main["status"]}
-            if not in_grain:
-                gap("object.key.column", f"标识列 {key} 不在主数据源 {source} 的粒度键里（粒度键：{', '.join(main['grain']) or '未写'}）"
-                                          "——那样一个对象在那张表里就不止一行；换标识列，或换主数据源")
-            elif main["status"] != "verified":
-                remind("object.source", f"主数据源 {source} 的资产说明书还是「{main['status'] or '草稿'}」："
-                                        "对象标识是否唯一沿用那张表的粒度键检查，它没到已验证，这里也到不了")
-    if name and source and assets.get(source, {}).get("subject") not in (None, "", name):
-        remind("object.source", f"主数据源 {source} 的说明书说它关于「{assets[source]['subject']}」，"
-                                f"而对象名是「{name}」——确认是同一个对象的说法")
-    noted("object", obj, "object")
-    for n, x in enumerate(_items(model, "object.identity_in")):
-        for c in x.get("columns") or []:
-            column_ok(x.get("asset"), c, f"object.identity_in[{n}].columns")
-    for n, x in enumerate(_items(model, "object.state")):
-        noted(f"状态「{x.get('name', '')}」", x, f"object.state[{n}]")
-        column_ok(x.get("asset"), x.get("column"), f"object.state[{n}].column")
-    for n, x in enumerate(_items(model, "object.classifications")):
-        noted(f"分类「{x.get('name', '')}」", x, f"object.classifications[{n}]")
-        by = _obj(x.get("by"))
-        column_ok(by.get("asset"), by.get("column"), f"object.classifications[{n}].by")
-
-    # ── 属性与组成部分 ──
-    for gi, _gn, n, it in prop_items:
-        where = f"properties[{gi}].items[{n}]"
-        source_ok(it.get("source"), where + ".source")
-        for ci, c in enumerate(it.get("copies") or []):
-            c = _obj(c)
-            if c.get("family"):
-                family_ok(c.get("asset"), c.get("family"), f"{where}.copies[{ci}]")
-            else:
+    key_info = {}
+    for n, o in enumerate(objs):
+        w = f"objects[{n}]"
+        nm = o["name"]
+        source, key = str(o.get("source") or "").strip(), str(_obj(o.get("key")).get("column") or "").strip()
+        noted(f"对象「{nm}」", o, w)
+        dangling = source.lower() == "null" or not source
+        if source.lower() == "null":
+            remind(w + ".source", f"对象「{nm}」的 source 写成了字符串 \"null\"——没有主表就写 JSON 的 null（或不写）")
+        info = {"name": nm, "dangling": dangling, "column": key, "in_grain": None, "source_status": "", "pointers": 0,
+                "verified": 0, "warned": 0, "refuted": 0, "unchecked": 0}
+        ps = net["by_object"].get(nm, [])
+        info["pointers"] = len(ps)
+        if not dangling:
+            if asset_ok(source, w + ".source") and key:
+                if column_ok(source, key, w + ".key.column"):
+                    main = assets[source]
+                    in_grain = _lc(key) in {_lc(c) for c in main["grain_core"]}
+                    info.update({"in_grain": in_grain, "source_status": main["status"]})
+                    if not in_grain:
+                        gap(w + ".key.column", f"对象「{nm}」的标识列 {key} 不在主表 {source} 的粒度键里（粒度键：{', '.join(main['grain']) or '未写'}）"
+                                                "——那样一个对象在那张表里就不止一行；换标识列，或换主表")
+                    elif main["status"] != "verified":
+                        remind(w + ".source", f"主表 {source} 的资产说明书还是「{main['status'] or '草稿'}」："
+                                              "对象标识是否唯一沿用那张表的粒度键检查，它没到已验证，这里也到不了")
+                if main["subject"] and nm not in main["subject"] and main["subject"] not in nm:
+                    remind(w + ".source", f"主表 {source} 的说明书说它关于「{main['subject']}」，而对象名是「{nm}」——确认是同一个对象的说法")
+            elif not key:
+                gap(w + ".key.column", f"对象「{nm}」有主表 {source or '（没写）'} 却没写标识列 key.column")
+            if str(o.get("source") or "").strip() and source not in [str(m.get("asset") or "").strip() for m in _items(o, "members")]:
+                remind(w + ".members", f"对象「{nm}」的主表 {source} 没列在 members 里（渲染时按主表算，最好写上）")
+            if not ps and len(_items(o, "members")) <= 1:
+                remind(w, f"对象「{nm}」既没有指向它的列、也没有别的成员表：确认它是一个对象，还是某个对象的组成部分")
+        else:
+            if ps and not key:
+                remind(w + ".key.column", f"对象「{nm}」没有主表，键列名留空也行；写上常见的那个列名（如 {ps[0]['column']}）更好读")
+        key_info[nm] = info
+        for si, s in enumerate(_items(o, "state")):
+            noted(f"状态「{s.get('name', '')}」", s, f"{w}.state[{si}]")
+            column_ok(s.get("asset"), s.get("column"), f"{w}.state[{si}].column")
+        for ci, c in enumerate(_items(o, "classifications")):
+            noted(f"分类「{c.get('name', '')}」", c, f"{w}.classifications[{ci}]")
+            by = _obj(c.get("by"))
+            column_ok(by.get("asset"), by.get("column"), f"{w}.classifications[{ci}].by")
+        for mi, m in enumerate(_items(o, "members")):
+            if asset_ok(m.get("asset"), f"{w}.members[{mi}].asset") and not str(m.get("role") or "").strip():
+                remind(f"{w}.members[{mi}].role", f"表 {m.get('asset')} 在对象「{nm}」里没写角色（主表 / 明细 / 观察记录 …）")
+        for gi, _gn, ii, it in _prop_items(o):
+            where = f"{w}.properties[{gi}].items[{ii}]"
+            s = _obj(it.get("source"))
+            if s.get("asset") and column_ok(s.get("asset"), s.get("column"), where + ".source"):
+                if s.get("family") and str(s["family"]).strip() not in {g["id"] for g in assets[str(s["asset"])]["groups"]}:
+                    remind(where + ".source.family", f"表 {s['asset']} 里没有族 {s['family']!r}")
+            for ci, c in enumerate(_items(it, "copies")):
                 asset_ok(c.get("asset"), f"{where}.copies[{ci}]")
-    for n, p in enumerate(parts):
-        w = f"parts[{n}]"
-        asset_ok(p.get("source"), w + ".source")
-        for c in list(p.get("key") or []) + list(p.get("attach_key") or []):
-            column_ok(p.get("source"), c, w + ".key")
-        if isinstance(p.get("properties"), dict):
-            remind(w + ".properties", f"组成部分「{p.get('name', '')}」的 properties 应为对象数组（每一项一个属性），"
-                                      "现在是对象——已按它的内容读，最好改成数组")
-        for k, it in enumerate(_items_like(p.get("properties"))):
-            source_ok(it.get("source"), f"{w}.properties[{k}].source")
-        for ci, c in enumerate(_items(p, "carried_copies")):
-            for col in c.get("columns") or []:
-                column_ok(c.get("asset"), col, f"{w}.carried_copies[{ci}].columns")
-        if not p.get("attach_key"):
-            remind(w + ".attach_key", f"组成部分「{p.get('name', '')}」没写挂在对象上用的列（attach_key）")
-        noted(f"组成部分「{p.get('name', '')}」", p, w)
 
-    # ── 关系 ──
-    for n, r in enumerate(relations):
-        w = f"relations[{n}]"
-        nm = str(r.get("name") or "").strip() or f"#{n}"
-        if not str(r.get("kind") or "").strip():
-            remind(w + ".kind", f"关系「{nm}」没写类型（kind）")
-        if str(r.get("from") or "").strip() != name:
-            gap(w + ".from", f"关系「{nm}」的 from 必须是对象本身（{name or '未写'}），现在是 {r.get('from')!r}")
-        to = str(r.get("to") or "").strip()
-        if not to:
-            gap(w + ".to", f"关系「{nm}」没写 to（对象的组成部分名，或关联对象的名字）")
-        elif to in assets and to not in part_names:
-            gap(w + ".to", f"关系「{nm}」的 to「{to}」是一张表的名字——写组成部分的名字，或关联对象的名字（表名记在 keys / source 里）")
-        m = _obj(r.get("multiplicity"))
-        if not (m.get("from") and m.get("to")):
-            remind(w + ".multiplicity", f"关系「{nm}」没写两端的基数（multiplicity：from、to）")
-        keys = _items(r, "keys")
-        if not keys:
-            remind(w + ".keys", f"关系「{nm}」没写关联键——至少写本方用哪一列")
-        for ki, k in enumerate(keys):
-            kw = f"{w}.keys[{ki}]"
-            f, t = _obj(k.get("from")), _obj(k.get("to"))
-            if f:
-                column_ok(f.get("asset"), f.get("column"), kw + ".from")
-            if t:
-                column_ok(t.get("asset"), t.get("column"), kw + ".to")
-            if k.get("reliable") is False and not str(k.get("note") or k.get("issue") or "").strip():
-                remind(kw, f"关系「{nm}」有一组键标了失效，但没写原因（issue / note）")
-            if k.get("issue_on") and k.get("issue_on") not in ("from", "to"):
-                remind(kw + ".issue_on", f"issue_on 只能写 from 或 to，现在是 {k.get('issue_on')!r}，按 to 算")
-        both_sided = str(r.get("to") or "").strip() in part_names or \
-            any(_obj(k.get("to")).get("asset") in assets for k in keys)
-        cited = cited_ids(r.get("evidence"))
-        judged = [c for c in cited if c in cmap and cmap[c].get("holds") in (True, False)]
-        noted(f"关系「{nm}」", r, w)
-        if both_sided and not judged:
-            unchecked.append(nm)
-            remind(w, f"关系「{nm}」两端都有数据，但还没用数据验证——查一次引用完整性："
-                      "`--stage log --kind 引用完整性 --claim \"orphan_cnt = 0\" --sql \"…\"`")
-        for ref in (r.get("produced_by"), r.get("changed_by")):
-            if ref and str(ref).strip() not in action_names:
-                gap(w, f"关系「{nm}」引用的动作 {ref!r} 不存在（动作名见 actions）")
+    # ── 指向：一列只能指向一个对象；角色；数据有没有对上 ──
+    for n, o in enumerate(objs):
+        w = f"objects[{n}].pointers"
+        nm, seen = o["name"], {}
+        for pi, p in enumerate(net["by_object"].get(nm, [])):
+            pw = f"{w}[{pi}]"
+            tag = f"{p['asset']}.{p['column']} → {nm}"
+            other_key = next((x["name"] for x in objs if x["name"] != nm and str(x.get("source") or "").strip() == p["asset"]
+                              and _lc(_obj(x.get("key")).get("column")) == _lc(p["column"])), "")
+            if other_key:
+                gap(pw, f"{tag}：这一列是对象「{other_key}」主表的键——一列只能指向一个对象")
+            if column_ok(p["asset"], p["column"], pw):
+                c = next((x for x in assets[p["asset"]]["columns"] if _lc(x["name"]) == _lc(p["column"])), None)
+                if c and c["role"] not in ("relation", "dimension"):
+                    remind(pw, f"{tag}：这列在 {p['asset']} 的资产说明书里的角色是 {ROLE_LABELS.get(c['role'], c['role'])}，不是关系——确认它真的装的是对象的标识")
+                if p["asset"] == str(o.get("source") or "").strip() and _lc(p["column"]) == _lc(_obj(o.get("key")).get("column")):
+                    remind(pw, f"{tag}：主表自己的键列，不用记成指向")
+            if p["duplicate_of"] and p["duplicate_of"] != nm:
+                gap(pw, f"{tag}：这一列已经指向对象「{p['duplicate_of']}」了——一列只能指向一个对象")
+            elif (p["asset"].lower(), _lc(p["column"])) in seen:
+                remind(pw, f"{tag}：在这一块里重复了")
+            seen[(p["asset"].lower(), _lc(p["column"]))] = True
+            if not str(p.get("role") or "").strip():
+                remind(pw, f"{tag}：没写角色名（取数时按它挑键）——不合适再改，默认按列的中文名")
+            if p.get("reliable") is False and not str(p.get("issue") or "").strip():
+                remind(pw, f"{tag}：标了失效（reliable: false）但没写原因（issue）")
+            support(p, pw)
+            info = key_info[nm]
+            st = p["verification"]
+            if st == "unchecked":
+                unchecked.append(nm)
+                info["unchecked"] += 1
+            elif st == "refuted":
+                info["refuted"] += 1
+                s = p["stats"] or {}
+                gap(pw, f"{tag}：数据没对上（{_n(s.get('notnull_cnt'))} 个非空值里 {_n(s.get('orphan_cnt'))} 个在主表里找不到）——"
+                        "这组键不能用于取数就标 reliable: false 并在 issue 里写原因；指向错了就改")
+            elif st == "data_warn":
+                info["warned"] += 1
+            else:
+                info["verified"] += 1
+            if not _strs(p.get("evidence")):
+                no_evidence.append(tag)
+
+    # ── 每个对象的状态 ──
+    for o in objs:
+        info = key_info[o["name"]]
+        if info["dangling"]:
+            info["status"] = "dangling"
+            info["why"] = ["网里没有它的主表：不画边，指向它的列只能凭名字 / 血缘认，没法做指向检查"]
+        elif info["in_grain"] is not True or info["refuted"] or info["unchecked"] or info["source_status"] != "verified":
+            info["status"] = "draft"
+            info["why"] = ([] if info["in_grain"] is True else [f"标识列 {info['column'] or '（没写）'} 不在主表的粒度键里"]) + \
+                           ([f"指向未验证 {info['unchecked']} 条"] if info["unchecked"] else []) + \
+                           ([f"指向数据没对上 {info['refuted']} 条"] if info["refuted"] else []) + \
+                           ([] if info["source_status"] == "verified" else ["主表的说明书未到已验证"])
+        else:
+            info["status"] = "verified"
+            info["why"] = []
+        ostatus.append(info)
 
     # ── 动作 ──
-    for n, a in enumerate(actions):
+    for n, a in enumerate(_items(model, "actions")):
         w = f"actions[{n}]"
         nm = str(a.get("name") or "").strip() or f"#{n}"
-        if not node_ok(str(a.get("acts_on") or "").strip(), w + ".acts_on"):
-            pass
+        target = str(a.get("acts_on") or "").strip()
+        if target and target not in net["names"] and target not in assets:
+            gap(w + ".acts_on", f"动作「{nm}」作用于的 {target!r} 既不是对象名也不是表名")
         for ri, rec in enumerate(_items(a, "recorded_in")):
-            for col in rec.get("columns") or []:
-                column_ok(rec.get("asset"), col, f"{w}.recorded_in[{ri}].columns")
+            if asset_ok(rec.get("asset"), f"{w}.recorded_in[{ri}].asset"):
+                for col in rec.get("columns") or []:
+                    column_ok(rec.get("asset"), col, f"{w}.recorded_in[{ri}].columns")
         if not _items(a, "recorded_in"):
             remind(w + ".recorded_in", f"动作「{nm}」没写记录在哪（recorded_in；确实没有记录就在 notes 里说明）")
         noted(f"动作「{nm}」", a, w)
 
-    if not groups and not prop_items:
-        remind("properties", "属性没写成「组（name + items）」或属性列表，读不到")
-
     # ── 上游的门槛：每张表的资产说明书都要已验证——校验过才能作为依据（用户定调：不然对象级又得自己跑一遍）──
     for name, a in assets.items():
         if a.get("status") != "verified":
-            gap("sources", f"表 {name} 的资产说明书还没验证（{a.get('status') or '草稿'}）——校验过才能作为依据：先回到资产本体技能把它验证到已验证")
+            gap("objects.members", f"表 {name} 的资产说明书还没验证（{a.get('status') or '草稿'}）——校验过才能作为依据：先回到资产本体技能把它验证到已验证")
 
-    # ── 数据映射：每张表都有角色 ──
-    covered = {str(s.get("asset") or "").strip() for s in sources}
-    lost = [a for a in assets if a not in covered]
-    if lost:
-        gap("sources", f"有 {len(lost)} 张输入的表在 sources 里没有角色：{'、'.join(lost)}"
-                       "——不属于这个对象的也写一笔，在 role 里说明")
-    for n, s in enumerate(sources):
-        asset_ok(s.get("asset"), f"sources[{n}].asset")
-        if not str(s.get("role") or "").strip():
-            remind(f"sources[{n}].role", f"表 {s.get('asset', '')} 没写角色（主数据源 / 组成部分的数据源 / 关联对象的数据源 …）")
-    # 每张表挂在哪个节点：模型写了 node 的要能落地；不是节点主表的表最好写清靠哪几列挂
-    names, where_ = _node_names(model), asset_nodes(model)
-    for n, s in enumerate(sources):
-        info = where_.get(str(s.get("asset") or "").strip())
-        if not info:
+    # ── 成员表和主表连没连上；粒度键相同的表 ──
+    for o in objs:
+        nm, source = o["name"], str(o.get("source") or "").strip()
+        if not source:
             continue
-        asset, given, node = s.get("asset", ""), info["node_given"], info["node"]
-        if given and given not in names:
-            remind(f"sources[{n}].node", f"表 {asset} 的 node「{given}」不是模型里的节点（组成部分名 / 关联对象名 / 对象名），按「{node}」算")
-        elif given and info["primary"] and given != info["primary"]:
-            remind(f"sources[{n}].node", f"表 {asset} 写着挂在「{given}」下，但它又是「{info['primary']}」的数据源——两处只能留一处，按「{given}」算")
-        if info["node_role"] and not info["attach_key"] and given and given != _obj(model.get("object")).get("name"):
-            remind(f"sources[{n}].attach_key", f"表 {asset} 是「{node}」的{info['node_role']}，没写靠哪几列挂在它的主表上（attach_key）")
+        linked = {p["asset"] for p in net["by_object"].get(nm, [])}
+        for m in _items(o, "members"):
+            asset = str(m.get("asset") or "").strip()
+            if asset and asset != source and asset not in linked:
+                remind(f"objects[{nm}].members", f"表 {asset} 归在对象「{nm}」里，但没有一列直接指向主表 {source}"
+                                                   "——它挂在圈里另一张表上（经几跳才到主表），或者是归错了；对的话不用改")
     for g in facts.get("same_grain") or []:          # 粒度键相同的表：行数也相同的多半是同一份数据
         rows = [x.get("rows") for x in g["assets"]]
         if len(rows) > 1 and all(r is not None for r in rows) and len(set(rows)) == 1:
-            remind("sources", f"{'、'.join(x['asset'] for x in g['assets'])} 粒度键相同（{', '.join(g['columns'])}）、行数都是 {rows[0]}"
-                              "——疑似重复，核对后留一张，另一张在 note 里注明")
+            remind("objects.members", f"{'、'.join(x['asset'] for x in g['assets'])} 粒度键相同（{', '.join(g['columns'])}）、行数都是 {rows[0]}"
+                                      "——疑似重复，核对后留一张，另一张在 note 里注明")
+    if net["unassigned"]:
+        us = net["unassigned"]
+        remind("objects.pointers", f"有 {len(us)} 个关系列还没归指向（不是自己的身份、也不在任何对象的 pointers 里）："
+                                   + "、".join(f"{u['asset']}.{u['column']}" for u in us[:8]) + ("…" if len(us) > 8 else "")
+                                   + "——指向没接入的对象就建一个 source 为 null 的对象；不是真的关系列就不管它")
 
     # ── 一致性问题 ──
-    for n, i in enumerate(issues):
+    for n, i in enumerate(_items(model, "issues")):
         w = f"issues[{n}]"
         if not str(i.get("text") or "").strip():
             remind(w + ".text", "一致性问题没写内容")
         if not _strs(i.get("evidence")):
             remind(w, "一致性问题要带依据：哪笔检查、哪个数字")
         for x in i.get("affects") or []:
-            if str(x).strip() not in rel_names | action_names:
-                gap(w + ".affects", f"影响到的 {x!r} 不是关系名也不是动作名")
+            x = str(x).strip()
+            if x and x not in net["names"] and x not in action_names and x not in assets:
+                gap(w + ".affects", f"影响到的 {x!r} 不是对象名、表名，也不是动作名")
 
     if no_evidence:
-        remind("evidence", f"有 {len(no_evidence)} 条信息没写依据：{'、'.join(no_evidence[:12])}"
-                           + ("…" if len(no_evidence) > 12 else ""))
-    ok = not gaps and key_info["in_grain"] is True and key_info["source_status"] == "verified" and not unchecked
+        remind("evidence", f"有 {len(no_evidence)} 条信息没写依据：{'、'.join(no_evidence[:12])}" + ("…" if len(no_evidence) > 12 else ""))
+    ok = not gaps and all(o["status"] in ("verified", "dangling") for o in ostatus)
     return {"gaps": gaps, "reminders": reminders, "status": "verified" if ok else "draft",
-            "unchecked": unchecked, "key": key_info}
+            "unchecked": unchecked, "objects": ostatus, "key": key_info, "network": net}
+
+
+def _empty(v) -> bool:
+    return v is None or v == "" or v == [] or v == {}
+
+
+def _kind_ok(v, kind: str) -> bool:
+    if kind == "str|null":
+        return isinstance(v, str) or v is None
+    kinds = {"str": str, "str[]": list, "obj": dict, "obj[]": list, "num": (int, float)}
+    return isinstance(v, kinds[kind]) and not (kind == "num" and isinstance(v, bool))
+
+
+def _locate(obj, path: str):
+    parts = path.split(".")
+    cur = obj
+    for key in parts[:-1]:
+        if not isinstance(cur, dict) or not isinstance(cur.get(key), dict):
+            return None, parts[-1]
+        cur = cur[key]
+    return (cur if isinstance(cur, dict) else None), parts[-1]
+
+
+def _prop_items(o: dict) -> list:
+    return [(gi, gn, n, it) for gi, (gn, its) in enumerate(_property_groups(o)) for n, it in enumerate(its)]
 
 
 def format_notes(result: dict, limit: int = 500) -> str:
@@ -570,90 +732,6 @@ def format_notes(result: dict, limit: int = 500) -> str:
 # 补全工具算的部分 + 渲染
 # ═══════════════════════════════════════════════════════════════
 
-def _verification(item: dict, cmap: dict, unreliable: bool) -> str:
-    """关系的验证状态由工具算：写了 data 且引用了有结论的检查才算验证过。"""
-    if str(item.get("confirmation") or "static") != "data":
-        return "static"
-    judged = [cmap[c]["holds"] for c in cited_ids(item.get("evidence")) if c in cmap and cmap[c].get("holds") in (True, False)]
-    if not judged:
-        return "static"
-    if not any(h is True for h in judged):
-        return "refuted"
-    return "data_warn" if (any(h is False for h in judged) or unreliable) else "data"
-
-
-def enrich_sources(model: dict, facts: dict, object_dir="") -> list:
-    """sources：模型写的角色 + 工具补的挂接事实（对象标识列在这张表里是哪几列、是否唯一）与映射到模型的哪些部分。"""
-    assets = {a["name"]: a for a in facts["assets"]}
-    obj = _obj(model.get("object"))
-    key = str(_obj(obj.get("key")).get("column") or "").strip().lower()
-    source = str(obj.get("source") or "").strip()
-    roles = {str(s.get("asset") or "").strip(): s for s in _items(model, "sources")}
-    feeds = _feeds(model)
-    where_, twins = asset_nodes(model), _twins(facts)
-    out = []
-    for a in facts["assets"]:
-        s = _obj(roles.get(a["name"]))
-        w = where_.get(a["name"], {"node": "", "node_role": "", "attach_key": []})
-        anchor = [key] if key and key in {c["name"].lower() for c in a["columns"]} else []
-        unique = bool(anchor) and a.get("unique_key") is not False and all(c in [g.lower() for g in a["grain"]] for c in anchor) and \
-            {g.lower() for g in a["grain"]} - set(anchor) <= {c.lower() for c in a["partition_columns"]}
-        html = Path(a["dir"]) / "asset_manual.html"
-        link = ""
-        if html.exists() and object_dir:
-            try:
-                link = os.path.relpath(html, object_dir).replace(os.sep, "/")
-            except ValueError:
-                link = str(html)
-        out.append({"asset": a["name"], "role": str(s.get("role") or ""), "note": str(s.get("note") or ""),
-                    "grain": str(s.get("grain") or ""),
-                    "anchor": anchor, "anchor_unique": unique, "grain_columns": ", ".join(a["grain"]),
-                    "partition_columns": list(a["partition_columns"]),
-                    "time_basis": _short_time(a["time_basis"]), "manual_status": a["status"],
-                    "manual_html": link, "feeds": feeds.get(a["name"], {"object": [], "properties": 0, "parts": [], "relations": [], "actions": []}),
-                    "node": w["node"], "node_role": w["node_role"], "attach_key": list(w["attach_key"]),
-                    "same_as": twins.get(a["name"], []), "same_grain_as": twins.get(a["name"] + "#grain", [])})
-    return out
-
-
-def _node_names(model: dict) -> set:
-    """模型里的逻辑节点名：对象名 + 组成部分名 + 关系指向的对端名。"""
-    names = [_obj(model.get("object")).get("name")] + [p.get("name") for p in _items(model, "parts")] + \
-            [r.get("to") for r in _items(model, "relations")]
-    return {str(n).strip() for n in names if n and str(n).strip()}
-
-
-def asset_nodes(model: dict) -> dict:
-    """每张表挂在哪个逻辑节点下面：{资产名: {node, node_given, node_role, attach_key, primary}}。
-
-    模型在 sources 里写了 node 的按它（写得不落地的不算，check 会提醒）；没写就按模型里的引用算：组成部分的数据源挂在那个
-    组成部分上、主数据源挂在对象上、作为关联键对端的表挂在对端节点上；哪儿都没挂的表归对象节点——每张输入的表都要在图上看得见。
-    """
-    obj = _obj(model.get("object"))
-    obj_name, names, primary = str(obj.get("name") or "").strip(), _node_names(model), {}
-    for p in _items(model, "parts"):
-        if p.get("source"):
-            primary.setdefault(str(p["source"]).strip(), str(p.get("name") or "").strip())
-    if obj.get("source"):
-        primary.setdefault(str(obj["source"]).strip(), obj_name)
-    for r in _items(model, "relations"):
-        for k in _items(r, "keys"):
-            t = _obj(k.get("to"))
-            if t.get("asset") and str(r.get("to") or "").strip() in names:
-                primary.setdefault(str(t["asset"]).strip(), str(r.get("to")).strip())
-    out = {}
-    for s in _items(model, "sources"):
-        asset = str(s.get("asset") or "").strip()
-        if not asset:
-            continue
-        given = str(s.get("node") or "").strip()
-        node = given if given in names else primary.get(asset, obj_name)
-        out[asset] = {"node": node, "node_given": given, "primary": primary.get(asset, ""),
-                      "node_role": str(s.get("node_role") or "").strip() or ("主表" if primary.get(asset) == node and node != obj_name else ""),
-                      "attach_key": [str(k).strip() for k in (s.get("attach_key") or []) if str(k).strip()]}
-    return out
-
-
 def _twins(facts: dict) -> dict:
     """疑似重复的表：粒度键相同的互为对照（same_grain）；行数也相同的（same_as）。键是资产名。"""
     out = {}
@@ -668,60 +746,86 @@ def _twins(facts: dict) -> dict:
 
 
 def _short_time(t: str) -> str:
-    """时间口径的短说法：取第一个分句（按日快照 / 当前态 …）。"""
     for sep in ("（", "，", "；"):
         t = t.split(sep)[0]
     return t.strip()
 
 
-def _feeds(model: dict) -> dict:
-    """每张表映射到模型的哪些部分——由模型各处的引用算出，不手写。"""
-    out = {}
-    obj = _obj(model.get("object"))
-    for a in [x.get("asset") for _gn, its in _property_groups(model) for it in its for x in [_obj(it.get("source"))]] + \
-             [x.get("asset") for p in _items(model, "parts") for it in _items_like(p.get("properties")) for x in [_obj(it.get("source"))]] + \
-             [p.get("source") for p in _items(model, "parts")] + \
-             [x.get("asset") for r in _items(model, "relations") for k in _items(r, "keys") for x in (_obj(k.get("from")), _obj(k.get("to")))] + \
-             [x.get("asset") for a_ in _items(model, "actions") for x in _items(a_, "recorded_in")]:
-        if a:
-            out.setdefault(a, {"object": [], "properties": 0, "parts": [], "relations": [], "actions": []})
-    for name in out:
-        out[name] = {"object": ["定义", "状态", "分类"] if name == obj.get("source") else [],
-                     "properties": sum(1 for _gn, its in _property_groups(model) for it in its
-                                       if _obj(it.get("source")).get("asset") == name),
-                     "parts": [p.get("name") for p in _items(model, "parts") if p.get("source") == name],
-                     "relations": [r.get("name") for r in _items(model, "relations")
-                                   if any(_obj(k.get("from")).get("asset") == name or _obj(k.get("to")).get("asset") == name
-                                          for k in _items(r, "keys"))],
-                     "actions": [x.get("name") for x in _items(model, "actions")
-                                 if any(_obj(rec).get("asset") == name for rec in _items(x, "recorded_in"))]}
+def enrich_nodes(net: dict, facts: dict, object_dir="") -> list:
+    """每张表一个节点：归哪个对象、装了哪些指向（出去的）、作为主表被谁指着（进来的）、能和谁直连、说明书状态。"""
+    twins = _twins(facts)
+    holders = net["holders"]
+    out = []
+    for a in facts["assets"]:
+        name = a["name"]
+        html = Path(a["dir"]) / "asset_manual.html"
+        link = ""
+        if html.exists() and object_dir:
+            try:
+                link = os.path.relpath(html, object_dir).replace(os.sep, "/")
+            except ValueError:
+                link = str(html)
+        outs = net["out_of"].get(name, [])
+        direct = {}
+        for p in outs:
+            direct[p["object"]] = [x for x in holders.get(p["object"], []) if x != name]
+        out.append({"asset": name, "object": (net["member_of"].get(name) or [""])[0], "member_of": net["member_of"].get(name, []),
+                    "role": next((str(m.get("role") or "") for o in net["objects"] if o["name"] in net["member_of"].get(name, [])
+                                  for m in _items(o, "members") if str(m.get("asset") or "").strip() == name), ""),
+                    "home_of": [o["name"] for o in net["objects"] if str(o.get("source") or "").strip() == name],
+                    "grain": ", ".join(a["grain"]), "grain_core": list(a["grain_core"]), "partition_columns": list(a["partition_columns"]),
+                    "one_sentence": a["one_sentence"], "subject": a["subject"], "rows": a.get("rows"), "table": a["table"],
+                    "time_basis": _short_time(a["time_basis"]), "manual_status": a["status"], "manual_html": link,
+                    "pointers_out": [{"object": p["object"], "column": p["column"], "role": p["role_shown"],
+                                      "reliable": p.get("reliable") is not False, "verification": p["verification"]} for p in outs],
+                    "pointers_in": [{"asset": p["asset"], "column": p["column"], "role": p["role_shown"],
+                                     "verification": p["verification"]} for o in net["objects"] if str(o.get("source") or "").strip() == name
+                                    for p in net["by_object"].get(o["name"], [])],
+                    "direct": direct, "same_as": twins.get(name, []), "same_grain_as": twins.get(name + "#grain", [])})
     return out
 
 
 def materialize(model: dict, facts: dict, evidence: dict = None, object_dir="") -> dict:
-    """模型的全量结构化内容：模型写的部分 + 工具算的验证状态、数据映射、检查记录、提醒。"""
+    """模型的全量结构化内容：模型写的部分 + 工具推的网（节点、边、直连）+ 验证状态、检查记录、提醒。"""
     model = model if isinstance(model, dict) else {}
     cmap = check_map(evidence or {})
     result = check_model(model, facts, evidence)
-    out = json.loads(json.dumps(model, ensure_ascii=False)) if isinstance(model, dict) else {}
-    for r in _items(out, "relations"):
-        r["cited"] = cited_ids(r.get("evidence"))
-        r["verification"] = _verification(r, cmap, any(k.get("reliable") is False for k in _items(r, "keys")))
+    net = result["network"]
+    out = json.loads(json.dumps(model, ensure_ascii=False)) if isinstance(model, dict) else empty_model()
+    oinfo = {o["name"]: o for o in result["objects"]}
+    objs_out = []
+    for o in net["objects"]:
+        info = oinfo[o["name"]]
+        ps = net["by_object"].get(o["name"], [])
+        objs_out.append({**o, "cited": cited_ids(o.get("evidence")), "status": info["status"], "why": info["why"],
+                         "holders": net["holders"].get(o["name"], []),
+                         "pointers": [{k: v for k, v in p.items() if k not in ("member_of",)} for p in ps],
+                         "edges": [e for e in net["edges"] if e["object"] == o["name"]],
+                         "actions": [str(a.get("name") or "") for a in _items(out, "actions") if str(a.get("acts_on") or "").strip() == o["name"]]})
+    out["objects"] = objs_out
     for a in _items(out, "actions"):
         a["cited"] = cited_ids(a.get("evidence"))
-    for o in _items(out, "object"):
-        o["cited"] = cited_ids(o.get("evidence"))
-    out["sources"] = enrich_sources(model, facts, object_dir)
+    out["nodes"] = enrich_nodes(net, facts, object_dir)
+    out["edges"] = net["edges"]
+    out["direct_joins"] = direct_joins(net)
+    out["unassigned"] = net["unassigned"]
     ev = evidence or {}
     out["checks"] = [{"id": c["id"], "kind": c.get("kind", ""), "assets": c.get("assets", []),
                       "purpose": c.get("purpose", ""), "claim": c.get("claim", ""), "holds": c.get("holds"),
-                      "sql": c.get("sql", ""), "scope": c.get("scope", ""),
+                      "sql": c.get("sql", ""), "scope": c.get("scope", ""), "claim_type": c.get("claim_type", ""),
                       "result": ", ".join(f"{k}={v}" for k, v in zip(c.get("columns") or [], (c.get("rows") or [[""]])[0]))}
                      for c in ev.get("checks") or []]
     out["profile"] = ev.get("profile")
-    out["key"] = result["key"]
     out["generated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     out["status"] = result["status"]
+    cov = {"assets": len(facts["assets"]), "verified_manuals": sum(1 for a in facts["assets"] if a.get("status") == "verified"),
+           "objects": len(net["objects"]), "dangling": sum(1 for o in result["objects"] if o["dangling"]),
+           "verified_objects": sum(1 for o in result["objects"] if o["status"] == "verified"),
+           "pointers": len(net["pointers"]), "edges": len(net["edges"]),
+           "unassigned": len(net["unassigned"]),
+           "pointer_states": {s: sum(1 for p in net["pointers"] if p["verification"] == s)
+                             for s in ("data", "data_warn", "refuted", "unchecked", "static")}}
+    out["coverage"] = cov
     out["reminders"] = {"gaps": result["gaps"], "reminders": result["reminders"]}   # notes 是模型写的说明，别占这个名字
     return out
 
@@ -732,21 +836,13 @@ def drill_payload(facts: dict) -> dict:
     for a in facts["assets"]:
         cols = {c["id"]: c for c in a["columns"]}
         out[a["name"]] = {"status": a["status"], "row": a["one_sentence"], "subject": a.get("subject", ""),
-                          "grain": list(a.get("grain") or []), "pk": list(a.get("pk") or []),
-                          "partition_columns": list(a.get("partition_columns") or []), "rows": a.get("rows"),
-                          "table": a.get("table", ""), "families": [
+                          "grain": list(a.get("grain") or []), "grain_core": list(a.get("grain_core") or []),
+                          "pk": list(a.get("pk") or []), "partition_columns": list(a.get("partition_columns") or []),
+                          "rows": a.get("rows"), "table": a.get("table", ""), "families": [
             {"id": g["id"], "name": g["name"], "role": g["role"], "meaning": g["meaning"],
              "columns": [c for i in g["fields"] for c in [next((x for x in a["columns"] if x["name"] == i), None)] if c]}
             for g in a["groups"]]}
     return out
-
-
-def _node_cell(s: dict) -> str:
-    """数据映射表里"挂在哪个节点"的那一截：不是节点主表的表才写。"""
-    role, keys = s.get("node_role") or "", ", ".join(s.get("attach_key") or [])
-    if not role or role == "主表" or s.get("role") == "主数据源":
-        return ""
-    return f"<br>节点「{s.get('node') or '—'}」的{_cell(role)}" + (f"，按 `{_cell(keys)}` 挂" if keys else "")
 
 
 def _src(s) -> str:
@@ -771,32 +867,36 @@ def _prop_table(items: list) -> list:
     return rows
 
 
+def _pointer_row(p: dict) -> str:
+    s = p.get("stats") or {}
+    rate = f"{float(s['match_rate']) * 100:.1f}%" if s.get("match_rate") is not None else ""
+    return (f"| {p['asset']} | `{_cell(p['column'])}` | {_cell(p['role_shown'])} | {VERIFICATION_LABELS.get(p['verification'], p['verification'])} | "
+            f"{_n(s.get('notnull_cnt')) if s else '—'} | {_n(s.get('matched_cnt')) if s else '—'} | {rate} | "
+            f"{'失效：' + _cell(str(p.get('issue') or '')) if p.get('reliable') is False else ''} |")
+
+
 def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="", round_no: int = 1) -> str:
-    """对象语义模型，Markdown。与 object_model.json 同源。永远能出（model 是对象即可）。"""
+    """对象语义模型（网），Markdown。与 object_model.json 同源。永远能出（model 是对象即可）。"""
     full = materialize(model, facts, evidence, object_dir)
     model = model if isinstance(model, dict) else {}
     cmap = check_map(evidence or {})
-    assets = [a["name"] for a in facts["assets"]]
-    obj = _obj(model.get("object"))
     gaps, reminders = full["reminders"]["gaps"], full["reminders"]["reminders"]
-    unchecked = check_model(model, facts, evidence)["unchecked"]
-    key = full["key"]
     state = "已验证" if full["status"] == "verified" else "草稿"
+    cov = full["coverage"]
+    n_unverified = sum(1 for o in full["objects"] if o["status"] == "draft")
     reasons = []
     if gaps:
         reasons.append(f"缺口 {len(gaps)} 条")
-    if unchecked:
-        reasons.append(f"关系未验证 {len(unchecked)} 条")
-    if key["column"] and key["in_grain"] is not True:
-        reasons.append("对象标识不在主数据源的粒度键里")
-    elif key["in_grain"] is True and key["source_status"] != "verified":
-        reasons.append("主数据源的说明书未到已验证")
+    if n_unverified:
+        reasons.append(f"对象未验证 {n_unverified} 个")
     why = "" if state == "已验证" else "（" + "；".join(reasons) + "）"
     note = (f"提醒 {len(gaps) + len(reminders)} 条：缺口 {len(gaps)}｜提醒 {len(reminders)}" if (gaps or reminders) else "没有提醒")
-    keyd = _obj(obj.get("key"))
-    L = [f"# 对象语义模型：{obj.get('name') or '（未写）'}", "",
+    L = [f"# 对象语义模型（网）：{cov['objects']} 个对象 · {cov['assets']} 张表", "",
          f"> 状态：**{state}**{why}｜第 {round_no} 轮｜生成时间 {full['generated_at'][:16]}｜{note}", "",
-         f"输入的表：{'、'.join(assets)}｜主数据源：{obj.get('source') or '未写'}", ""]
+         f"表 {cov['assets']} 张（说明书已验证 {cov['verified_manuals']}）｜对象 {cov['objects']} 个（已验证 {cov['verified_objects']}、"
+         f"未接入主表 {cov['dangling']}）｜指向 {cov['pointers']} 条（通过 {cov['pointer_states']['data']}、含告警 {cov['pointer_states']['data_warn']}、"
+         f"未通过 {cov['pointer_states']['refuted']}、未验证 {cov['pointer_states']['unchecked']}、没法验 {cov['pointer_states']['static']}）｜边 {cov['edges']} 条", "",
+         RULE_DOC, ""]
     if gaps or reminders:
         L.append("## 提醒")
         if gaps:
@@ -806,95 +906,108 @@ def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="",
             L += ["", f"### 提醒 {len(reminders)} 条（不影响出稿）"]
             L += [f"- {_cell(r['where'])}：{_cell(_short(r['message']))}" for r in reminders]
         L.append("")
-    L += ["## 定义", str(obj.get("definition") or "未写"), "",
-          f"- 标识：`{keyd.get('column') or '未写'}`" + (f"（{keyd.get('name')}）" if keyd.get("name") else "")
-          + f"｜粒度：{obj.get('grain') or '未写'}｜时间口径：{obj.get('time_basis') or '未写'}",
-          f"- 数量：{_n(obj.get('count')) if obj.get('count') is not None else '未写'}"
-          f"｜主数据源：{obj.get('source') or '未写'}" + (f"（说明书：{key['source_status']}）" if key["source_status"] else ""),
-          f"- 确认程度：{_c(obj, cmap)}｜依据：{_ev(obj) or '—'}", ""]
-    idn = _items(model, "object.identity_in")
-    if idn:
-        L += ["### 在各张表里的标识", "| 表 | 列 | 一个对象一行 | 说明 |", "|---|---|---|---|"]
-        L += [f"| {x.get('asset', '')} | `{_cell(', '.join(map(str, x.get('columns') or [])))}` | "
-              f"{'是' if x.get('unique') else '否'} | {_cell(x.get('how'))} |" for x in idn]
-        L.append("")
-    for x in _items(model, "object.state"):
-        L += [f"### 状态：{x.get('name', '')}",
-              f"- 取值列：{_src({'asset': x.get('asset'), 'column': x.get('column')})}"
-              + (f"（代码列 `{x.get('code_column')}`）" if x.get("code_column") else ""),
-              f"- 流转：{_cell(x.get('flow') or '未写')}｜取值：{'、'.join(map(str, x.get('values') or []))}",
-              f"- 说明：{_cell(x.get('note') or '—')}｜确认程度：{_c(x, cmap)}｜依据：{_ev(x) or '—'}", ""]
-    cls = _items(model, "object.classifications")
-    if cls:
-        L += ["### 分类", "| 分类 | 依据列 | 取值与数量 |", "|---|---|---|"]
-        for x in cls:
-            by = _obj(x.get("by"))
-            vals = "、".join(str(v.get("value")) + (f" {v.get('count')}" if isinstance(v, dict) and v.get("count") is not None else "")
-                            for v in (x.get("values") or []) if isinstance(v, dict))
-            L.append(f"| {_cell(x.get('name', ''))} | {_cell(_src(by))} | {_cell(vals)} |")
-        L.append("")
+    L += ["## 全网", "", "| 对象 | 主表 · 键 | 成员表 | 被谁指着 | 指向谁 | 状态 |", "|---|---|---|---|---|---|"]
+    node_by = {n["asset"]: n for n in full["nodes"]}
 
-    L += ["## 属性"]
-    pgroups = _property_groups(model)
-    for gname, its in pgroups:
-        L += [f"### {_cell(gname)}"] + _prop_table(its) + [""]
-    if not pgroups:
-        L += ["- 无", ""]
+    def outs_of(o) -> list:
+        """这个对象的成员表还指向哪些别的对象。"""
+        return sorted({p["object"] for m in _items(o, "members") for p in node_by.get(str(m.get("asset") or ""), {}).get("pointers_out", [])
+                       if p["object"] != o["name"]})
 
-    L += ["## 组成部分"]
-    for p in _items(model, "parts"):
-        L += [f"### {p.get('name', '')}（{_cell(p.get('kind') or '')}｜{_cell(p.get('cardinality') or '')}）",
-              f"- 数据源：{p.get('source', '')}｜粒度：{_cell(p.get('grain') or '')}｜每个对象：{_cell(p.get('per_object') or '')}",
-              f"- 部分自己的键：`{_cell(', '.join(map(str, p.get('key') or [])))}`｜挂在对象上用的键："
-              f"`{_cell(', '.join(map(str, p.get('attach_key') or [])))}`",
-              f"- 确认程度：{_c(p, cmap)}｜依据：{_ev(p) or '—'}", ""]
-        L += _prop_table(_items_like(p.get("properties"))) + [""]
-        for c in _items(p, "carried_copies"):
-            L += [f"- 表里另带的副本：{c.get('asset', '')} 的 `{_cell(', '.join(map(str, c.get('columns') or [])))}`：{_cell(c.get('note'))}"]
+    for o in full["objects"]:
+        src = o.get("source")
+        outs = outs_of(o)
+        members = "、".join(str(m.get("asset") or "") for m in _items(o, "members"))
+        L.append(f"| **{_cell(o['name'])}** | {(_cell(src) + ' · `' + _cell(_obj(o.get('key')).get('column') or '') + '`') if src else '（没有主表）'} | "
+                 f"{_cell(members) or '—'} | {len(o['holders'])} 张 | {_cell('、'.join(outs)) or '—'} | "
+                 f"{'已验证' if o['status'] == 'verified' else '未接入主表' if o['status'] == 'dangling' else '草稿'} |")
+    L.append("")
+    L += ["## 表 × 指向", "", "同一列里有两张表，它们就可以直接相连（不必经过主表）；主表的格子加粗。", ""]
+    objs = full["objects"]
+    L.append("| 表 | 归属 | " + " | ".join(_cell(o["name"]) for o in objs) + " |")
+    L.append("|---|---|" + "---|" * len(objs))
+    for n in full["nodes"]:
+        cells = []
+        for o in objs:
+            k = _lc(_obj(o.get("key")).get("column"))
+            if str(o.get("source") or "") == n["asset"]:
+                cells.append(f"**`{_cell(k)}`**")
+            else:
+                ps = [p for p in n["pointers_out"] if p["object"] == o["name"]]
+                cells.append("<br>".join(f"`{_cell(p['column'])}` {_cell(p['role'])}" + ("" if p["reliable"] else "（失效）") for p in ps))
+        L.append(f"| {n['asset']} | {_cell(n['object']) or '—'} | " + " | ".join(cells) + " |")
+    L.append("")
+    for o in full["objects"]:
+        src = o.get("source")
+        L += [f"## 对象：{o['name']}", "", str(o.get("definition") or "未写"), "",
+              f"- 标识：`{_obj(o.get('key')).get('column') or '未写'}`" + (f"（{_obj(o.get('key')).get('name')}）" if _obj(o.get("key")).get("name") else "")
+              + f"｜粒度：{o.get('grain') or '未写'}｜时间口径：{o.get('time_basis') or '未写'}",
+              f"- 数量：{_n(o.get('count')) if o.get('count') is not None else '未写'}｜主表：{src or '没有主表（网里只有指向它的列）'}"
+              + (f"（说明书：{result_status(facts, src)}）" if src else ""),
+              f"- 状态：{'已验证' if o['status'] == 'verified' else '未接入主表' if o['status'] == 'dangling' else '草稿'}"
+              + (f"（{'；'.join(o['why'])}）" if o.get("why") else "") + f"｜确认程度：{_c(o, cmap)}｜依据：{_ev(o) or '—'}", ""]
+        if _items(o, "members"):
+            L += ["| 成员表 | 在对象里是什么 | 说明 |", "|---|---|---|"]
+            L += [f"| {m.get('asset', '')} | {_cell(m.get('role') or '—')} | {_cell(m.get('note'))} |" for m in _items(o, "members")]
+            L.append("")
+        L.append(f"指进来的指向（{len(o['pointers'])} 条；同一条线上的任意两张表可以直接相连）：")
         L.append("")
-    if not _items(model, "parts"):
-        L += ["- 无", ""]
-
-    L += ["## 关系"]
-    for r in _items(full, "relations"):               # 用补全后的：带着工具算的验证状态与引用的检查编号
-        m = _obj(r.get("multiplicity"))
-        v = VERIFICATION_LABELS[r.get("verification") or "static"]
-        L += [f"### {_cell(r.get('kind') or '未写类型')}｜{r.get('name') or '（未命名）'}",
-              f"{r.get('from') or ''} **{m.get('from', '')}** ── **{m.get('to', '')}** {r.get('to') or ''}", "",
-              "| 关联键 | 状态 | 说明 |", "|---|---|---|"]
-        for k in _items(r, "keys"):
-            t = _obj(k.get("to"))
-            ks = _cell(_src(k.get("from"))) + (f" → {_cell(_src(t))}" if t.get("asset") else "")
-            L.append(f"| {ks} | {'失效' if k.get('reliable') is False else '有效'} | {_cell(k.get('issue') or k.get('note') or '')} |")
-        cited = r.get("cited") or []
-        L += ["", f"- 验证：**{v}**" + (f"（{'、'.join(cited)}）" if cited else ""),
-              f"- 依据：{'；'.join(_strs(r.get('evidence'))) or '—'}"]
-        for ref, verb in ((r.get("produced_by"), "产生"), (r.get("changed_by"), "改变")):
-            if ref:
-                L.append(f"- 由动作「{ref}」{verb}")
-        if _obj(r.get("target")).get("known") is False:
-            L.append(f"- 对端没有数据源：{_cell(_obj(r.get('target')).get('note'))}")
-        L += [f"- {_cell(x)}" for x in _strs(r.get("notes"))]
+        if o["pointers"]:
+            L += ["| 表 | 列 | 角色 | 验证 | 非空值 | 能在主表找到 | 匹配率 | 备注 |", "|---|---|---|---|---|---|---|---|"]
+            L += [_pointer_row(p) for p in o["pointers"]]
+        else:
+            L.append("- 没有")
         L.append("")
-    if not _items(model, "relations"):
-        L += ["- 无", ""]
-
-    L += ["## 动作"]
+        outs = [f"{n['asset']}.{p['column']} → {p['object']}（{p['role']}）"
+                for n in full["nodes"] if o["name"] in n["member_of"] for p in n["pointers_out"] if p["object"] != o["name"]]
+        if outs:
+            L.append("成员表还指向：" + "；".join(outs))
+            L.append("")
+        idn = _items(o, "identity_in")
+        if idn:
+            L += ["| 表 | 列 | 一个对象一行 | 说明 |", "|---|---|---|---|"]
+            L += [f"| {x.get('asset', '')} | `{_cell(', '.join(map(str, x.get('columns') or [])))}` | "
+                  f"{'是' if x.get('unique') else '否'} | {_cell(x.get('how'))} |" for x in idn]
+            L.append("")
+        for x in _items(o, "state"):
+            L += [f"### 状态：{x.get('name', '')}",
+                  f"- 取值列：{_src({'asset': x.get('asset'), 'column': x.get('column')})}"
+                  + (f"（代码列 `{x.get('code_column')}`）" if x.get("code_column") else ""),
+                  f"- 流转：{_cell(x.get('flow') or '未写')}｜取值：{'、'.join(map(str, x.get('values') or []))}",
+                  f"- 说明：{_cell(x.get('note') or '—')}｜确认程度：{_c(x, cmap)}｜依据：{_ev(x) or '—'}", ""]
+        cls = _items(o, "classifications")
+        if cls:
+            L += ["### 分类", "| 分类 | 依据列 | 取值与数量 |", "|---|---|---|"]
+            for x in cls:
+                by = _obj(x.get("by"))
+                vals = "、".join(str(v.get("value")) + (f" {v.get('count')}" if isinstance(v, dict) and v.get("count") is not None else "")
+                                for v in (x.get("values") or []) if isinstance(v, dict))
+                L.append(f"| {_cell(x.get('name', ''))} | {_cell(_src(by))} | {_cell(vals)} |")
+            L.append("")
+        pgroups = _property_groups(o)
+        if pgroups:
+            L.append("### 属性")
+            for gname, its in pgroups:
+                L += [f"#### {_cell(gname)}"] + _prop_table(its) + [""]
+        acts = [a for a in _items(full, "actions") if str(a.get("acts_on") or "").strip() == o["name"]]
+        if acts:
+            L.append("### 动作")
+            for a in acts:
+                rec = "；".join(f"{_obj(x).get('asset', '')} 的 " + "、".join(f"`{c}`" for c in (_obj(x).get("columns") or []))
+                               for x in _items(a, "recorded_in"))
+                L.append(f"- **{_cell(a.get('name') or '（未命名）')}**：{_cell(a.get('effect') or '')}（依据：{_cell(a.get('basis') or '')}；记录在：{rec or '没有记录'}）")
+            L.append("")
+        if _strs(o.get("notes")):
+            L += [f"- {_cell(x)}" for x in _strs(o.get("notes"))] + [""]
+    L += ["## 动作", ""]
     for a in _items(full, "actions"):
         rec = "；".join(f"{_obj(x).get('asset', '')} 的 " + "、".join(f"`{c}`" for c in (_obj(x).get("columns") or []))
                        for x in _items(a, "recorded_in"))
-        L += [f"### {a.get('name') or '（未命名）'}（作用于 {a.get('acts_on') or ''}）",
-              f"- 效果：{_cell(a.get('effect') or '')}｜依据：{_cell(a.get('basis') or '')}",
-              f"- 记录在：{rec or '没有记录'}｜确认程度：{_c(a, cmap)}｜依据：{_ev(a) or '—'}"]
-        L += [f"- {_cell(x)}" for x in _strs(a.get("notes"))]
-        L.append("")
-    if not _items(model, "actions"):
-        L += ["- 无", ""]
-
-    L += ["## 数据映射", "| 表 | 角色 | 对象标识列 | 唯一 | 一行是什么 | 粒度键 | 时间口径 | 说明书 |", "|---|---|---|---|---|---|---|---|"]
-    L += [f"| {s['asset']} | {_cell(s['role'] or '—')}{_node_cell(s)} | `{_cell(', '.join(s['anchor']))}` | {'是' if s['anchor_unique'] else '否'} | "
-          f"{_cell(s['grain'])}｜{_cell(s['grain_columns'])}｜{_cell(s['time_basis'])} | {s['manual_status'] or '—'} |"
-          for s in full["sources"]]
+        L += [f"- **{_cell(a.get('name') or '（未命名）')}**（作用于 {_cell(a.get('acts_on') or '')}）：{_cell(a.get('effect') or '')}"
+              f"｜依据：{_cell(a.get('basis') or '')}｜记录在：{rec or '没有记录'}｜确认程度：{_c(a, cmap)}｜依据：{_ev(a) or '—'}"]
+        L += [f"  - {_cell(x)}" for x in _strs(a.get("notes"))]
+    if not _items(full, "actions"):
+        L += ["- 无"]
     L += ["", "## 一致性问题"]
     for i in _items(model, "issues"):
         affects = "、".join(map(str, i.get("affects") or []))
@@ -907,11 +1020,8 @@ def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="",
     held = sum(1 for c in checks if c["holds"] is True)
     failed = sum(1 for c in checks if c["holds"] is False)
     L += ["", "## 依据与数据检查"]
-    if key["column"]:
-        L.append(f"- 对象标识：`{key['column']}`" + ("在" if key["in_grain"] else "不在") + "主数据源的粒度键里"
-                 + ("，已随那张表的说明书验证" if key["source_status"] == "verified" else "，但主数据源的说明书还没到已验证"))
     prof = (full.get("profile") or {}).get("rows") or []
-    L.append(f"- 关联列画像：{len(prof)} 行" if prof else "- 关联列画像：还没记录")
+    L.append(f"- 指向检查：{len(prof)} 行（每个指向一行：行数 / 非空值 / 去重 / 能在主表找到）" if prof else "- 指向检查：还没记录")
     L.append(f"- 检查 {len(checks)} 笔" + (f"：成立 {held}｜不成立 {failed}｜其余只留证或判不了" if checks else ""))
     for c in checks:
         verdict = {True: "成立", False: "不成立", None: "只留证，不判" if not c["claim"] else "判不了"}[c["holds"]]
@@ -921,6 +1031,11 @@ def render_model(model: dict, facts: dict, evidence: dict = None, object_dir="",
         L.append("- 尚未记录任何数据检查：以上内容全部只有静态证据")
     L += ["", "## 说明"] + ([f"- {_cell(x)}" for x in _strs(model.get("notes"))] or ["- 无"]) + [""]
     return "\n".join(L)
+
+
+def result_status(facts: dict, asset: str) -> str:
+    a = next((x for x in facts["assets"] if x["name"] == asset), None)
+    return (a or {}).get("status") or "—"
 
 
 # ═══════════════════════════════════════════════════════════════

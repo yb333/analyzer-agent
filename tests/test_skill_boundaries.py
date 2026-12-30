@@ -68,7 +68,7 @@ SEMANTIC_SKILLS = {
         "doc": ["--object-dir", "--assets", "dws-asset-ontology", "/analyze", "三步走", "下一步", "dbkit",
                 "--stage schema", "model_skeleton.json", "--stage check", "--stage render", "--stage log-profile",
                 "--stage log", "--claim", "log-profile", "--tables", "object_model.md", "不解析 SQL",
-                "用名字互相引用，不设编号", "不存路径", "每张表都有角色", "查没查数据要如实", "只提醒",
+                "用名字互相引用，不设编号", "不存路径", "每张表都有归属", "查没查数据要如实", "只提醒", "--stage put", "--object",
                 "model.json 长什么样", "汇报"],
         "doc_gone": ["pack.json", "--pack", "族候选", "证据包", "R01", "A01"],
     },

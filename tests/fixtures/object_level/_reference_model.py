@@ -1,44 +1,30 @@
-"""对象级的参考模型（我充当模型写的）与它做的跨表检查。
+"""对象级的参考模型（我充当模型写的）：一张网 + 我做的跨表检查。
 
-资产说明书是资产级技能的产出（见 _reference_manuals）；到了对象级，模型（这里是我）读各表的说明书与跨表事实，
-判断：哪些表是「机会点」这个对象的主数据源 / 组成部分 / 关联对象，表和表用哪两列连、基数是多少，对象身上有哪些动作；
-再用数据验证：关联列画像 + 自己写的检查（MODEL_CHECKS；SQL 在 sqlite 假库上真跑，主张由工具算真假）。
+资产说明书是资产级技能的产出（见 _reference_manuals）；到了对象级，模型（这里是我）读各表的说明书与按"指向"分页的事实，
+判断：哪些表描述同一个对象（圈）、哪张表的哪一列装的是哪个对象的标识（指向，底料）、角色名叫什么、对象身上有哪些动作；
+再用数据验证：指向检查（工具按我写的指向起草，每组指向一行）+ 自己写的检查（MODEL_CHECKS；SQL 在 sqlite 假库上真跑，
+主张由工具算真假）。边只到主表、同一个对象的两组键可以直接 join、没有主表的对象悬空——都是工具从指向推出来的。
 
-    MODEL_CHECKS                      模型做的检查（按这个顺序记账，编号 O001…）
+    MODEL_CHECKS                      模型做的检查（按这个顺序记账，编号接着指向检查往后排）
     reference_model(facts, evidence)  模型本身：不给 evidence 是静态版（只凭说明书里的事实），给了是数据验证版
                                       ——静态版里"每个机会点至少有一个方案"是我的想当然，数据把它否了
+    reference_blocks(model)           把模型拆成一块一块（put 的单位），走 CLI 流程用
 
 以后做对象级技能，这份参考模型就是测试的底子；样例 docs/samples/object_level 由它生成。
 """
 
 INFO, PLAN, FCST, APPL, CUST = "DWB_OPP_INFO_D", "DWB_OPP_PLAN_D", "DWB_OPP_FCST_M", "DWB_OPP_APPROVAL_D", "DIM_CUSTOMER"
+THRESHOLD_CLAIM = "all(match_rate >= 0.99)"      # 机会点的指向检查：预测表有 3 行挂不到机会点，我按"基本能匹配、有少数例外"记
 
 # ── 我（模型）做的跨表检查：SQL 我写，主张我写，真假由工具算 ──
 RI, CD, RC = "引用完整性", "基数", "冗余一致性"
 D = "2026-12-18"
 MODEL_CHECKS = [
-    {"kind": RI, "assets": [INFO, CUST], "claim": "orphan_cnt = 0",
-     "purpose": "机会点.客户号 → 客户.客户号：孤立记录数",
-     "sql": f"SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_info_d o LEFT JOIN dws.dim_customer c ON o.cust_id = c.cust_id "
-            f"WHERE o.data_date = '{D}' AND c.cust_id IS NULL"},
-    {"kind": RI, "assets": [PLAN, INFO], "claim": "orphan_cnt = 0",
-     "purpose": "方案.机会点编号 → 机会点.机会点编号：孤立记录数",
-     "sql": f"SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_plan_d p LEFT JOIN dws.dwb_opp_info_d o "
-            f"ON p.opp_id = o.opp_id AND o.data_date = p.data_date WHERE p.data_date = '{D}' AND o.opp_id IS NULL"},
-    {"kind": RI, "assets": [FCST, INFO], "claim": "orphan_cnt = 0",
-     "purpose": "预测.机会点编号 → 机会点.机会点编号：孤立记录数",
-     "sql": f"SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_fcst_m f LEFT JOIN dws.dwb_opp_info_d o "
-            f"ON f.opp_id = o.opp_id AND o.data_date = f.data_date WHERE f.data_date = '{D}' AND o.opp_id IS NULL"},
     {"kind": RI, "assets": [FCST, INFO], "claim": "orphan_rate < 0.01",
      "purpose": "预测能关联到机会点的比例：孤立记录占比（想表达「基本能关联、有少数例外」就写带范围的主张）",
      "sql": f"SELECT ROUND(SUM(CASE WHEN o.opp_id IS NULL THEN 1 ELSE 0 END) * 1.0 / COUNT(*), 4) AS orphan_rate "
             f"FROM dws.dwb_opp_fcst_m f LEFT JOIN dws.dwb_opp_info_d o ON f.opp_id = o.opp_id AND o.data_date = f.data_date "
             f"WHERE f.data_date = '{D}'"},
-    {"kind": RI, "assets": [APPL, INFO], "claim": "orphan_cnt = 0",
-     "purpose": "审批单.回写的机会点编号 → 机会点.机会点编号：孤立记录数（不含空值）",
-     "sql": f"SELECT COUNT(*) AS orphan_cnt FROM dws.dwb_opp_approval_d a LEFT JOIN dws.dwb_opp_info_d o "
-            f"ON a.opp_id = o.opp_id AND o.data_date = a.data_date "
-            f"WHERE a.data_date = '{D}' AND a.opp_id IS NOT NULL AND o.opp_id IS NULL"},
     {"kind": RI, "assets": [INFO, APPL], "claim": "orphan_cnt = 0",
      "purpose": "机会点.来源审批单号 → 审批单.审批单号：孤立记录数（不含空值），并统计来源审批单号为空的机会点",
      "sql": f"SELECT SUM(CASE WHEN o.apply_no IS NOT NULL AND a.apply_no IS NULL THEN 1 ELSE 0 END) AS orphan_cnt, "
@@ -88,9 +74,11 @@ def _rel(facts, asset):
 
 
 def reference_model(facts: dict, evidence: dict = None) -> dict:
-    """我（模型）写的对象语义模型。静态版只凭各表说明书里的事实；数据验证版带检查编号与数字。"""
+    """我（模型）写的对象语义模型（网）。静态版只凭各表说明书里的事实；数据验证版带检查编号、匹配率与数字。"""
     A = {a["name"]: a for a in facts["assets"]}
     ck = {c["id"]: c for c in (evidence or {}).get("checks") or []}
+    rows = {(r.get("object"), r.get("asset"), r.get("column")): r for r in ((evidence or {}).get("profile") or {}).get("rows") or []}
+    by_purpose = {c["purpose"]: i for i, c in ck.items()}            # 检查编号按目的找，不写死（指向检查排在前面）
 
     def row(cid):
         c = ck.get(cid)
@@ -104,21 +92,30 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
         v = row(cid).get(col)
         if v is None:
             return None
-        f = float(v)                                   # 结果可能来自库（数字）也可能来自模型记下的文本（字符串）
+        f = float(v)
         return int(f) if f.is_integer() else f
 
+    def cid(prefix):
+        return next((i for purpose, i in by_purpose.items() if purpose.startswith(prefix)), "")
+
     data = evidence is not None
-    conf = "data" if data else "static"
-    n_opp = n_from = n_direct = n_split = n_stale = n_transferred = n_orphan = plans_per = fcst_per = n_no_plan = n_no_fcst = None
+    C_RATE, C_BLANK, C_MULTI, C_DIFF, C_AVG, C_NOPLAN, C_NOFCST = (cid(x) for x in (
+        "预测能关联到机会点", "机会点.来源审批单号", "转化为多个机会点", "方案.客户号", "每个机会点平均", "每个机会点都有方案吗", "每个机会点都有预测吗"))
+    n_opp = A[INFO].get("rows")
+    n_direct = n_split = n_stale = n_transferred = n_orphan = plans_per = fcst_per = n_no_plan = n_no_fcst = None
+    fcst_rate = None
+    stmt = {}
     if data:
-        prof = {(r["asset"], r["column"]): r for r in (evidence.get("profile") or {}).get("rows") or []}
-        n_opp = prof.get((INFO, "opp_id"), {}).get("row_cnt")
-        n_direct = num("O006", "blank_cnt")
-        n_from = n_opp - n_direct if n_opp is not None and n_direct is not None else None
-        n_split, n_stale, n_transferred = num("O007", "multi_cnt"), num("O008", "diff_cnt"), num("O008", "transferred_cnt")
-        n_orphan = num("O003", "orphan_cnt")
-        plans_per, fcst_per = num("O009", "plans_per_opp"), num("O009", "fcst_rows_per_opp")
-        n_no_plan, n_no_fcst = num("O010", "no_plan_cnt"), num("O011", "no_fcst_cnt")
+        n_direct = num(C_BLANK, "blank_cnt")
+        n_split, n_stale, n_transferred = num(C_MULTI, "multi_cnt"), num(C_DIFF, "diff_cnt"), num(C_DIFF, "transferred_cnt")
+        plans_per, fcst_per = num(C_AVG, "plans_per_opp"), num(C_AVG, "fcst_rows_per_opp")
+        n_no_plan, n_no_fcst = num(C_NOPLAN, "no_plan_cnt"), num(C_NOFCST, "no_fcst_cnt")
+        r = rows.get(("机会点", FCST, "opp_id")) or {}
+        n_orphan = r.get("orphan_cnt")
+        fcst_rate = f"{float(r['match_rate']) * 100:.1f}%" if r.get("match_rate") is not None else None
+        for c in ck.values():                      # 指向检查的编号：按语句找
+            if c.get("sid") and c["kind"] == "指向检查":
+                stmt[c["sid"]] = c["id"]
 
     def col(asset, column):
         return {"asset": asset, "column": column}
@@ -129,9 +126,6 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
     def ev_etl(asset):
         return f"{asset} 的加工逻辑：{_rel(facts, asset)}"
 
-    def ev_lineage(a, b, note):
-        return f"两列物理来源不同（{a[0]}.{a[1]} ← {_origin(facts, *a)}；{b[0]}.{b[1]} ← {_origin(facts, *b)}）：{note}"
-
     def ev_data(cid, text):
         return f"{cid} {text}" if data else None
 
@@ -139,117 +133,140 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
         return [x for x in items if x]
 
     has = lambda name: name in ck  # noqa: E731
+
     def ok(cid):
         return "" if cid not in ck else ("成立" if ck[cid]["holds"] else "不成立")
 
-    properties = [
-        {"name": "基本信息", "items": [
-            {"name": "机会点名称", "source": src(INFO, "基本信息", "opp_name"),
-             "copies": [{"asset": PLAN, "family": _fam(facts, PLAN, "引用副本"), "note": "与主数据源血缘同源"}],
-             "evidence": ev_list(f"两表 {PLAN}.opp_name 与 {INFO}.opp_name 物理来源相同（{_origin(facts, INFO, 'opp_name')}）"),
-             "confirmation": "static"},
-            {"name": "产品代码", "source": src(INFO, "基本信息", "prod_code"), "copies": [], "evidence": [], "confirmation": "static"},
-            {"name": "预计成交日期", "source": src(INFO, "基本信息", "expect_date"), "copies": [], "evidence": [], "confirmation": "static"}]},
-        {"name": "金额", "items": [
-            {"name": "机会点金额", "source": src(INFO, "机会点金额", "opp_amt"),
-             "measure": "可跨机会点求和；同一机会点跨数据日期不可累加（各日期均为全量快照）", "copies": [],
-             "evidence": [f"{INFO} 的资产说明书：度量「机会点金额」"], "confirmation": "static"}]},
-        {"name": "阶段与结果", "items": [
-            {"name": "阶段", "source": src(INFO, "阶段与状态", "stage_name"), "copies": [], "evidence": [], "confirmation": "static"},
-            {"name": "结果", "source": src(INFO, "阶段与状态", "status_name"), "copies": [], "evidence": [], "confirmation": "static"}]},
-    ]
-    parts = [
-        {"name": "方案", "kind": "明细", "source": PLAN, "grain": "每个方案一行",
-         "key": ["plan_id"], "attach_key": ["opp_id"], "cardinality": "1:N",
-         "per_object": f"平均 {plans_per} 个" if plans_per is not None else "",
+    def member(asset, role, note=""):
+        return {"asset": asset, "role": role, "note": note}
+
+    def pointer(asset, column, role, evidence, notes=(), reliable=True, issue=""):
+        return {"asset": asset, "column": column, "role": role, "reliable": reliable, "issue": issue,
+                "evidence": evidence, "notes": list(notes)}
+
+    def pointer_ev(sid_key, asset, column, extra=()):
+        """指向的依据：证据 + 数据验证版里那一条指向检查的结论。"""
+        r = rows.get((sid_key, asset, column)) or {}
+        base = list(extra)
+        if data and r:
+            verdict = "全部匹配" if r.get("identity") is True else ("阈值内" if r.get("holds") is True else "没对上")
+            base.append(f"指向检查 {stmt.get(r.get('sid'), '')}：{verdict}（非空 {r.get('notnull_cnt')}、在主表找到 {r.get('matched_cnt')}、"
+                        f"匹配率 {float(r['match_rate']) * 100:.1f}%）" if r.get("match_rate") is not None else "")
+        return [x for x in base if x]
+
+    objects = [
+        {"name": "机会点", "source": INFO, "key": {"name": "机会点编号", "column": "opp_id"}, "grain": "每个机会点一行",
+         "definition": "一个可能成交的销售机会：归属于一个客户、针对一个产品、具有金额与所处阶段；由审批单转化或直接创建，并关联方案与预测。",
+         "members": [member(INFO, "主表", "对象的主数据源：一行一个机会点"),
+                     member(PLAN, "方案明细", f"每个机会点{'平均 ' + str(plans_per) + ' 个' if plans_per is not None else ''}方案；不是每个机会点都有"
+                              + (f"（{n_no_plan} 个没有）" if n_no_plan else "")),
+                     member(FCST, "预测（按月）", f"每个机会点每月一行；有预测的机会点平均 {fcst_per} 行" if fcst_per is not None else "每个机会点每月一行")],
+         "pointers": [
+             pointer(PLAN, "opp_id", "所属机会点", pointer_ev("机会点", PLAN, "opp_id", [ev_etl(PLAN), "同名"]),
+                     notes=[]),
+             pointer(FCST, "opp_id", "所属机会点", pointer_ev("机会点", FCST, "opp_id",
+                     ["两列物理来源不同（预测 ← ods.ods_opp_fcst.opp_id；机会点 ← ods.ods_opp_info.opp_id）：加工里没关联过，只凭同名，靠数据验证"]),
+                     notes=[f"{n_orphan} 行挂不到机会点（疑为已删除机会点的遗留预测），匹配率 {fcst_rate}：基本能匹配，按阈值记"] if n_orphan else []),
+             pointer(APPL, "opp_id", "转化后的机会点", pointer_ev("机会点", APPL, "opp_id", ["同名；审批通过后由审批表回写"]),
+                     notes=[f"回写仅记首个：{n_split} 张审批单各拆成 2 个机会点，其余会遗漏" if n_split else "审批表回写仅记录首个机会点"])],
+         "state": [
+             {"name": "阶段", "asset": INFO, "column": "stage_name", "code_column": "stage_code",
+              "values": ["初步接触", "需求确认", "方案报价", "商务谈判"],
+              "flow": "初步接触 → 需求确认 → 方案报价 → 商务谈判", "note": "单向顺序推进（代码 10 → 40）",
+              "evidence": [f"{INFO} 的说明书：枚举「阶段名称」"], "confirmation": "static"},
+             {"name": "结果", "asset": INFO, "column": "status_name", "values": ["进行中", "已赢", "已输"],
+              "flow": "进行中 → 已赢 | 已输", "note": "终态二选一",
+              "evidence": [f"{INFO} 的说明书：枚举「状态」"], "confirmation": "static"}],
+         "classifications": [
+             {"name": "创建方式", "by": col(INFO, "apply_no"),
+              "values": ([{"value": "审批转化", "count": n_opp - n_direct if n_opp is not None and n_direct is not None else None},
+                          {"value": "直接创建", "count": n_direct}] if n_direct is not None else [{"value": "审批转化"}, {"value": "直接创建"}]),
+              "evidence": ev_list(f"{INFO} 的说明书：apply_no 为空表示不是审批转来的", ev_data(C_BLANK, f"apply_no 为空（直接创建）{n_direct} 个")),
+              "confirmation": "data" if has(C_BLANK) else "static"}],
+         "time_basis": "日快照（data_date）：每日保留全部机会点的当前状态", "count": n_opp,
+         "evidence": ev_list(f"{INFO} 的资产说明书：主体为「机会点」，粒度键 opp_id + data_date（已验证）",
+                             "审批通过后转化为机会点（审批表回写 opp_id，机会点记录 apply_no）",
+                             "方案、预测、审批单都以 opp_id 指向机会点"),
+         "confirmation": "static",            # 对象标识是否唯一沿用主数据源说明书的粒度键检查，这里没有自己的检查
          "properties": [
-             {"name": "方案名称", "source": src(PLAN, "方案内容", "plan_name"), "evidence": [], "confirmation": "static"},
-             {"name": "方案版本", "source": src(PLAN, "方案内容", "plan_ver"), "evidence": [], "confirmation": "static"},
-             {"name": "生效日期", "source": src(PLAN, "方案内容", "eff_date"), "evidence": [], "confirmation": "static"},
-             {"name": "方案金额", "source": src(PLAN, "方案金额", "plan_amt"), "measure": "可跨方案求和；同一方案跨数据日期不可累加",
-              "evidence": [f"{PLAN} 的资产说明书：度量「方案金额」"], "confirmation": "static"},
-             {"name": "方案状态", "source": src(PLAN, "方案状态", "plan_status_name"),
-              "values": ["草稿", "已提交", "已确认"], "evidence": [f"{PLAN} 的资产说明书：枚举「方案状态」"], "confirmation": "static"}],
-         "carried_copies": [{"asset": PLAN, "columns": ["opp_name", "cust_id"],
-                             "note": "方案表另含机会点名称与客户号两份冗余列；其中客户号为失效副本，见关系「属于客户」"}],
-         "evidence": ev_list(f"{PLAN} 的说明书：主体「机会点方案」，粒度键 plan_id + data_date"),
-         "confirmation": "static"},
-        {"name": "预测", "kind": "度量", "source": FCST, "grain": "每个机会点每月一行",
-         "key": ["opp_id", "fcst_month"], "attach_key": ["opp_id"], "cardinality": "1:N",
-         "per_object": f"每个机会点 {fcst_per} 行" if fcst_per is not None else "",
-         "properties": [
-             {"name": "预测金额", "source": src(FCST, "预测度量", "fcst_amt"), "measure": "可跨机会点、跨月份求和；同一机会点同一月份跨数据日期不可累加",
-              "evidence": [f"{FCST} 的资产说明书：度量「预测金额」"], "confirmation": "static"},
-             {"name": "预测数量", "source": src(FCST, "预测度量", "fcst_qty"), "measure": "可跨机会点、跨月份求和",
-              "evidence": [f"{FCST} 的资产说明书：度量「预测数量」"], "confirmation": "static"},
-             {"name": "预测版本", "source": src(FCST, "预测版本", "fcst_version"), "evidence": [], "confirmation": "static"},
-             {"name": "预测日期", "source": src(FCST, "预测版本", "fcst_date"), "evidence": [], "confirmation": "static"}],
-         "carried_copies": [],
-         "evidence": ev_list(f"{FCST} 的说明书：主体「机会点预测」，粒度键 opp_id + fcst_month + data_date"),
-         "confirmation": "static"},
-    ]
-    relations = [
-        {"kind": "组合", "name": "包含方案", "from": "机会点", "to": "方案",
-         "multiplicity": {"from": "1", "to": "0..N" if has("O010") and ck["O010"]["holds"] is False else "1..N"},
-         "keys": [{"from": col(INFO, "opp_id"), "to": col(PLAN, "opp_id"), "reliable": True}],
-         "evidence": ev_list(ev_etl(PLAN), ev_data("O002", f"每个方案都能关联到机会点（{res('O002')}），{ok('O002') if has('O002') else ''}"),
-                             ev_data("O009", f"平均每个机会点 {plans_per} 个方案"),
-                             ev_data("O010", f"每个机会点都有方案：{ok('O010')}，{n_no_plan} 个机会点没有方案")),
-         "confirmation": "data" if has("O002") else "static",
-         "notes": [f"并非每个机会点都有方案：{n_no_plan} 个没有"] if n_no_plan else []},
-        {"kind": "组合", "name": "包含预测", "from": "机会点", "to": "预测",
-         "multiplicity": {"from": "0..1" if n_orphan else "1", "to": "0..N" if has("O011") and ck["O011"]["holds"] is False else "1..N"},
-         "keys": [{"from": col(INFO, "opp_id"), "to": col(FCST, "opp_id"), "reliable": True}],
-         "evidence": ev_list(ev_lineage((FCST, "opp_id"), (INFO, "opp_id"), "ETL 加工中无关联，仅凭同名不足以认定"),
-                             ev_data("O004", f"孤立记录占比 {row('O004').get('orphan_rate')}，{ok('O004')}"),
-                             ev_data("O003", f"每条预测都能关联到机会点：{ok('O003')}，{n_orphan} 条孤立记录"),
-                             ev_data("O009", f"有预测的机会点平均 {fcst_per} 行"),
-                             ev_data("O011", f"每个机会点都有预测：{ok('O011')}，{n_no_fcst} 个机会点没有预测")),
-         "confirmation": "data" if has("O003") else "static", "warn": f"{n_orphan} 条孤立记录" if n_orphan else "",
-         "notes": [f"预测表存在 {n_orphan} 行无法关联到机会点的记录（疑为已删除机会点的遗留预测）"] if n_orphan else []},
-        {"kind": "来源", "name": "来源于审批单", "from": "机会点", "to": "审批单",
-         "multiplicity": {"from": "0..N", "to": "0..1"}, "produced_by": "审批通过并转化",
-         "keys": [{"from": col(INFO, "apply_no"), "to": col(APPL, "apply_no"), "reliable": True},
-                  {"from": col(INFO, "opp_id"), "to": col(APPL, "opp_id"), "reliable": False, "issue": "回写仅记首个", "issue_on": "to",
-                   "note": f"审批表回写仅记录首个机会点：{n_split} 张审批单各拆分为 2 个，其余会遗漏" if n_split else "审批表回写仅记录首个机会点"}],
-         "evidence": ev_list(ev_lineage((INFO, "apply_no"), (APPL, "apply_no"), "审批通过后由审批表回写，机会点记录来源单号"),
-                             ev_data("O005", f"回写编号均可关联（{res('O005')}），{ok('O005')}"),
-                             ev_data("O006", f"来源单号均可关联（orphan_cnt={row('O006').get('orphan_cnt')}），{ok('O006')}；apply_no 为空 {n_direct} 个"),
-                             ev_data("O007", f"拆分为多个机会点的审批单 {n_split} 张")),
-         "confirmation": "data" if has("O005") else "static",
-         "notes": [f"审批转化 {n_from} 个，直接创建 {n_direct} 个"] if n_from is not None else []},
-        {"kind": "关联", "name": "属于客户", "from": "机会点", "to": "客户",
-         "multiplicity": {"from": "0..N", "to": "1"}, "changed_by": "客户转派" if has("O008") else "",
-         "keys": [{"from": col(INFO, "cust_id"), "to": col(CUST, "cust_id"), "reliable": True}]
-                 + ([{"from": col(PLAN, "cust_id"), "to": col(CUST, "cust_id"), "reliable": False, "issue": "副本已过期", "issue_on": "from",
-                      "note": f"方案表的客户号为创建方案时的冗余列：{n_stale} 行与机会点当前客户不一致"}]
-                    if has("O008") else []),
-         "evidence": ev_list(ev_etl(INFO), ev_lineage((PLAN, "cust_id"), (INFO, "cust_id"), "方案表的客户号为创建方案时的冗余列"),
-                             ev_data("O001", f"孤立机会点 {res('O001')}，{ok('O001')}"),
-                             ev_data("O008", f"冗余列与当前值不一致 {n_stale} 行，{ok('O008')}")),
-         "confirmation": "data" if has("O001") else "static",
-         "notes": [f"{n_transferred} 个机会点发生过客户转派；其在方案表中的冗余客户号仍为转派前的值"] if n_transferred else []},
-        {"kind": "关联", "name": "针对产品", "from": "机会点", "to": "产品", "multiplicity": {"from": "0..N", "to": "1"},
-         "keys": [{"from": col(INFO, "prod_code")}],
-         "target": {"known": False, "note": "本次输入未包含产品对象的数据源，仅有产品代码"},
-         "evidence": [f"{INFO}.prod_code 全链路直取自 {_origin(facts, INFO, 'prod_code')}"], "confirmation": "static", "notes": []},
-        {"kind": "关联", "name": "由客户经理负责", "from": "机会点", "to": "客户经理", "multiplicity": {"from": "0..N", "to": "1"},
-         "keys": [{"from": col(INFO, "manager_id")}],
-         "target": {"known": False, "note": "本次输入未包含客户经理对象的数据源，仅有编号"},
-         "evidence": [f"{INFO}.manager_id 全链路直取自 {_origin(facts, INFO, 'manager_id')}"], "confirmation": "static", "notes": []},
+             {"name": "基本信息", "items": [
+                 {"name": "机会点名称", "source": src(INFO, "基本信息", "opp_name"),
+                  "copies": [{"asset": PLAN, "family": _fam(facts, PLAN, "引用副本"), "note": "与主数据源血缘同源"}],
+                  "evidence": [f"两表 {PLAN}.opp_name 与 {INFO}.opp_name 物理来源相同（{_origin(facts, INFO, 'opp_name')}）"],
+                  "confirmation": "static"},
+                 {"name": "产品代码", "source": src(INFO, "基本信息", "prod_code"), "copies": [], "evidence": [], "confirmation": "static"},
+                 {"name": "预计成交日期", "source": src(INFO, "基本信息", "expect_date"), "copies": [], "evidence": [], "confirmation": "static"}]},
+             {"name": "金额", "items": [
+                 {"name": "机会点金额", "source": src(INFO, "机会点金额", "opp_amt"),
+                  "measure": "可跨机会点求和；同一机会点跨数据日期不可累加（各日期均为全量快照）", "copies": [],
+                  "evidence": [f"{INFO} 的资产说明书：度量「机会点金额」"], "confirmation": "static"}]},
+             {"name": "阶段与结果", "items": [
+                 {"name": "阶段", "source": src(INFO, "阶段与状态", "stage_name"), "copies": [], "evidence": [], "confirmation": "static"},
+                 {"name": "结果", "source": src(INFO, "阶段与状态", "status_name"), "copies": [], "evidence": [], "confirmation": "static"}]},
+             {"name": "方案的属性", "items": [
+                 {"name": "方案名称", "source": src(PLAN, "方案内容", "plan_name"), "evidence": [], "confirmation": "static"},
+                 {"name": "方案金额", "source": src(PLAN, "方案金额", "plan_amt"),
+                  "measure": "可跨方案求和；同一方案跨数据日期不可累加", "evidence": [f"{PLAN} 的资产说明书：度量「方案金额」"], "confirmation": "static"},
+                 {"name": "方案状态", "source": src(PLAN, "方案状态", "plan_status_name"), "values": ["草稿", "已提交", "已确认"],
+                  "evidence": [f"{PLAN} 的资产说明书：枚举「方案状态」"], "confirmation": "static"}]},
+             {"name": "预测的属性", "items": [
+                 {"name": "预测金额", "source": src(FCST, "预测度量", "fcst_amt"),
+                  "measure": "可跨机会点、跨月份求和；同一机会点同一月份跨数据日期不可累加",
+                  "evidence": [f"{FCST} 的资产说明书：度量「预测金额」"], "confirmation": "static"}]}],
+         "notes": []},
+        {"name": "客户", "source": CUST, "key": {"name": "客户ID", "column": "cust_id"}, "grain": "每个客户一行",
+         "definition": "银行的一个客户（个人或企业）：有机会点、方案、审批单都指向它；当前态，不留历史。",
+         "members": [member(CUST, "主表")],
+         "pointers": [
+             pointer(INFO, "cust_id", "所属客户", pointer_ev("客户", INFO, "cust_id", [ev_etl(INFO), "同名"])),
+             pointer(PLAN, "cust_id", "建方案时的客户", pointer_ev("客户", PLAN, "cust_id",
+                     [f"两列物理来源不同（方案 ← {_origin(facts, PLAN, 'cust_id')}；机会点 ← {_origin(facts, INFO, 'cust_id')}）：建方案时的副本"])),
+             pointer(APPL, "cust_id", "申请客户", pointer_ev("客户", APPL, "cust_id", ["同名"]))],
+         "time_basis": "当前态（MERGE 按客户号合并，不留历史）", "count": A[CUST].get("rows"),
+         "evidence": [f"{CUST} 的资产说明书：主体为「客户」，粒度键 cust_id（已验证）", "被机会点、方案、审批单三张表指着"],
+         "confirmation": "static", "properties": [], "notes": []},
+        {"name": "审批单", "source": APPL, "key": {"name": "审批单号", "column": "apply_no"}, "grain": "每张审批单一行",
+         "definition": "一次业务申请的审批记录：通过后转化为机会点（审批表回写首个机会点编号）。",
+         "members": [member(APPL, "主表")],
+         "pointers": [pointer(INFO, "apply_no", "来源审批单", pointer_ev("审批单", INFO, "apply_no",
+                      [f"两列物理来源不同（机会点 ← {_origin(facts, INFO, 'apply_no')}；审批单 ← {_origin(facts, APPL, 'apply_no')}）：审批通过后回写"]),
+                      notes=[f"为空 = 机会点是直接创建的（{n_direct} 个）" if n_direct is not None else "为空 = 机会点是直接创建的"])],
+         "time_basis": "日快照（data_date）", "count": A[APPL].get("rows"),
+         "evidence": ev_list(f"{APPL} 的资产说明书：主体为「机会点审批单」，粒度键 apply_no + data_date（已验证）",
+                             ev_data(C_MULTI, f"拆分为多个机会点的审批单 {n_split} 张")),
+         "confirmation": "static", "properties": [], "notes": []},
+        {"name": "产品", "source": None, "key": {"name": "产品代码", "column": "prod_code"},
+         "definition": "业务产品：机会点针对它、审批单申请它；本次输入没有它的主表，只有代码列。",
+         "members": [],
+         "pointers": [pointer(INFO, "prod_code", "针对的产品", [f"{INFO}.prod_code 全链路直取自 {_origin(facts, INFO, 'prod_code')}"]),
+                      pointer(APPL, "prod_code", "申请的产品", [f"{APPL}.prod_code 全链路直取自 {_origin(facts, APPL, 'prod_code')}"])],
+         "time_basis": "", "evidence": ["本次输入没有以产品代码为键的表"], "confirmation": "static", "properties": [],
+         "notes": ["网里没有它的主表：不画边；机会点与审批单都装了产品代码，两组键可以直接 join"]},
+        {"name": "客户经理", "source": None, "key": {"name": "客户经理编号", "column": "manager_id"},
+         "definition": "负责机会点或客户的员工；本次输入没有员工表，只有编号列。",
+         "members": [],
+         "pointers": [pointer(INFO, "manager_id", "机会点的客户经理", [f"{INFO}.manager_id 全链路直取自 {_origin(facts, INFO, 'manager_id')}"]),
+                      pointer(CUST, "manager_id", "客户的客户经理", [f"{CUST}.manager_id 全链路直取自 {_origin(facts, CUST, 'manager_id')}"])],
+         "time_basis": "", "evidence": ["本次输入没有员工表"], "confirmation": "static", "properties": [],
+         "notes": ["两个角色是同一种编号：机会点的客户经理 = 客户的客户经理，可以直接 join"]},
+        {"name": "区域", "source": None, "key": {"name": "区域编码", "column": "region_id"},
+         "definition": "客户所属的区域；本次输入没有区域表，只有编码列。",
+         "members": [],
+         "pointers": [pointer(CUST, "region_id", "所属区域", [f"{CUST}.region_id 全链路直取自 {_origin(facts, CUST, 'region_id')}"])],
+         "time_basis": "", "evidence": ["本次输入没有区域表"], "confirmation": "static", "properties": [], "notes": []},
     ]
     actions = [
-        {"name": "审批通过并转化", "acts_on": "机会点", "effect": "创建对象，并建立关系「来源于审批单」",
+        {"name": "审批通过并转化", "acts_on": "机会点", "effect": "创建对象，并把机会点指向来源审批单",
          "recorded_in": [{"asset": APPL, "columns": ["approve_status_name", "approve_date", "opp_id"]},
                          {"asset": INFO, "columns": ["apply_no"]}],
-         "basis": "事件记录", "confirmation": "data" if has("O005") else "static",
+         "basis": "事件记录", "confirmation": "data" if has(C_MULTI) else "static",
          "evidence": ev_list(f"{APPL} 的说明书：族「审批结果」记了审批状态与审批日期；「回写的机会点编号」只在通过后回写",
-                             ev_data("O007", f"拆分为多个机会点的审批单 {n_split} 张")),
+                             ev_data(C_MULTI, f"拆分为多个机会点的审批单 {n_split} 张")),
          "notes": [f"一张审批单可拆分为多个机会点（{n_split} 张各 2 个）；审批表仅回写首个"] if n_split else []},
         {"name": "直接创建", "acts_on": "机会点", "effect": "创建对象；无来源审批单",
          "recorded_in": [{"asset": INFO, "columns": ["apply_no"]}], "basis": "状态快照",
-         "confirmation": "data" if has("O006") else "static",
-         "evidence": ev_list(f"{INFO} 的说明书：apply_no 为空表示这个机会点不是审批转来的", ev_data("O006", f"apply_no 为空 {n_direct} 个")),
+         "confirmation": "data" if has(C_BLANK) else "static",
+         "evidence": ev_list(f"{INFO} 的说明书：apply_no 为空表示这个机会点不是审批转来的", ev_data(C_BLANK, f"apply_no 为空 {n_direct} 个")),
          "notes": [f"无独立记录列；以 apply_no 为空识别，共 {n_direct} 个"] if n_direct is not None else []},
         {"name": "阶段推进", "acts_on": "机会点", "effect": "变更属性「阶段」",
          "recorded_in": [{"asset": INFO, "columns": ["stage_code", "stage_name"]}], "basis": "状态快照",
@@ -257,79 +274,44 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
         {"name": "赢单 / 输单", "acts_on": "机会点", "effect": "变更属性「结果」",
          "recorded_in": [{"asset": INFO, "columns": ["status_name"]}], "basis": "状态快照",
          "evidence": [f"{INFO} 的说明书：枚举「状态」"], "confirmation": "static", "notes": []},
-        {"name": "方案创建 / 提交 / 确认", "acts_on": "方案", "effect": "变更属性「方案状态」",
+        {"name": "方案创建 / 提交 / 确认", "acts_on": PLAN, "effect": "变更方案的「方案状态」",
          "recorded_in": [{"asset": PLAN, "columns": ["plan_status_name"]}], "basis": "状态快照",
          "evidence": [f"{PLAN} 的说明书：枚举「方案状态」"], "confirmation": "static", "notes": []},
-        {"name": "预测更新", "acts_on": "预测", "effect": "产生新版本的预测",
+        {"name": "预测更新", "acts_on": FCST, "effect": "产生新版本的预测",
          "recorded_in": [{"asset": FCST, "columns": ["fcst_version", "fcst_date"]}], "basis": "状态快照",
          "evidence": [f"{FCST} 的说明书：族「预测版本」"], "confirmation": "static", "notes": []},
-    ] + ([{"name": "客户转派", "acts_on": "机会点", "effect": "变更所属客户",
+    ] + ([{"name": "客户转派", "acts_on": "机会点", "effect": "变更所属客户（机会点的 cust_id 指向另一个客户）",
            "recorded_in": [{"asset": INFO, "columns": ["cust_id"]}], "basis": "数据推断", "confirmation": "data",
-           "evidence": ev_list(ev_data("O008", f"方案表冗余客户号与机会点当前客户号不一致 {n_stale} 行，涉及 {n_transferred} 个机会点，{ok('O008')}")),
+           "evidence": ev_list(ev_data(C_DIFF, f"方案表冗余客户号与机会点当前客户号不一致 {n_stale} 行，涉及 {n_transferred} 个机会点，{ok(C_DIFF)}")),
            "notes": [f"无直接记录；由方案表冗余客户号与机会点当前客户号的不一致推断：{n_transferred} 个机会点发生转派，"
                      f"其 {n_stale} 个方案的冗余客户号未同步"] if n_transferred else []}]
-          if has("O008") else [])   # 静态版里没有它：这是数据查出来才知道的动作
-    sources = [
-        {"asset": INFO, "role": "主数据源", "grain": "每个机会点一行", "note": ""},
-        {"asset": PLAN, "role": "组成部分的数据源", "grain": "每个方案一行", "note": "组成部分「方案」"},
-        {"asset": FCST, "role": "组成部分的数据源", "grain": "每个机会点每月一行", "note": "组成部分「预测」"},
-        {"asset": APPL, "role": "关联对象的数据源", "grain": "每张审批单一行", "note": "关联对象「审批单」；对象由它转化而来"},
-        {"asset": CUST, "role": "关联对象的数据源", "grain": "每个客户一行", "note": "关联对象「客户」"},
-    ]
+          if has(C_DIFF) else [])   # 静态版里没有它：这是数据查出来才知道的动作
     issues = [
         {"kind": "引用悬空", "text": f"预测表有 {n_orphan} 行无法关联到机会点（疑为已删除机会点的遗留预测）",
-         "affects": ["包含预测"], "evidence": [f"O003：{res('O003')}"]},
+         "affects": ["机会点"], "evidence": [f"{C_RATE}：{res(C_RATE)}；指向检查 S001"]},
         {"kind": "冗余副本失效", "text": f"方案表的客户号为创建方案时的冗余列，{n_stale} 行与机会点当前客户号不一致"
                                        f"（涉及 {n_transferred} 个发生转派的机会点）",
-         "affects": ["属于客户", "客户转派"], "evidence": [f"O008：diff_cnt={n_stale}"]},
+         "affects": ["客户", "客户转派"], "evidence": [f"{C_DIFF}：diff_cnt={n_stale}"]},
         {"kind": "回写不完整", "text": f"审批表回写的机会点编号仅记录首个，{n_split} 张审批单各拆分为 2 个机会点",
-         "affects": ["来源于审批单", "审批通过并转化"], "evidence": [f"O007：multi_cnt={n_split}"]},
+         "affects": ["审批单", "审批通过并转化"], "evidence": [f"{C_MULTI}：multi_cnt={n_split}"]},
     ]
     return {
-        "schema_version": "1.0",
-        "object": {
-            "name": "机会点",
-            "source": INFO,
-            "grain": "每个机会点一行",
-            "definition": "一个可能成交的销售机会：归属于一个客户、针对一个产品、具有金额与所处阶段；由审批单转化或直接创建，并关联方案与预测。",
-            "key": {"name": "机会点编号", "column": "opp_id"},
-            "identity_in": [
-                {"asset": INFO, "columns": ["opp_id"], "unique": True, "how": "对象的主数据源：一行对应一个机会点"},
-                {"asset": PLAN, "columns": ["opp_id"], "unique": False, "how": "外键：每个方案引用所属机会点"},
-                {"asset": FCST, "columns": ["opp_id"], "unique": False, "how": "外键：每个机会点按月一行"},
-                {"asset": APPL, "columns": ["opp_id"], "unique": True, "how": "审批通过后回写；仅记录首个，未通过的为空"}],
-            "state": [
-                {"name": "阶段", "asset": INFO, "column": "stage_name", "code_column": "stage_code",
-                 "values": ["初步接触", "需求确认", "方案报价", "商务谈判"],
-                 "flow": "初步接触 → 需求确认 → 方案报价 → 商务谈判", "note": "单向顺序推进（代码 10 → 40）",
-                 "evidence": [f"{INFO} 的说明书：枚举「阶段名称」"], "confirmation": "static"},
-                {"name": "结果", "asset": INFO, "column": "status_name", "values": ["进行中", "已赢", "已输"],
-                 "flow": "进行中 → 已赢 | 已输", "note": "终态二选一",
-                 "evidence": [f"{INFO} 的说明书：枚举「状态」"], "confirmation": "static"}],
-            "classifications": [
-                {"name": "创建方式", "by": col(INFO, "apply_no"),
-                 "values": ([{"value": "审批转化", "count": n_from}, {"value": "直接创建", "count": n_direct}]
-                            if n_from is not None else [{"value": "审批转化"}, {"value": "直接创建"}]),
-                 "evidence": ev_list(f"{INFO} 的说明书：apply_no 为空表示不是审批转来的",
-                                     ev_data("O006", f"apply_no 为空（直接创建）{n_direct} 个")),
-                 "confirmation": "data" if has("O006") else "static"}],
-            "time_basis": "日快照（data_date）：每日保留全部机会点的当前状态",
-            "count": n_opp,
-            "evidence": ev_list(f"{INFO} 的资产说明书：主体为「机会点」，粒度键 opp_id + data_date（已验证）",
-                                "审批通过后转化为机会点（审批表回写 opp_id，机会点记录 apply_no）",
-                                "方案、预测均以 opp_id 与机会点关联",
-                                f"现有数量取自关联列画像：{INFO}.opp_id 所在行数 {n_opp}" if n_opp is not None else None),
-            "confirmation": "static",            # 对象标识是否唯一沿用主数据源说明书的粒度键检查，这里没有自己的检查
-        },
-        "properties": properties, "parts": parts, "relations": relations, "actions": actions,
-        "sources": sources,
+        "schema_version": "2.0",
+        "objects": objects, "actions": actions,
         "issues": issues if data else [],
         "notes": [
-            "本层只描述关系与动作，不保存取数路径；路径在提问时基于关系即时推导。",
-            "关系的证据分为：ETL 加工中已关联 > 血缘同源 > 仅同名并经数据验证。",
-            "一条关系可包含多组关联键：有效键可用于取数，失效键标注原因。",
-            "多数动作仅保留当前状态、无历史流水" + ("；「客户转派」为数据推断。" if has("O008") else "。"),
-            "产品、客户经理两个关联对象在本次输入中没有数据源，仅记录代码。",
+            "本层只描述对象与指向，不保存取数路径；指向同一个对象的任意两组键可以直接 join，路径在提问时现算。",
+            "画出来的边只到主表；同一个对象的表之间不直接连线。",
+            "对象按「它的行离开哪个身份就没意义」划：方案、预测归机会点；客户、审批单自己有身份、被别的表指着，独立成对象。",
+            "多数动作仅保留当前状态、无历史流水" + ("；「客户转派」为数据推断。" if has(C_DIFF) else "。"),
+            "产品、客户经理、区域三个对象在本次输入中没有主表，只有指向它们的列。",
             "预测表与审批表之间不存在可直接关联的字段，需经机会点信息表连通。",
         ],
     }
+
+
+def reference_blocks(model: dict) -> list:
+    """把模型拆成 put 的单位：一个对象一块，动作 / 问题 / 说明合一块。"""
+    blocks = [{"object": o} for o in model["objects"]]
+    blocks.append({"actions": model["actions"], "issues": model["issues"], "notes": model["notes"]})
+    return blocks

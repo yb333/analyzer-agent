@@ -1,6 +1,10 @@
 # 跨表事实：5 张表
 
-> 工具从各表的资产说明书里拼出来的**事实**，不含判断。哪些表算同一个对象、用哪两列连、关系叫什么、基数是多少，由你判断，并用数据验证。
+> 工具从各表的资产说明书里拼出来的**事实**，不含判断。哪些表算同一个对象、哪一列指向谁、角色叫什么，由你判断，并用数据验证。一个对象一批：`--stage inspect --object 键列名`（或表名、主体名）看那一页。
+
+## 覆盖
+
+- 表 5 张｜说明书已验证 5 张｜老家（被别的表指着的身份）3 个 / 有自己键的表 4 张｜候选指向 7 处（预填 7 处）｜没有老家的同名列 2 组
 
 ## 输入的表
 
@@ -22,6 +26,7 @@
 - 计数注意：一行一个客户；按客户计数直接 COUNT(*)
 - 族：P01 键（关系：cust_id）；P02 客户基本信息（维度：cust_name, cust_type）；P03 归属信息（关系：region_id, manager_id）；P04 技术列（审计：etl_time）
 - 来源表：`ods.ods_cust_info`
+- 它是老家：`cust_id` 在这张表里唯一（去掉分区列后粒度键只剩它），别的表里同名 / 同源 / 加工里关联过的列可能指向它
 
 ### DWB_OPP_APPROVAL_D
 - 一句话：这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转化出的机会点编号。
@@ -32,6 +37,8 @@
 - 计数注意：一行是一张审批单；审批中、驳回的单子没有转化出机会点（opp_id 为空）
 - 族：P01 键与数据日期（关系：apply_no, data_date）；P02 申请内容（维度：cust_id, prod_code, apply_date）；P03 申请金额（度量：apply_amt）；P04 审批结果（维度：approve_status, approve_status_name, approve_date, approve_user）；P05 回写的机会点编号（关系：opp_id）；P06 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_apply`
+- 它是老家：`apply_no` 在这张表里唯一（去掉分区列后粒度键只剩它），别的表里同名 / 同源 / 加工里关联过的列可能指向它
+- 它的关系列可能指向：`cust_id` → 客户（DIM_CUSTOMER.cust_id；同名）；`opp_id` → 机会点（DWB_OPP_INFO_D.opp_id；同名）
 
 ### DWB_OPP_FCST_M
 - 一句话：这是关于「机会点预测」的日度快照表：每个机会点在每个预测月份、每个数据日期一行，记录预测的金额与数量。
@@ -42,6 +49,7 @@
 - 计数注意：一行是机会点 × 预测月份；一个机会点有 6 行。按机会点汇总要先按机会点收拢；有 3 行挂不到机会点（见对象说明书）
 - 族：P01 键与数据日期（关系：opp_id, fcst_month, data_date）；P02 预测度量（度量：fcst_amt, fcst_qty）；P03 预测版本（维度：fcst_version, fcst_date）；P04 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_fcst`
+- 它的关系列可能指向：`opp_id` → 机会点（DWB_OPP_INFO_D.opp_id；同名）
 
 ### DWB_OPP_INFO_D
 - 一句话：这是关于「机会点」的日度快照表：每个机会点在每个数据日期一行，记录它的名称、客户、产品、金额、阶段和状态。
@@ -52,6 +60,8 @@
 - 计数注意：一行是机会点 × 日；数机会点个数要限定一个数据日期；按客户汇总金额前先确认客户号取的是本表的（方案表里的客户号是副本，见对象说明书）
 - 族：P01 键与数据日期（关系：opp_id, data_date）；P02 基本信息（维度：opp_name, prod_code, expect_date, stage_code）；P03 阶段与状态（属性：stage_name, status_name）；P04 机会点金额（度量：opp_amt）；P05 关联对象（关系：cust_id, manager_id, apply_no）；P06 客户名称副本（属性：cust_name）；P07 技术列（审计：etl_time）
 - 来源表：`ods.ods_cust_info`、`ods.ods_opp_info`
+- 它是老家：`opp_id` 在这张表里唯一（去掉分区列后粒度键只剩它），别的表里同名 / 同源 / 加工里关联过的列可能指向它
+- 它的关系列可能指向：`cust_id` → 客户（DIM_CUSTOMER.cust_id；DWB_OPP_INFO_D 的加工里关联过：[main] INNER JOIN：ods.ods_opp_info.cust_id = ods.ods_cust_info.cust_id；同名）；`apply_no` → 机会点审批单（DWB_OPP_APPROVAL_D.apply_no；同名）
 
 ### DWB_OPP_PLAN_D
 - 一句话：这是关于「机会点方案」的日度快照表：每个机会点方案在每个数据日期一行，记录它属于哪个机会点、方案名称、金额与状态。
@@ -62,6 +72,67 @@
 - 计数注意：一行是一个方案；一个机会点可以有多个方案，按机会点汇总金额时不能直接带本表（会按方案数重复）
 - 族：P01 键与数据日期（关系：plan_id, data_date）；P02 方案内容（属性：plan_name, plan_ver, eff_date）；P03 方案金额（度量：plan_amt）；P04 方案状态（属性：plan_status_name）；P05 所属机会点（关系：opp_id）；P06 引用副本（关系：opp_name, cust_id）；P07 技术列（审计：etl_time）
 - 来源表：`ods.ods_opp_info`、`ods.ods_opp_plan`
+- 它是老家：`plan_id` 在这张表里唯一（去掉分区列后粒度键只剩它），别的表里同名 / 同源 / 加工里关联过的列可能指向它
+- 它的关系列可能指向：`cust_id` → 客户（DIM_CUSTOMER.cust_id；同名）；`opp_id` → 机会点（DWB_OPP_INFO_D.opp_id；DWB_OPP_PLAN_D 的加工里关联过：[main] INNER JOIN：ods.ods_opp_plan.opp_id = ods.ods_opp_info.opp_id；同名）
+
+## 老家与指向（按被指向的多少排；一个对象一批）
+
+## 指向 cust_id 的表 —— 老家 DIM_CUSTOMER.cust_id
+
+- 老家：这是关于「客户」的当前态表：每个客户一行，记录其名称、类型、所属区域与客户经理。
+- 主体：客户｜粒度键：cust_id｜分区列：无｜说明书：verified｜行数：60
+- 键的中文名：客户ID｜目标表：`dws.dim_customer`
+
+指着它的列（候选 3 处；预填的只进了骨架，其余由你判断要不要加进 pointers）：
+
+| 表 | 列 | 中文名（角色名的来源） | 角色 | 在粒度键里 | 证据 | 预填 |
+|---|---|---|---|---|---|---|
+| DWB_OPP_INFO_D | `cust_id` | 客户ID | 关系 | 否 | DWB_OPP_INFO_D 的加工里关联过：[main] INNER JOIN：ods.ods_opp_info.cust_id = ods.ods_cust_info.cust_id；同名 | 是 |
+| DWB_OPP_APPROVAL_D | `cust_id` | 客户ID | 关系 | 否 | 同名 | 是 |
+| DWB_OPP_PLAN_D | `cust_id` | 客户ID | 关系 | 否 | 同名 | 是 |
+
+## 指向 opp_id 的表 —— 老家 DWB_OPP_INFO_D.opp_id
+
+- 老家：这是关于「机会点」的日度快照表：每个机会点在每个数据日期一行，记录它的名称、客户、产品、金额、阶段和状态。
+- 主体：机会点｜粒度键：opp_id, data_date｜分区列：data_date｜说明书：verified｜行数：120
+- 键的中文名：机会点编号｜目标表：`dws.dwb_opp_info_d`
+
+指着它的列（候选 3 处；预填的只进了骨架，其余由你判断要不要加进 pointers）：
+
+| 表 | 列 | 中文名（角色名的来源） | 角色 | 在粒度键里 | 证据 | 预填 |
+|---|---|---|---|---|---|---|
+| DWB_OPP_PLAN_D | `opp_id` | 机会点编号 | 关系 | 否 | DWB_OPP_PLAN_D 的加工里关联过：[main] INNER JOIN：ods.ods_opp_plan.opp_id = ods.ods_opp_info.opp_id；同名 | 是 |
+| DWB_OPP_APPROVAL_D | `opp_id` | 机会点编号 | 关系 | 否 | 同名 | 是 |
+| DWB_OPP_FCST_M | `opp_id` | 机会点编号 | 关系 | 是 | 同名 | 是 |
+
+## 指向 apply_no 的表 —— 老家 DWB_OPP_APPROVAL_D.apply_no
+
+- 老家：这是关于「机会点审批单」的日度快照表：每张审批单在每个数据日期一行，记录申请内容、审批结果，以及通过后转化出的机会点编号。
+- 主体：机会点审批单｜粒度键：apply_no, data_date｜分区列：data_date｜说明书：verified｜行数：100
+- 键的中文名：审批单号｜目标表：`dws.dwb_opp_approval_d`
+
+指着它的列（候选 1 处；预填的只进了骨架，其余由你判断要不要加进 pointers）：
+
+| 表 | 列 | 中文名（角色名的来源） | 角色 | 在粒度键里 | 证据 | 预填 |
+|---|---|---|---|---|---|---|
+| DWB_OPP_INFO_D | `apply_no` | 来源审批单号 | 关系 | 否 | 同名 | 是 |
+
+## 指向 plan_id 的表 —— 老家 DWB_OPP_PLAN_D.plan_id
+
+- 老家：这是关于「机会点方案」的日度快照表：每个机会点方案在每个数据日期一行，记录它属于哪个机会点、方案名称、金额与状态。
+- 主体：机会点方案｜粒度键：plan_id, data_date｜分区列：data_date｜说明书：verified｜行数：180
+- 键的中文名：方案ID｜目标表：`dws.dwb_opp_plan_d`
+
+指着它的列（候选 0 处；预填的只进了骨架，其余由你判断要不要加进 pointers）：
+
+- 没有别的表的列指向它：它多半是某个对象的组成部分（归表时定），不是被共用的对象
+
+## 没有老家的同名列（网里没有以它为键的表）
+
+这些列在资产说明书里是关系角色、名字相同、但网里没有哪张表以它为键：多半是指向一个还没接入的对象。是同一个东西就建一个没有主表的对象（source 写 null），把这几列记成它的指向——网里没有主表就不画边，但指向同一个对象的两组键可以直接 join；不是同一个东西就别硬凑。
+
+- `manager_id`：DIM_CUSTOMER（客户经理ID）、DWB_OPP_INFO_D（客户经理ID）
+- `region_id`：DIM_CUSTOMER（区域编码）
 
 ## 按主体分组
 
@@ -70,72 +141,6 @@
 - 机会点预测：DWB_OPP_FCST_M
 - 机会点：DWB_OPP_INFO_D
 - 机会点方案：DWB_OPP_PLAN_D
-
-## 同名列（一个列名出现在多张表里；技术列不列）
-
-是不是同一个东西由你判断：物理来源相同是线索之一；不同源的要看含义，并用数据验证。快照表之间的关联通常还要带上数据日期。
-
-### cust_id —— 4 张表（物理来源不同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DIM_CUSTOMER | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_cust_info.cust_id | dws.dim_customer |
-| DWB_OPP_APPROVAL_D | F002 | P02 | 关系 | 否 | 全链路直取 | ods.ods_opp_apply.cust_id | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F003 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.cust_id | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F004 | P06 | 关系 | 否 | 全链路直取 | ods.ods_opp_plan.cust_id | dws.dwb_opp_plan_d |
-
-### data_date —— 4 张表（物理来源不同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F011 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_approval_d |
-| DWB_OPP_FCST_M | F007 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_fcst_m |
-| DWB_OPP_INFO_D | F013 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F010 | P01 | 维度 | 是 | 常量/变量 | 常量/变量 | dws.dwb_opp_plan_d |
-
-### opp_id —— 4 张表（物理来源不同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F009 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_apply.opp_id | dws.dwb_opp_approval_d |
-| DWB_OPP_FCST_M | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_opp_fcst.opp_id | dws.dwb_opp_fcst_m |
-| DWB_OPP_INFO_D | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_opp_info.opp_id | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F002 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_plan.opp_id | dws.dwb_opp_plan_d |
-
-### apply_no —— 2 张表（物理来源不同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F001 | P01 | 关系 | 是 | 全链路直取 | ods.ods_opp_apply.apply_no | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F011 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.apply_no | dws.dwb_opp_info_d |
-
-### cust_name —— 2 张表（物理来源相同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DIM_CUSTOMER | F002 | P02 | 属性 | 否 | 全链路直取 | ods.ods_cust_info.cust_name | dws.dim_customer |
-| DWB_OPP_INFO_D | F004 | P06 | 属性 | 否 | 全链路直取 | ods.ods_cust_info.cust_name | dws.dwb_opp_info_d |
-
-### manager_id —— 2 张表（物理来源不同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DIM_CUSTOMER | F005 | P03 | 关系 | 否 | 全链路直取 | ods.ods_cust_info.manager_id | dws.dim_customer |
-| DWB_OPP_INFO_D | F010 | P05 | 关系 | 否 | 全链路直取 | ods.ods_opp_info.manager_id | dws.dwb_opp_info_d |
-
-### opp_name —— 2 张表（物理来源相同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DWB_OPP_INFO_D | F002 | P02 | 属性 | 否 | 全链路直取 | ods.ods_opp_info.opp_name | dws.dwb_opp_info_d |
-| DWB_OPP_PLAN_D | F003 | P06 | 属性 | 否 | 全链路直取 | ods.ods_opp_info.opp_name | dws.dwb_opp_plan_d |
-
-### prod_code —— 2 张表（物理来源不同）
-
-| 表 | 列编号 | 族 | 角色 | 在粒度键里 | 取数方式 | 物理来源 | 目标表 |
-|---|---|---|---|---|---|---|---|
-| DWB_OPP_APPROVAL_D | F003 | P02 | 维度 | 否 | 全链路直取 | ods.ods_opp_apply.prod_code | dws.dwb_opp_approval_d |
-| DWB_OPP_INFO_D | F005 | P02 | 维度 | 否 | 全链路直取 | ods.ods_opp_info.prod_code | dws.dwb_opp_info_d |
 
 ## 同源列（列名不同，物理来源相同）
 
