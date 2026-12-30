@@ -434,6 +434,119 @@ class TestFullFlow:
         assert "- 画像：没记画像" in r.stdout and not (_work(asset_dir.parent) / "verification_report.md").exists()
 
 
+class TestScriptDrivenProfile:
+    """`--stage profile --run`：脚本当库用驱动 dbkit（内网的用法：from dbkit import connect），用本地替身在 sqlite 假库上真走一遍——
+    进程池并发、每进程一个 client、结果照 dbkit 的格式原子落盘、自动记账、全景第二步自动接上、有结果的不重跑、
+    传输层失败才重试、SQL 错误就是错（退出码 1）、没装 dbkit 说清楚（退出码 2）。"""
+
+    STANDIN = ONT_FIX / "dbkit_standin"
+
+    def _run(self, asset_dir, log: Path, *args, flaky=0, standin=True, crash_workers=False):
+        """像模型一样调 --run：PYTHONPATH 里放上 dbkit 替身（standin=False 就是没装 dbkit 的机器），attempts 记到 log。"""
+        e = {**ENV, "PYTHONPATH": (str(self.STANDIN) + os.pathsep if standin else "") + ENV.get("PYTHONPATH", ""),
+             "DBKIT_STANDIN_LOG": str(log)}
+        e.pop("DBKIT_STANDIN_FLAKY", None)
+        if flaky:
+            e["DBKIT_STANDIN_FLAKY"] = str(flaky)
+        if crash_workers:
+            e["DBKIT_STANDIN_CRASH_WORKERS"] = "1"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        return subprocess.run([sys.executable, str(ONTOLOGY_RUN), "--asset-dir", str(asset_dir), "--stage", "profile", "--run", *args],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, env=e)
+
+    @staticmethod
+    def _attempts(log: Path) -> list:
+        return [ln.split("|") for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()] if log.exists() else []
+
+    def test_run_drives_dbkit_as_a_library_until_nothing_is_pending(self, fresh, tmp_path):
+        out, asset_dir = fresh
+        work, log = _work(out), tmp_path / "attempts.log"
+        r = self._run(asset_dir, log, "--env", "uat", "--conn", "cx1")
+        assert r.returncode == 0, r.stderr + r.stdout
+        assert "第 1 轮：11 条（S001、S002、S003、S004、S005、S006、S007、S008、S009、S010、S011），4 路并发" in r.stdout
+        assert "第 2 轮：9 条（S012、S013、S020、S014、S015、S016、S017、S018、S019）" in r.stdout        # 第一步记完，第二步自动接上
+        assert "全景（必做）20 条：已记 20｜跳过 0｜待跑 0｜完成度 100%（跑完了）" in r.stdout and "[失败]" not in r.stdout
+        assert "下一步" in r.stdout and "全景跑完了：读" in r.stdout and r.stderr.strip() == "", r.stderr
+        files = sorted((work / "profile" / "results").glob("*.json"))
+        assert [f.name for f in files] == [f"S{i:03d}.json" for i in range(1, 21)] and not list((work / "profile" / "results").glob("*.part"))
+        doc = json.loads(files[0].read_text(encoding="utf-8"))                     # 照 dbkit 的格式落盘
+        assert {"ok", "data", "count", "sql", "conn", "elapsed_ms", "columns"} <= set(doc) and doc["ok"] is True
+        assert doc["data"] == [{"row_cnt": 400}] and doc["columns"] == ["row_cnt"] and doc["conn"] == "uat/cx1"
+        attempts = self._attempts(log)
+        assert {a[1] for a in attempts} == {"uat"} and {a[2] for a in attempts} == {"cx1"}   # --env / --conn 传给了 connect
+        assert len({a[0] for a in attempts}) >= 3                                          # 真的开了子进程（每进程一个 client）
+        assert sum(1 for a in attempts if a[3] == "ok") == 20
+
+    def test_rerun_skips_results_that_already_exist(self, fresh, tmp_path):
+        """中断了再跑接着来：上次落了盘没记账的结果先记上，不再重跑。"""
+        out, asset_dir = fresh
+        log = tmp_path / "a.log"
+        assert self._run(asset_dir, log).returncode == 0
+        n = len(self._attempts(log))
+        for f in (_work(out) / "data_log.jsonl", _work(out) / "data_evidence.json"):        # 落了盘、还没来得及记账
+            f.unlink()
+        log2 = tmp_path / "b.log"
+        r = self._run(asset_dir, log2)
+        assert r.returncode == 0 and "第 " not in r.stdout, r.stdout                       # 没有待跑的，一条都没重跑
+        assert "全景（必做）20 条：已记 20｜跳过 0｜待跑 0" in r.stdout and self._attempts(log2) == [] and n == 40
+
+    def test_batch_caps_each_round(self, fresh, tmp_path):
+        out, asset_dir = fresh
+        r = self._run(asset_dir, tmp_path / "a.log", "--batch", "3", "--workers", "2")
+        assert r.returncode == 0, r.stderr + r.stdout
+        rounds = [ln for ln in r.stdout.splitlines() if ln.startswith("第 ")]
+        assert len(rounds) == 7 and all("3 条" in ln or "2 条" in ln for ln in rounds) and "2 路并发" in rounds[0]
+        assert "全景（必做）20 条：已记 20" in r.stdout
+
+    def test_ask_statements_are_run_too(self, fresh, tmp_path):
+        out, asset_dir = fresh
+        assert self._run(asset_dir, tmp_path / "a.log").returncode == 0
+        r = _ont(asset_dir, "--stage", "ask", "--null-of", "cert_no")
+        assert r.returncode == 0 and "已出题" in r.stdout
+        r2 = self._run(asset_dir, tmp_path / "b.log")
+        assert r2.returncode == 0 and "第 1 轮：2 条（S021、S022）" in r2.stdout and "[成功] S021" in r2.stdout, r2.stdout
+        r3 = _ont(asset_dir, "--stage", "profile")
+        assert "待跑 0" in r3.stdout and "全景跑完了" in r3.stdout
+
+    def test_sql_errors_are_not_retried_and_the_run_exits_1(self, fresh, tmp_path):
+        out, asset_dir = fresh
+        assert _ont(asset_dir, "--table", "dws.no_such_table").returncode == 0
+        log = tmp_path / "a.log"
+        r = self._run(asset_dir, log, "--workers", "1")
+        assert r.returncode == 1
+        assert r.stdout.count("[失败] S0") == 11 and "no such table: dws.no_such_table" in r.stdout
+        assert "没跑成 11 条（账上仍是待跑，不编结果）" in r.stderr and "--skip 编号 --reason" in r.stderr and r.stderr.count("[失败] S0") == 11
+        assert "画像还没有任何结果记下" in r.stdout                                             # 下一步不谎称"全景跑完了"
+        attempts = self._attempts(log)
+        assert sum(1 for a in attempts if a[3] == "error") == 11 and not any(a[3] == "flaky" for a in attempts)   # SQL 错不重试
+        doc = json.loads((_work(out) / "profile" / "results" / "S001.json").read_text(encoding="utf-8"))
+        assert doc["ok"] is False and doc["data"] == [] and doc["count"] == 0 and "no such table" in doc["error"]
+        ledger = ovc.statement_ledger(ov.load_dossier(asset_dir))
+        assert ledger["pending"] == [f"S{i:03d}" for i in range(1, 12)] and not ledger["complete"]
+
+    def test_transport_failures_are_retried(self, fresh, tmp_path):
+        out, asset_dir = fresh
+        log = tmp_path / "a.log"
+        r = self._run(asset_dir, log, "--workers", "1", flaky=2)
+        assert r.returncode == 0 and "全景（必做）20 条：已记 20" in r.stdout, r.stderr + r.stdout
+        assert sum(1 for a in self._attempts(log) if a[3] == "flaky") == 2 and sum(1 for a in self._attempts(log) if a[3] == "ok") == 20
+
+    def test_when_worker_processes_die_it_falls_back_to_sequential(self, fresh, tmp_path):
+        """子进程起不来 / 中途被杀（沙箱、内存）：进程池整体坏掉，剩下的改在本进程里串行跑，照样跑完。"""
+        out, asset_dir = fresh
+        log = tmp_path / "a.log"
+        r = self._run(asset_dir, log, crash_workers=True)
+        assert r.returncode == 0 and "全景（必做）20 条：已记 20" in r.stdout, r.stderr + r.stdout
+        assert "子进程没返回" in r.stdout and "改在本进程里串行跑" in r.stdout and "[失败]" not in r.stdout
+        assert len({a[0] for a in self._attempts(log)}) == 1                     # 最后都是本进程跑的
+
+    def test_without_dbkit_it_says_so_and_exits_2(self, fresh, tmp_path):
+        out, asset_dir = fresh
+        r = self._run(asset_dir, tmp_path / "a.log", standin=False)
+        assert r.returncode == 2 and "没有 dbkit 这个库" in r.stderr and "--stage log-profile" in r.stderr and r.stdout == ""
+        assert not list((_work(out) / "profile" / "results").glob("*.json"))
+
+
 class TestRemindersDoNotBlock:
     def test_gaps_are_listed_and_the_manual_still_renders(self, fresh):
         out, asset_dir = fresh

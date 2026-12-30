@@ -15,7 +15,8 @@
     python run.py --asset-dir {资产目录} --stage inspect --field F012 | --template T01 | --step step_1 | --search 关键字
     python run.py --stage schema                              # 说明书的结构 + 怎么记检查（不用带 --asset-dir）
     python run.py --asset-dir {资产目录} --stage profile                    # 画像台：账（每条语句的状态、完成度）、意外清单、留给你的问题、下一批
-    python run.py --asset-dir {资产目录} --stage profile --run [--dbkit 命令] # 脚本自己跑下一批（待跑的必做语句），结果落盘、自动记账
+    python run.py --asset-dir {资产目录} --stage profile --run [--env prod] [--conn 名] [--workers 4] [--timeout 300] [--batch N]
+                                                             # 脚本把 dbkit 当库用，并发跑完待跑的语句（含第二档 / 标准检查），结果落盘、自动记账
     python run.py --asset-dir {资产目录} --stage profile --skip S012 --reason "…"
     python run.py --asset-dir {资产目录} --stage profile --dismiss U03 --reason "…"
     python run.py --asset-dir {资产目录} --stage log-profile --result-file _internal/ontology/profile/results
@@ -29,7 +30,8 @@
     asset_manual.json / asset_manual.html    说明书：JSON 是唯一交付物（给模型、给对象级），HTML 从它渲染；不出 Markdown
     _internal/ontology/                      manual.json、manual_skeleton.json、profile_script.json、profile/、profile/results/、
                                              asks.json、profile_ledger.json、data_log.jsonl、data_evidence.json（过程件只有 JSON，报告打到屏幕）
-知识草稿只读。查数据由模型经库访问能力（内网是 dbkit）执行；`--stage profile --run` 可以让脚本按命令模板直接驱动 dbkit。
+知识草稿只读。查数据由模型经库访问能力（内网是 dbkit）执行；`--stage profile --run` 让脚本当库用驱动 dbkit
+（from dbkit import connect：进程池并发、每进程一个 client、结果原子写、自动记账、有结果的不重跑、只对传输层失败重试）。
 
 退出码：0 成功 / 1 读不了说明书或探查无结果 / 2 参数错误（含资产目录下没有知识草稿、检查记录不合形）。
 
@@ -39,12 +41,14 @@ Author: 院博
 from __future__ import annotations
 
 import argparse
+import importlib
+import importlib.util
 import json
 import os
 import re
-import shlex
-import subprocess
 import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, TimeoutError as _FutTimeout, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -194,12 +198,12 @@ def stage_prepare(args) -> None:
     plan = script.get("plan") or {}
     print(f"全景扫描（脚本做广度，只陈述事实）: 第一步 {plan.get('upfront', 0)} 条已出全（行数、每列形态、候选粒度键——DDL 就能定的）；"
           "第一步记完后工具按形态规则自动追加第二步（每列取值、函数依赖、互斥、码值↔名称），两步都是必做、都计入完成度")
-    print(f"  优先级 P0 → P1 → P2 → P3；每批最多 {args.batch} 条；中断了再跑接着来（只跑待跑的）")
+    print("  优先级 P0 → P1 → P2 → P3；中断了再跑接着来（只跑待跑的、有结果的不重跑）")
     print()
     print(ov.render_dossier(dossier), end="")
     _next("读上面的概要；要看细：`--stage fields`（筛列）、`--stage inspect --field F012`（单列）、`--stage inspect --step step_1`（某一步）",
-          f"画像（必做，脚本自己跑）：`--stage profile --run`（按命令模板直接驱动 dbkit；模板用 --dbkit 给）；"
-          "没有脚本直驱就用 dbkit 逐个执行 profile/ 下的文件，结果选 JSON 输出、原样按编号存成 profile/results/编号.json，"
+          f"画像（必做，脚本自己跑）：`--stage profile --run`（脚本当库用驱动 dbkit：并发、落盘、自动记账，一直跑到没待跑的）；"
+          "没有 dbkit 库就逐个执行 profile/ 下的文件，结果选 JSON 输出、原样按编号存成 profile/results/编号.json，"
           "`--stage log-profile --result-file _internal/ontology/profile/results` 记下——重复直到它说全景跑完了",
           "跑完读画像：`--stage profile`（账、意外清单、留给你的问题）；意外每条要有下文；要深挖的用 `--stage ask` 出题",
           f"写说明书：把 manual_skeleton.json 另存为 {work / 'manual.json'}，按 `--stage schema` 填；写完 `--stage check`",
@@ -240,7 +244,7 @@ def _mark(args, key: str, ids: str) -> None:
     print(f"已记进画像的账：{key} {'、'.join(names)}——{args.reason.strip()}")
     dossier = _open(args)
     _rejudge(dossier, args)
-    for ln in _ledger_lines(dossier, args.batch):
+    for ln in _ledger_lines(dossier, _batch(args)):
         print(ln)
 
 
@@ -260,47 +264,183 @@ def _script_for(args, dossier: dict) -> dict:
     return script
 
 
-def _file_of(work: Path, sid: str) -> Path:
-    return next((f for f in sorted((work / "profile").glob("*.sql")) if re.search(rf"(?i){sid}", f.name)), work / "profile" / f"{sid}.sql")
+# ── 脚本直驱 dbkit：照内网的用法，当库使（connect(env, conn=…) → client.query(sql)）────────────────────────
+#   每进程一个 client（线程共享它会炸）→ 进程池并发；结果原子写（先 .part 再换名）；已落盘没记账的先记账，有结果的不再跑；
+#   只对传输层失败退避重试，SQL 错误就是错、重跑不会变；失败也落一份 ok=false——账上这条仍是待跑，原因打出来给人看。
+#   dbkit 是内网才有的可选库：动态加载、没有就明说（退出码 2）——技能本身仍然零第三方依赖，别的阶段不碰它。
+
+_CLIENT = {}         # 子进程里的 client：第一次用时连，之后复用
+TRIES = 3            # 传输层失败的重试次数（退避 1 秒、2 秒）
+BATCH_DEFAULT = 8    # 屏幕上列"下一批"时列几条；--run 每轮把待跑的都跑了（--batch 给了才限量）
 
 
-def _run_batch(args, dossier: dict, sids: list) -> list:
-    """脚本直驱 dbkit：按命令模板逐条执行待跑的语句，输出原样落进 profile/results/编号.json。返回落了结果的文件。
+def _batch(args) -> int:
+    return args.batch or BATCH_DEFAULT
 
-    模板里 {file} 换成语句文件路径、{sql} 换成 SQL 原文；不带占位符就按单条 SQL 的模板（{sql}）用。默认模板是内网 dbkit 的
-    命令行写法（python -m dbkit sql --sql {sql}），确切写法以内网为准。报错（退出码非 0 / 空输出）的语句不落结果、打印出来。
+
+def _dbkit_missing() -> str:
+    """这个 Python 里有没有 dbkit 这个库；没有就返回一句说明（--run 只能在装了 dbkit 的环境用）。"""
+    if importlib.util.find_spec("dbkit") is None:
+        return ("这个 Python 里没有 dbkit 这个库（import dbkit 失败）——`--run` 要在装了 dbkit 的环境跑（内网）。"
+                "没有就照 SKILL.md 用 dbkit 逐个执行 profile/ 下的文件，结果按编号存进 profile/results/，"
+                "再 `--stage log-profile --result-file _internal/ontology/profile/results` 记下")
+    return ""
+
+
+def _dump(path, out: dict) -> None:
+    """原子写：先写 .part 再换名，不留半截 JSON 被当成坏事实。"""
+    path = Path(path)
+    with open(str(path) + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+    os.replace(str(path) + ".part", str(path))
+
+
+def _query_one(job: dict) -> tuple:
+    """跑一条语句（在子进程里）→ (编号, 成功没, 一句话)。
+
+    结果照 dbkit 的格式落盘：{ok: true, data: [{列: 值}, …], count, sql, conn, elapsed_ms, columns}；
+    失败也落一份 {ok: false, error, data: [], columns: [], count: 0, sql}——账上这条还是待跑，原因打出来给人看。
     """
+    sid, sql, path, err = job["id"], str(job["sql"]).strip().lstrip("\ufeff"), Path(job["path"]), ""
+    try:
+        c = _CLIENT.get("c")
+        if c is None:
+            connect = getattr(importlib.import_module("dbkit"), "connect")
+            c = _CLIENT["c"] = connect(job["env"], conn=job["conn"] or None, timeout=job["timeout"], max_retries=TRIES)
+    except Exception as e:                                     # 没装库 / 连不上：这条算失败，原因照实报
+        return sid, False, f"连 dbkit 失败：{e}"
+    for i in range(TRIES):
+        try:
+            r = c.query(sql)
+        except Exception as e:                                 # 传输层失败才重试
+            err = str(e)
+            time.sleep(2 ** i)
+            continue
+        ms = getattr(r, "elapsed_ms", 0) or 0
+        if getattr(r, "ok", False):
+            rows = list(getattr(r, "rows", None) or [])
+            cols = [str(x) for x in getattr(r, "columns", None) or []]
+            if rows and not isinstance(rows[0], dict):         # 行是数组（有些驱动）：按 columns 拼成 {列: 值}
+                cols = cols or [f"c{i + 1}" for i in range(len(rows[0]))]
+                rows = [{k: v for k, v in zip(cols, row)} for row in rows]
+            cols = cols or (list(rows[0]) if rows else [])
+            _dump(path, {"ok": True, "data": rows, "count": len(rows), "sql": sql, "conn": getattr(r, "conn", ""),
+                         "elapsed_ms": round(ms, 1), "columns": cols})
+            return sid, True, f"{len(rows)} 行 {round(ms)} ms"
+        err = r.error.render() if getattr(r, "error", None) else "SQL 失败"
+        break                                                  # SQL 错误就是错，重跑不会变
+    _dump(path, {"ok": False, "error": err, "data": [], "columns": [], "count": 0, "sql": sql})
+    return sid, False, ((err or "").splitlines() or ["SQL 失败"])[0]
+
+
+def _run_jobs(jobs: list, workers: int, budget: float) -> dict:
+    """并发跑一批：进程池（每进程一个 dbkit client）→ {编号: (成功没, 一句话)}。
+    workers ≤ 1、或进程池起不来（沙箱不让开子进程等）就在本进程里串行跑。超过 budget 秒没都回来：杀掉子进程，剩下的算没跑成。"""
+    def say(sid, good, info):
+        print(f"  {'[成功]' if good else '[失败]'} {sid} {info}", flush=True)
+
+    out = {}
+    if workers <= 1:
+        for j in jobs:
+            sid, good, info = _query_one(j)
+            out[sid] = (good, info)
+            say(sid, good, info)
+        return out
+    ex = ProcessPoolExecutor(max_workers=min(workers, len(jobs)))
+    try:
+        futs = {ex.submit(_query_one, j): j["id"] for j in jobs}
+    except Exception as e:                                     # 进程池起不来：退回本进程串行
+        ex.shutdown(wait=False)
+        print(f"  （进程池起不来：{e}；改在本进程里串行跑）", flush=True)
+        return _run_jobs(jobs, 1, budget)
+    try:
+        for f in as_completed(futs, timeout=max(30, budget)):
+            sid = futs[f]
+            try:
+                sid, good, info = f.result()
+            except Exception as e:                             # 子进程被杀 / 起不来：先不报，下面统一改在本进程里重跑
+                good, info = False, f"子进程没返回：{type(e).__name__}: {e}"
+            out[sid] = (good, info)
+            if not info.startswith("子进程没返回"):
+                say(sid, good, info)
+    except _FutTimeout:
+        for proc in getattr(ex, "_processes", {}).values():    # 超时：杀掉还在跑的子进程，别让整个进程退出时一直等它们
+            proc.kill()
+        for j in jobs:
+            if j["id"] not in out:
+                out[j["id"]] = (False, f"超过 {int(budget)} 秒没返回")
+                say(j["id"], False, out[j["id"]][1])
+    except Exception as e:                                     # 迭代本身断了（进程池整体坏掉）
+        for j in jobs:
+            if j["id"] not in out:
+                out[j["id"]] = (False, f"子进程没返回：{type(e).__name__}: {e}")
+    finally:
+        ex.shutdown(wait=False)
+    broken = [j for j in jobs if not out[j["id"]][0] and out[j["id"]][1].startswith("子进程没返回")]
+    if broken:                                                 # 子进程起不来 / 中途被杀（沙箱、内存）：这些改在本进程里串行跑
+        print(f"  （{len(broken)} 条的子进程没返回：改在本进程里串行跑）", flush=True)
+        out.update(_run_jobs(broken, 1, budget))
+    return out
+
+
+def _pending_rows(dossier: dict) -> list:
+    """账上待跑的语句（必做在前、第二档 / 标准检查在后，各按优先级、编号排）。"""
+    return sorted((r for r in ovc.statement_ledger(dossier)["rows"] if r["status"] == "pending"),
+                  key=lambda r: (r["tier"] != "must", r["priority"], r["id"]))
+
+
+def _run_all(args) -> None:
+    """脚本直驱 dbkit，一直跑到没有待跑的语句。每一轮：挑待跑的 → 并发跑 → 记账（记下的结果可能撑起后面的语句：全景第二步）。
+    先把上次落了盘没记账的结果记上（中断了再跑接着来，有结果的不再跑）；跑不成的如实报、不编结果。"""
+    hint = _dbkit_missing()
+    if hint:
+        print("错误: " + hint, file=sys.stderr)
+        sys.exit(2)
     work = _work(args.asset_dir)
     (work / "profile" / "results").mkdir(parents=True, exist_ok=True)
-    template = args.dbkit.strip() or DEFAULT_DBKIT
-    if "{file}" not in template and "{sql}" not in template:
-        template += " {sql}"
-    written = []
-    for sid in sids:
-        sql = next(s["sql"] for s in dossier["profile_script"]["statements"] if s["id"] == sid)
-        cmd = shlex.split(template.replace("{file}", str(_file_of(work, sid))).replace("{sql}", sql), posix=(os.name != "nt"))
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=args.timeout)
-        except (OSError, subprocess.SubprocessError) as e:
-            print(f"  [没跑成] {sid}：{e}", file=sys.stderr)
-            continue
-        out = (r.stdout or "").strip()
-        if r.returncode != 0 or not out:
-            print(f"  [没跑成] {sid}：退出码 {r.returncode}；{(r.stderr or out or '没有输出').strip()[:300]}", file=sys.stderr)
-            continue
-        f = work / "profile" / "results" / f"{sid}.json" if out.lstrip()[:1] in "{[" else work / "profile" / "results" / f"{sid}.txt"
-        f.write_text(out + "\n", encoding="utf-8")
-        written.append(f)
-        print(f"  已跑 {sid} → {f.relative_to(work)}（{len(out)} 字节）")
-    return written
-
-
-DEFAULT_DBKIT = "python -m dbkit sql --sql {sql}"
+    args.result_file = [str(work / "profile" / "results")]            # 记账只看这个目录（--run 落盘的地方）
+    dossier = _open(args)
+    _script_for(args, dossier)
+    _log_results(args, dossier, work, quiet=True)                       # 上次落了盘没记账的先记上
+    rounds, failed, rec = 0, {}, {"entries": 0, "logged": [], "skipped": []}
+    while True:
+        dossier = _open(args)
+        rows = [r for r in _pending_rows(dossier) if r["id"] not in failed]   # 这次已经失败的不再重跑（SQL 错误重跑不会变）
+        if not rows:
+            break
+        if args.batch:
+            rows = rows[:args.batch]
+        stmts = {s["id"]: s for s in dossier["profile_script"]["statements"]}
+        jobs = [{"id": r["id"], "sql": stmts[r["id"]]["sql"], "path": str(work / "profile" / "results" / f"{r['id']}.json"),
+                 "env": args.env, "conn": args.conn, "timeout": args.timeout} for r in rows]
+        budget = args.timeout * -(-len(jobs) // max(1, args.workers)) + 60       # 每条最多等 timeout 秒，按并发折成几轮
+        rounds += 1
+        print(f"第 {rounds} 轮：{len(jobs)} 条（{_format_list([j['id'] for j in jobs])}），{min(args.workers, len(jobs))} 路并发", flush=True)
+        failed.update({sid: info for sid, (good, info) in _run_jobs(jobs, args.workers, budget).items() if not good})
+        dossier = _open(args)
+        rec = _log_results(args, dossier, work, quiet=True)
+        for sid in rec["logged"]:                                           # 之前失败、这一轮记上了的：不算失败
+            failed.pop(sid, None)
+        if not rec["entries"]:                                               # 这一轮没记上新东西（都失败 / 结果对不上）：再跑也一样
+            break
+    dossier = _open(args)
+    for ln in [x for x in rec["skipped"] if x.split("：")[0] not in failed][:12]:   # 失败的下面统一报；这里只报别的没记上的（认不出编号的文件等）
+        print(f"  [没记上] {ln}", file=sys.stderr)
+    if failed:
+        print(f"没跑成 {len(failed)} 条（账上仍是待跑，不编结果）：看每条的原因——画像对象不对就 `--table 库.表名` 重新 prepare；"
+              "这个库跑不了、确实不用跑的 `--stage profile --skip 编号 --reason \"…\"`（账上要留痕）", file=sys.stderr)
+        for sid, info in list(failed.items())[:12]:
+            print(f"  [失败] {sid} {info}", file=sys.stderr)
+    print()
+    print(ovc.render_profile_report(dossier, _load_manual_if_any(args, args.asset_dir)).split("## 留给你的问题")[0], end="")
+    _next(*_profile_next(dossier, _batch(args)))
+    if failed:
+        sys.exit(1)
 
 
 def stage_profile(args) -> None:
     """画像台：账（每条语句的状态、完成度）→ 下一批 → 意外清单 → 留给你的问题 → 事实。
-    带 --skip / --dismiss 记账；带 --run 让脚本按命令模板直接驱动 dbkit 跑下一批、自动记账。"""
+    带 --skip / --dismiss 记账；带 --run 让脚本直接驱动 dbkit（当库用）把待跑的语句跑完、自动记账。"""
     dossier = _open(args)
     if args.skip.strip():
         _mark(args, "skip", args.skip)
@@ -309,28 +449,17 @@ def stage_profile(args) -> None:
         _mark(args, "dismiss", args.dismiss)
         return
     if args.run:
-        work = _work(args.asset_dir)
-        script = _script_for(args, dossier)
-        ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl"))      # 先把账算准（哪些待跑）
-        ledger = ovc.statement_ledger(dossier)
-        if not ledger["pending"]:
-            print("全景已经跑完了，没有待跑的语句")
-        else:
-            sids = ovc.next_batch(ledger, args.batch)
-            print(f"脚本直驱 dbkit：本批 {len(sids)} 条（{'、'.join(sids)}）")
-            _run_batch(args, dossier, sids)
-        dossier = _open(args)
-        _log_results(args, dossier, work)
+        _run_all(args)
         return
     manual = _load_manual_if_any(args, args.asset_dir)
     for ln in _target_line(dossier, args.asset_dir):
         print(ln)
     print()
-    for ln in _ledger_lines(dossier, args.batch):
+    for ln in _ledger_lines(dossier, _batch(args)):
         print(ln)
     print()
     print(ovc.render_profile_report(dossier, manual), end="")
-    _next(*_profile_next(dossier, args.batch))
+    _next(*_profile_next(dossier, _batch(args)))
 
 
 
@@ -502,10 +631,12 @@ def stage_log_profile(args) -> None:
     _log_results(args, dossier, _work(args.asset_dir))
 
 
-def _log_results(args, dossier: dict, work: Path) -> None:
-    """记结果（内联的、results/ 目录里的、或 --run 刚落下的）→ 重判 → 按记下的事实重新出语句 → 打印账、意外、下一批。"""
+def _log_results(args, dossier: dict, work: Path, quiet: bool = False) -> dict:
+    """记结果（内联的、results/ 目录里的、或 --run 刚落下的）→ 重判 → 按记下的事实重新出语句。
+    返回 {entries 本次记了几条, logged 记了哪些编号, unchanged 记过没变跳过的, skipped 没记上的（原因）, added 新出的语句数}；
+    quiet=True（--run 的中间轮）只记账不打印，最后一轮之后由调用方打印账、意外、下一步。"""
     script = dossier.get("profile_script") or {}
-    entries, unchanged = [], 0
+    entries, unchanged, skipped = [], 0, []
     if args.result.strip():
         sid = (args.statement or "").strip().upper()
         if sid not in {s["id"] for s in script.get("statements") or []}:
@@ -516,12 +647,14 @@ def _log_results(args, dossier: dict, work: Path) -> None:
     else:
         files = _result_files(args.result_file)
         if not files:
+            if quiet:
+                return {"entries": 0, "logged": [], "unchanged": 0, "skipped": [], "added": 0}
             print("错误: 缺结果（--result 或 --result-file）——先用 dbkit 逐个执行 profile/ 下的文件，结果按编号存成 profile/results/S001.json，"
-                  "--result-file 带上这个目录", file=sys.stderr)
+                  "--result-file 带上这个目录（或直接 `--stage profile --run` 让脚本跑）", file=sys.stderr)
             sys.exit(2)
         by_sid, unknown = ovc.match_result_files(files, script)
         for f in unknown:
-            print(f"  [跳过] {f.name}：文件名里没有画像语句的编号（如 S001）", file=sys.stderr)
+            skipped.append(f"{f.name}：文件名里没有画像语句的编号（如 S001）")
         done = (dossier.get("data_evidence") or {}).get("statements") or {}
         for s in script.get("statements") or []:
             if s["id"] not in by_sid:
@@ -531,40 +664,45 @@ def _log_results(args, dossier: dict, work: Path) -> None:
             if was and was.get("logged_at") and src.stat().st_mtime <= datetime.strptime(was["logged_at"], "%Y-%m-%d %H:%M:%S").timestamp() + 1:
                 unchanged += 1
                 continue
-            fp = ovc.parse_result_file(src)
             try:
-                entries.append(ovc.make_statement_result(s["id"], fp, s["fingerprint"]))
+                entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_file(src), s["fingerprint"]))
             except ovc.CheckError as e:
-                print(f"  [跳过] {src.name}：{e}", file=sys.stderr)
+                skipped.append(f"{s['id']}：{e}")                      # dbkit 报了 ok=false / 结果对不上：不记，账上仍待跑
+    if not quiet:
+        for ln in skipped:
+            print(f"  [没记上] {ln}", file=sys.stderr)
     if not entries and not unchanged:
-        if args.result_file or args.result.strip():
+        if (args.result_file or args.result.strip()) and not quiet:
             print("错误: 没有可记的结果（results/ 下还没有文件，或文件名里没有语句编号）", file=sys.stderr)
             sys.exit(2)
-        return
+        return {"entries": 0, "logged": [], "unchanged": 0, "skipped": skipped, "added": 0}
     for e in entries:
         ovc.append_log(work / "data_log.jsonl", e)
-    if entries:
-        rows_now = (ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl")) or {}).get("rows")
-        print(f"画像已记录：本次 {len(entries)} 条" + (f"（{unchanged} 条记过、没变，不重复）" if unchanged else "")
-              + f"｜行数 {_n(rows_now)}")
-    # 记下的结果可能撑起了后面的语句（全景第二步、追查、标准检查）：按当前事实重新生成脚本
-    manual = _load_manual_if_any(args, args.asset_dir)
+    logged = [e["sid"] for e in entries]
+    ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl"))         # 先按记下的结果重判：行数、形态进了证据，第二步才出得来
+    manual = _load_manual_if_any(args, args.asset_dir)                # 记下的结果撑起了后面的语句（全景第二步、追查、标准检查）：按当前事实重新出脚本
     before = len(script.get("statements") or [])
     script = _write_profile(dossier, work, args.dialect, args.scope, manual)
-    de = ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl"))    # 脚本变了（多了语句）：重判一次，账才准
+    de = ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl"))    # 脚本变了（多了语句）：再判一次，账才准
     ov.save_data_evidence(dossier, work)
     prof = de.get("profile") or {}
     if not prof and entries:
         print("错误: 这一笔画像记录判不了：" + (de.get("errors") or [{}])[-1].get("error", ""), file=sys.stderr)
         sys.exit(2)
-    for ln in _ledger_lines(dossier, args.batch):
+    added = script["statements"][before:]
+    if quiet:
+        return {"entries": len(entries), "logged": logged, "unchanged": unchanged, "skipped": skipped, "added": len(added)}
+    if entries:
+        rows_now = (ovc.judge(dossier, ovc.read_log(work / "data_log.jsonl")) or {}).get("rows")
+        print(f"画像已记录：本次 {len(entries)} 条" + (f"（{unchanged} 条记过、没变，不重复）" if unchanged else "")
+              + f"｜行数 {_n(rows_now)}")
+    for ln in _ledger_lines(dossier, _batch(args)):
         print(ln)
     if prof.get("missing_metrics"):
         print(f"  [要重跑] 第一轮的列指标缺 {len(prof['missing_metrics'])} 个（结果被截断或格式不认）：{', '.join(prof['missing_metrics'][:8])}")
     for e in de.get("errors") or []:
         if e["id"].startswith("S"):
             print(f"  [要重跑] {e['id']}：{e['error']}", file=sys.stderr)
-    added = script["statements"][before:]
     if added:
         print(f"按已记的事实又出了 {len(added)} 条语句（{_format_list(s['id'] for s in added)}）：{work / 'profile'}")
     report = ovc.render_profile_report(dossier, manual)
@@ -572,9 +710,8 @@ def _log_results(args, dossier: dict, work: Path) -> None:
         if ln.startswith("- ") and "意外" not in ln and "工具算得出" not in ln and not ln.startswith("- 行数") \
                 and not ln.startswith("- 没有发现") and not ln.startswith("- 画像"):
             print("  [意外] " + ln[2:].strip("*")[:200])
-    _next(*_profile_next(dossier, args.batch))
-
-
+    _next(*_profile_next(dossier, _batch(args)))
+    return {"entries": len(entries), "logged": logged, "unchanged": unchanged, "skipped": skipped, "added": len(added)}
 
 
 def _load_manual_if_any(args, asset_dir) -> dict:
@@ -589,12 +726,21 @@ def _load_manual_if_any(args, asset_dir) -> dict:
 def _profile_next(dossier: dict, batch: int) -> list:
     """画像台 / 记完结果后下一步说什么：还有待跑的就接着跑（一批一批）；跑完了转去读意外、写说明书。"""
     prof = (dossier.get("data_evidence") or {}).get("profile") or {}
+    if not prof:                                                 # 一条结果都没记下（没跑过 / 都跑失败了）
+        return ["画像还没有任何结果记下：`--stage profile --run` 让脚本跑（并发、落盘、自动记账）；跑失败的看上面的原因，"
+                "SQL 改得了的改了再跑；或用 dbkit 逐个执行 profile/ 下的文件，结果按编号存成 profile/results/编号.json，"
+                "`--stage log-profile --result-file _internal/ontology/profile/results` 记下"]
     if prof.get("pending"):
         nb = ovc.next_batch(prof, batch)
-        return [f"下一批 {len(nb)} 条（{_format_list(nb)}）：`--stage profile --run` 让脚本跑；或用 dbkit 逐个执行 profile/ 下对应的文件，"
-                f"结果按编号存成 profile/results/编号.json，`--stage log-profile --result-file _internal/ontology/profile/results` 记下"
+        return [f"下一批 {len(nb)} 条（{_format_list(nb)}）：`--stage profile --run` 让脚本直接跑（并发、落盘、自动记账，一直跑到没待跑的）；"
+                f"或用 dbkit 逐个执行 profile/ 下对应的文件，结果按编号存成 profile/results/编号.json，"
+                f"`--stage log-profile --result-file _internal/ontology/profile/results` 记下"
                 + (f"；之后还有 {len(prof['pending']) - len(nb)} 条" if len(prof["pending"]) > len(nb) else ""),
                 "确实不用跑的（表太大、语句在这个库上跑不了）：`--stage profile --skip 编号 --reason \"…\"`——账上要留痕，不跑完到不了已验证"]
+    others = [r for r in (prof.get("statements") or []) if r.get("status") == "pending" and r.get("tier") in ("ask", "check")]
+    if others:
+        return [f"全景跑完了；第二档 / 标准检查还有 {len(others)} 条没跑（{_format_list(r['id'] for r in others)}）：`--stage profile --run` 让脚本跑，"
+                "或用 dbkit 执行 profile/ 下对应的文件后 `--stage log-profile --result-file _internal/ontology/profile/results` 记下"]
     open_ = ovc.open_surprises(dossier, None)
     if open_:
         return ["全景跑完了：读 `--stage profile` 的意外清单，每条要有下文（说明书里引用编号解释、写进 conflicts，或 --dismiss 标为不是问题）",
@@ -695,7 +841,7 @@ def stage_check(args) -> None:
         why.append("其它缺口")
     print(f"状态: {result['status']}" + ("（没有缺口：画像必做的语句都有下落、意外都有下文、粒度键已被一笔成立的检查验证）" if result["status"] == "verified"
                                    else f"（缺口 {len(result['gaps'])} 条：{'；'.join(why)}）"))
-    for ln in _ledger_lines(dossier, args.batch):
+    for ln in _ledger_lines(dossier, _batch(args)):
         print(ln)
     if result["gaps"]:
         prof_gaps = [g for g in result["gaps"] if g.get("where") == "profile"]
@@ -746,13 +892,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="画像范围/检查范围：目标表上的 WHERE 谓词文本，如 \"data_date = '2026-12-18'\"（大表建议限定）")
     p.add_argument("--table", default="",
                    help="prepare：画像对象（库.表 / 视图），默认 = 资产自己（_i 视图就是视图）；底表 _f 只是事实")
-    p.add_argument("--batch", type=int, default=8, help="每批最多跑几条画像语句（默认 8）")
+    p.add_argument("--batch", type=int, default=0, help="每批最多跑几条画像语句（默认：屏幕上列下一批 8 条；--run 每轮把待跑的都跑了，给了就每轮最多这么多）")
     p.add_argument("--skip", default="", help="profile：跳过这些语句（编号逗号分隔），要带 --reason")
     p.add_argument("--dismiss", default="", help="profile：把这些意外标为不是问题（U 编号逗号分隔），要带 --reason")
     p.add_argument("--reason", default="", help="profile：--skip / --dismiss 的原因（账上留痕）")
-    p.add_argument("--run", action="store_true", help="profile：脚本按命令模板直接驱动 dbkit 跑下一批（待跑的必做语句），结果落盘、自动记账")
-    p.add_argument("--dbkit", default="", help="profile --run 的命令模板：{file} 语句文件、{sql} SQL 原文；默认 \"python -m dbkit sql --sql {sql}\"")
-    p.add_argument("--timeout", type=int, default=600, help="profile --run：单条语句最多等多少秒")
+    p.add_argument("--run", action="store_true", help="profile：脚本当库用驱动 dbkit（from dbkit import connect）把待跑的语句跑完、落盘、自动记账")
+    p.add_argument("--workers", type=int, default=4, help="profile --run：几路并发（每路一个进程、一个 dbkit client；默认 4，1 = 本进程串行）")
+    p.add_argument("--env", default="prod", help="profile --run：dbkit 的环境（connect 的第一个参数，默认 prod）")
+    p.add_argument("--conn", default="", help="profile --run：dbkit 的连接名（connect 的 conn；不写用该环境的默认连接）")
+    p.add_argument("--timeout", type=int, default=300, help="profile --run：每条语句最多等多少秒（传给 dbkit 的 timeout，默认 300）")
     # fields / inspect
     p.add_argument("--from", dest="from_table", default="", help="fields：只看来源于某张表的列（表名子串）")
     p.add_argument("--transform", default="", help="fields：按加工类型筛（direct/aggregate/pivot/window/case_when/value…）")

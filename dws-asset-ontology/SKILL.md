@@ -55,7 +55,7 @@ python {dws-pipeline-analyzer 技能目录}/run.py analyze --input {制品目录
 
 ```bash
 python {skill_dir}/run.py --asset-dir {资产目录}                               # 概要 + 骨架 + 全景第一步的语句（P0，DDL 就能定的一次出全）
-python {skill_dir}/run.py --asset-dir {资产目录} --stage profile --run        # 脚本直接驱动 dbkit 跑下一批（待跑的必做语句），结果落盘、自动记账；重复到它说跑完了
+python {skill_dir}/run.py --asset-dir {资产目录} --stage profile --run        # 脚本直接驱动 dbkit 把待跑的一口气跑完（4 路并发、落盘、自动记账）；有结果的不重跑；失败会报出来
 python {skill_dir}/run.py --asset-dir {资产目录} --stage profile               # 画像台：账（每条语句的状态、完成度）、意外清单、留给你的问题、每列一行
 python {skill_dir}/run.py --asset-dir {资产目录} --stage fields --role 维度    # 筛列：--role/--shape/--from/--usage/--search
 python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F012  # 单列：角色、形态、画像
@@ -64,16 +64,16 @@ python {skill_dir}/run.py --asset-dir {资产目录} --stage inspect --field F01
 1. **画像对象**：prepare 会打印 `画像对象:`——资产自己（资产是 `_i` 视图时就是视图），底表 `_f` 只是事实。打印了 `[注意]` 说明 `_i` 没被认出来，
    画像会对着 `_f` 跑、和资产可能不一样：把 `_i` 的 DDL 放进资产目录重新 /analyze，或 `--table 库.视图名` 指定。
 2. **全景两步都是必做**：第一步 P0（行数、每列形态、候选粒度键）prepare 时出全；第一步记完后工具按形态规则自动追加第二步
-   （P1 每列取值 → P2 函数依赖、互斥、码值↔名称 → P3 追查），不用你判断。每批最多 8 条，按优先级跑；中断了再跑接着来。
-   没有 `--run` 就用 **dbkit** 逐个执行 `profile/` 下的文件（每条语句一个），**结果选 JSON 输出、原样存成** `profile/results/编号.json`：
+   （P1 每列取值 → P2 函数依赖、互斥、码值↔名称 → P3 追查），不用你判断。`--run` 在内网把 dbkit 当库用、按优先级一路跑到没待跑的；
+   中断了再跑接着来。没有 dbkit 库（`--run` 退出码 2）就用 **dbkit** 逐个执行 `profile/` 下的文件，**结果选 JSON 输出、原样存成** `profile/results/编号.json`：
    ```bash
    python {skill_dir}/run.py --asset-dir {资产目录} --stage log-profile --result-file _internal/ontology/profile/results
    ```
-   做多少记多少；确实不用跑的 `--stage profile --skip 编号 --reason "…"`（账上要留痕）。
+   做多少记多少；跑失败的看它报的原因（SQL 改不了又确实不用跑的 `--skip 编号 --reason "…"`，账上要留痕）。
 3. **读画像** `--stage profile`：**画像的账**（全景 N 条：已记 a｜跳过 b｜待跑 c）→ **意外清单**（每条带编号 Uxxxx）→ **留给你的问题** → 每列一行 → 粒度键分析 → 依赖与联动。
    没跑的写"待跑"，不是"没记"。**意外每条要有下文**：在说明书某条的 evidence 里写它的编号并解释、写进 conflicts（evidence 里写编号），
    或 `--stage profile --dismiss 编号 --reason "…"` 标为不是问题。没有下文的，到不了已验证。 **探索到什么程度够**：全景跑完（必做语句都有下落）；每列有角色和形态，可空列写得出"空是什么意思"；每个枚举列有码表、值和表达式 / 注释对得上；没有没下文的意外。
-4. **要深挖的，点名出题**（第二档，问到了才出）：报告里带命令的问题照着问，执行、记下同上：
+4. **要深挖的，点名出题**（第二档，问到了才出）：报告里带命令的问题照着问，出的语句 `--run` 会接着跑（或执行、记下同上）：
    ```bash
    python {skill_dir}/run.py --asset-dir {资产目录} --stage ask --null-of cert_no   # 这列的空值是不是跟着谁走；--dist-of 列 = 度量的分位
    python {skill_dir}/run.py --asset-dir {资产目录} --stage ask --implies is_vip    # 标签间谁推出谁、谁和谁互斥；--pair 列A,列B = 两列的对应表

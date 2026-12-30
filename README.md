@@ -206,7 +206,8 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
   度量口径、矛盾）。概要里"表达式模板相同的列"只是一条事实，角色、行类型只是线索。
 - **数据验证必做——脚本做广度，模型做深度**：画像是工具起草的纯事实 SQL，**全景两步**都由脚本出题、自己跑：第一步
   （行数、每列形态、候选粒度键）prepare 时一次出全，记完后按形态规则自动追加第二步（每列取值 → 函数依赖、互斥、
-  码值↔名称 → 追查）；`--stage profile --run` 按优先级一批一批地直接驱动 dbkit（内网）跑、落盘、记账，中断了再跑接着来。
+  码值↔名称 → 追查）；`--stage profile --run` 在内网把 dbkit 当库用（`connect(env, conn) → query(sql)`），4 路并发、
+  结果原子落盘、自动记账、有结果的不重跑、只对传输层失败重试，一口气跑到没待跑的；中断了再跑接着来。
   模型读画像报告（意外清单、留给你的问题），点名要深挖的（`--stage ask` 问到了才出），再把自己的疑问写成 SQL 执行、
   `--try` 先试算再落账，每次检查写一句能判真假的主张（如 `key_cnt = row_cnt`），`--stage log --claim` 记一笔，工具按结果算真假并留证。
   **画像对象是资产自己**：资产是 `_i` 视图就跑视图（两个 f 表 union 成一个 i 的，对着 f 跑和资产不一样），
@@ -221,7 +222,7 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 ```
 python dws-pipeline-analyzer/run.py analyze --input 制品目录 --output ./output/      # 逆向技能：落知识草稿，打印「输出目录」
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 骨架 + 全景画像第一步（画像对象、并打印下一步）
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage profile --run   # 脚本直接驱动 dbkit 跑下一批画像、落盘、记账；重复到跑完
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage profile --run   # 脚本直接驱动 dbkit（当库用，4 路并发）跑完待跑的画像、落盘、记账
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage profile         # 画像台：账（完成度）、意外清单、留给你的问题、每列一行
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage log --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --purpose "…" --sql "…" --result-file r.txt
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.json / .html（与 asset_report.html 同级）
