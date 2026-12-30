@@ -29,7 +29,7 @@ from pathlib import Path
 DRAFT_RELPATH = Path("_internal") / "knowledge_draft.json"
 WORK_DIRNAME = "ontology"
 DATA_EVIDENCE_FILENAME = "data_evidence.json"
-MANUAL_FILENAME = "asset_manual.md"
+MANUAL_FILENAME = "asset_manual.json"      # 说明书只有 JSON（给模型、给对象级）和 HTML（从 JSON 渲染）
 PRODUCER = "dws-pipeline-analyzer"   # 知识草稿的生产方
 PRODUCER_COMMAND = ("python {" + PRODUCER + " 技能目录}/run.py analyze "
                     "--input {制品目录} --output ./output/")
@@ -271,8 +271,12 @@ def work_dir_of(asset_dir) -> Path:
 
 
 def manual_path_of(asset_dir) -> Path:
-    """说明书：与过程视角的 asset_report.html 同级。"""
+    """说明书（JSON）：与过程视角的 asset_report.html 同级；HTML 视图同名。"""
     return Path(asset_dir) / MANUAL_FILENAME
+
+
+LEDGER_FILENAME = "profile_ledger.json"    # 画像的账：跳过的语句（带原因）、标为"不是问题"的意外（带原因）
+TARGET_FILENAME = "profile_target.json"    # 画像对象（--table 指定过就记在这里；不指定 = 资产自己）
 
 
 def data_evidence_path(work_dir) -> Path:
@@ -284,7 +288,8 @@ def load_data_evidence(work_dir) -> dict:
     p = data_evidence_path(work_dir)
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
-    return {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": []}
+    return {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": [],
+            "surprises": []}
 
 
 def save_data_evidence(dossier: dict, work_dir) -> Path:
@@ -326,7 +331,40 @@ def load_dossier(asset_dir, with_data: bool = True) -> dict:
             d["asks"] = json.loads(asks.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             d["asks"] = []
+    d["profile_ledger"] = _read_side(work_dir_of(asset_dir) / LEDGER_FILENAME, {"skipped": {}, "dismissed": {}})
+    target = _read_side(work_dir_of(asset_dir) / TARGET_FILENAME, {})
+    if target.get("table"):                                             # 画像对象被 --table 指定过：以它为准
+        d["asset"]["target_full"] = target["table"]
+        d["asset"]["target_table"] = str(target["table"]).split(".")[-1]
+        d["asset"]["target_given"] = True
     return d
+
+
+def _base_tables(steps: list, meta: dict) -> set:
+    """底表：链路最后一步的来源表 + 视图信息里记的底表（资产是 _i 视图时）。"""
+    info = meta.get("asset_info") or {}
+    out = {t for s in steps if s.get("writes_final") for t in (s.get("source_tables") or []) if t}
+    if info.get("base_table"):
+        out.add(f"{info['base_schema']}.{info['base_table']}" if info.get("base_schema") else str(info["base_table"]))
+    return out
+
+
+def _read_side(p: Path, default: dict) -> dict:
+    if not p.exists():
+        return json.loads(json.dumps(default))
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return json.loads(json.dumps(default))
+    data = data if isinstance(data, dict) else {}
+    return {**json.loads(json.dumps(default)), **data}
+
+
+def save_side(asset_dir, name: str, data: dict) -> Path:
+    p = work_dir_of(asset_dir) / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    return p
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -383,6 +421,8 @@ def build_dossier(draft: dict, asset_name: str = "") -> dict:
             "target_table": s.get("target_table", ""),
             "target_table_full": topo.get("target_table_full", ""),
             "writes_final": sid in final_ids,
+            "is_view_step": bool(topo.get("is_view_step")),
+            "source_tables": [str(x) for x in (topo.get("source_tables_from_sql") or [])],
             "write_mode": s.get("write_mode", ""),
             "delete_mode": topo.get("delete_mode", ""), "delete_mode_label": topo.get("delete_mode_label", ""),
             "delete_condition": topo.get("delete_condition", ""),
@@ -498,6 +538,9 @@ def build_dossier(draft: dict, asset_name: str = "") -> dict:
         "unique_keys": constraints["unique_keys"],
         "foreign_keys": constraints["foreign_keys"],
         "steps": steps,
+        # 画像对象：资产自己。资产是 _i 视图时链路最后一步就是视图（is_view_step / meta.asset_info）；底表（_f）只是事实
+        "is_view": bool(meta.get("asset_info", {}).get("is_view")) or any(s.get("is_view_step") for s in steps if s.get("writes_final")),
+        "base_tables": sorted(_base_tables(steps, meta)),
     }
 
     dossier = {
@@ -776,7 +819,7 @@ def render_dossier(dossier: dict, max_lines: int = _SUMMARY_MAX_LINES) -> str:
         held = sum(1 for c in checks if c.get("holds") is True)
         failed = sum(1 for c in checks if c.get("holds") is False)
         L.append(f"- 已记录 {len(checks)} 笔检查（成立 {held}｜不成立 {failed}｜其余只留证或判不了），"
-                 f"行数 {de.get('rows') if de.get('rows') is not None else '未取到'}——明细见 `verification_report.md`")
+                 f"行数 {de.get('rows') if de.get('rows') is not None else '未取到'}——明细见 `--stage report`")
     else:
         L.append("- 还没有记录数据检查：以上全部只是静态证据")
     L.append("")

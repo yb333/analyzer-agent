@@ -99,7 +99,8 @@
       "DDL 主键 (data_date, opp_id)",
       "DDL：PARTITION BY RANGE (data_date)",
       "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
-      "C001：data_date, opp_id 唯一性成立（去重键数 = 行数）"
+      "C001：data_date, opp_id 唯一性成立（去重键数 = 行数）",
+      "画像 U2324：假库里只有一个数据日期，去掉 data_date 看起来仍唯一；按日快照在全表范围内 data_date 必须在粒度键里"
     ],
     "confirmation": "data"
   },
@@ -172,7 +173,9 @@
         "nullable_meaning": "",
         "evidence": [
           "来源 ods.ods_opp_info_di",
-          "全链路直取"
+          "全链路直取",
+          "画像 U14e3：prod_code 的码值来自上游源表的分类字段，本表全链路直取，表达式原文里没有",
+          "画像 U2905：stage_code 的码值来自上游源表的分类字段，本表全链路直取，表达式原文里没有"
         ],
         "confirmation": "static"
       },
@@ -872,28 +875,218 @@
     }
   ],
   "profile": {
-    "statements_done": 12,
-    "statements_total": 12,
-    "missing": [],
+    "total": 11,
+    "done": 11,
+    "skipped": 0,
+    "pending": [],
+    "complete": true,
+    "completion": 1.0,
+    "ask": 0,
+    "check": 1,
+    "statements": [
+      {
+        "id": "S001",
+        "kind": "rows",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "范围内的总行数",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S002",
+        "kind": "columns",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "第一轮·列画像：opp_id … etl_time",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F002",
+          "F003",
+          "F004",
+          "F005",
+          "F006",
+          "F007",
+          "F008",
+          "F009",
+          "F010",
+          "F011",
+          "F012",
+          "F013",
+          "F014"
+        ]
+      },
+      {
+        "id": "S003",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：候选粒度键（data_date, opp_id）在范围内唯一吗",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F013",
+          "F001"
+        ]
+      },
+      {
+        "id": "S004",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F013",
+          "F001"
+        ]
+      },
+      {
+        "id": "S005",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：每个 data_date 分区里候选粒度键唯一吗",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F013",
+          "F001"
+        ]
+      },
+      {
+        "id": "S006",
+        "kind": "check",
+        "tier": "check",
+        "priority": 9,
+        "purpose": "粒度键（opp_id, data_date）唯一吗——工具按说明书声明起草",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F013"
+        ]
+      },
+      {
+        "id": "S007",
+        "kind": "freq",
+        "tier": "must",
+        "priority": 1,
+        "purpose": "取值频次：prod_code, stage_code, stage_name, status_name, manager_id（每个值多少行）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F005",
+          "F007",
+          "F008",
+          "F009",
+          "F010"
+        ]
+      },
+      {
+        "id": "S008",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：prod_code 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S009",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：stage_code 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S010",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：manager_id 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S011",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：opp_id 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S012",
+        "kind": "map",
+        "tier": "must",
+        "priority": 1,
+        "purpose": "码值与名称的对应：stage_code→stage_name",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F007",
+          "F008"
+        ]
+      }
+    ],
+    "target": "dws.dwb_opp_info_d",
+    "is_view": false,
+    "base_tables": [
+      "ods.ods_cust_info",
+      "ods.ods_opp_info"
+    ],
     "surprises": [
       {
         "text": "prod_code 的取值 INS（30 行）、DEP（25 行）、FND（23 行）、LOA（21 行）、WM（21 行） 在表达式原文和注释里找不到",
         "fields": [
           "F005"
         ],
-        "role": "dimension"
+        "role": "dimension",
+        "id": "U14e3",
+        "handled": true,
+        "dismiss_reason": ""
+      },
+      {
+        "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
+        "fields": [],
+        "role": "",
+        "id": "U2324",
+        "handled": true,
+        "dismiss_reason": ""
       },
       {
         "text": "stage_code 的取值 10（41 行）、40（31 行）、30（26 行）、20（22 行） 在表达式原文和注释里找不到",
         "fields": [
           "F007"
         ],
-        "role": "dimension"
-      },
-      {
-        "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
-        "fields": [],
-        "role": ""
+        "role": "dimension",
+        "id": "U2905",
+        "handled": true,
+        "dismiss_reason": ""
       }
     ],
     "questions": [

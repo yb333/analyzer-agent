@@ -4,13 +4,13 @@
     对象本体技能  dws-object-ontology/run.py --object-dir {网目录} …
         prepare（认出资产目录 + 跨表事实 + 骨架）→ inspect（一个老家一页，带预填的块）→ put（一块一块合并）→ check（提醒 + 按指向起草语句）
         → dbkit 执行 → log-profile（按编号记，每个指向一行）→ log（模型自己的检查，--try 先试算）→ report → render
-                                        → {网目录}/object_model.md | .json | .html
+                                        → {网目录}/object_model.json | .html（不出 Markdown，报告都打到屏幕）
 
 验证：网目录下直接放着或隔一层业务文件夹的资产目录都自动认出来；散在别处的用 --assets；之后只凭登记；
 哪个阶段缺什么是 exit 2 并指出路；每个阶段做完都打印下一步；产物落位（模型在根，过程件在 _internal/object/）；
 一块一块 put 时同名对象替换；语句编号只增不减；结果没变不重复记、记结果时带的阈值主张生效；
 模型随时能出，缺口与提醒写在抬头（不拦）；指向都验过、主表已验证后升到已验证；
-CLI 实际产出的跨表事实 / 画像脚本 / 结构文档 / 检查报告 / 模型与 expected/ 黄金逐行一致。
+CLI 实际产出的跨表事实（inspect 全文）/ 画像脚本 / 结构文档 / 检查报告与 expected/ 黄金逐行一致；过程件里没有一个 md。
 数据环节模拟模型的做法：用 dbkit 的本地替身在 sqlite 假库上执行 SQL，把结果 JSON 原样存盘再记（主张由模型写）。
 
 运行:
@@ -137,7 +137,7 @@ def verified(flow):
     ev = oc.judge(oc.read_log(_work(obj) / "data_log.jsonl"), script=script)
     puts = _put_blocks(obj, reference_model(facts, ev), flow["tmp"], "data")
     return {"obj": obj, "facts": facts, "evidence": ev, "puts": puts,
-            "check": _at(obj, "--stage", "check"), "render": _at(obj, "--stage", "render", "--round", "2")}
+            "check": _at(obj, "--stage", "check"), "render": _at(obj, "--stage", "render")}
 
 
 class TestEntryAndPreparation:
@@ -167,15 +167,16 @@ class TestEntryAndPreparation:
         r = flow["prepare"]
         assert r.returncode == 0, r.stderr
         work = _work(flow["obj"])
-        assert {"assets.json", "facts.md", "model_skeleton.json"} <= {p.name for p in work.iterdir()}
+        assert {"assets.json", "model_skeleton.json"} <= {p.name for p in work.iterdir()}
+        assert not list(work.rglob("*.md")), "过程件只有 JSON，不出 Markdown"
         assert "检查语句: " not in r.stdout                                 # 还没有模型：不出语句
         manifest = json.loads(_read(work / "assets.json"))
         assert manifest["mode"] == "auto" and manifest["schema_version"] == "2"
         assert [Path(a["dir"]).name for a in manifest["assets"]] == ASSETS
         assert "认出 5 个资产目录：DIM_CUSTOMER、DWB_OPP_APPROVAL_D、DWB_OPP_FCST_M、DWB_OPP_INFO_D、DWB_OPP_PLAN_D" in r.stdout
         assert "资产说明书：已验证 5 张" in r.stdout and "跨表事实概要：5 张表" in r.stdout and "| `cust_id` | DIM_CUSTOMER（客户） | 3 | 3 | verified |" in r.stdout
-        assert "## 指向" not in r.stdout                                  # 全文只落 facts.md，不刷屏
-        assert _read(work / "facts.md") == _read(EXPECTED / "facts.md")
+        assert "## 指向" not in r.stdout                                  # 全文走 --stage inspect，不刷屏
+        assert _at(flow["obj"], "--stage", "inspect").stdout == _read(EXPECTED / "facts.txt")     # 跨表事实全文 = 黄金
         sk = json.loads(_read(work / "model_skeleton.json"))
         assert [o["name"] for o in sk["objects"]] == ["客户", "机会点", "机会点审批单"]
         for must in ("下一步", "--stage inspect --object", "--stage put --file", "--stage schema", "--stage check"):
@@ -303,11 +304,11 @@ class TestPutAndCheck:
     def test_static_model_is_a_draft_and_still_renders(self, flow):
         r = flow["render_static"]
         assert r.returncode == 0 and "状态 draft" in r.stdout and "向用户汇报" in r.stdout
-        assert sorted(p.name for p in flow["obj"].iterdir()) == sorted(["_internal", "object_model.html", "object_model.json", "object_model.md"] + ASSETS)
-        md = _read(flow["obj"] / "object_model.md")
-        assert "**草稿**（对象未验证 3 个）" in md and "未验证 7、没法验 5）" in md
+        assert sorted(p.name for p in flow["obj"].iterdir()) == sorted(["_internal", "object_model.html", "object_model.json"] + ASSETS)
         full = json.loads(_read(flow["obj"] / "object_model.json"))
         assert full["status"] == "draft" and len(full["nodes"]) == 5 and len(full["edges"]) == 7
+        assert sum(1 for o in full["objects"] if o["status"] == "draft") == 3                 # 对象未验证 3 个
+        assert full["coverage"]["pointer_states"] == {"data": 0, "data_warn": 0, "refuted": 0, "unchecked": 7, "static": 5}
         html = _read(flow["obj"] / "object_model.html")
         assert "__PAYLOAD__" not in html and "const DATA = JSON.parse" in html
 
@@ -371,7 +372,8 @@ class TestDataChecks:
     def test_report_rejudges_everything_and_matches_the_golden(self, flow):
         r = flow["report"]
         assert r.returncode == 0 and "已重判 10 笔检查：成立 6｜不成立 3｜其余只留证或判不了" in r.stdout and "指向检查：7 行（每个指向一行）" in r.stdout
-        assert _read(_work(flow["obj"]) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
+        assert r.stdout.endswith(_read(EXPECTED / "verification_report.txt"))          # 报告打到屏幕，不落文件
+        assert not (_work(flow["obj"]) / "verification_report.md").exists()
 
     def test_log_contract_errors_exit_2(self, flow, tmp_path):
         obj, good = flow["obj"], MODEL_CHECKS[0]
@@ -400,14 +402,15 @@ class TestVerifiedModel:
         assert "  - 机会点：已验证｜指向 3 条：通过 2、含告警 1、未通过 0、未验证 0" in r.stdout
         assert "都记过了" in r.stdout and "--stage render" in r.stdout
 
-    def test_render_writes_three_files_and_matches_the_golden(self, verified):
+    def test_render_writes_json_and_html_only(self, verified):
         r = verified["render"]
         assert r.returncode == 0 and "状态 verified；缺口 0｜提醒 0" in r.stdout and "网页视图" in r.stdout, r.stderr
-        md = _read(verified["obj"] / "object_model.md")
-        assert "第 2 轮" in md and "**已验证**" in md
-        gold = _read(EXPECTED / "object_model.verified.md").replace("第 1 轮", "第 2 轮")
-        assert _norm(md) == gold
+        assert sorted(p.name for p in verified["obj"].iterdir() if p.is_file()) == ["object_model.html", "object_model.json"]
+        html = _read(verified["obj"] / "object_model.html")
+        assert "__PAYLOAD__" not in html and "const DATA = JSON.parse" in html
         full = json.loads(_read(verified["obj"] / "object_model.json"))
+        payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))
+        assert payload["model"]["objects"] == full["objects"] and payload["model"]["edges"] == full["edges"]   # HTML 只从 JSON 渲染
         assert full["status"] == "verified" and len(full["checks"]) == 10
         assert {o["name"]: o["status"] for o in full["objects"]} == {"机会点": "verified", "客户": "verified", "审批单": "verified",
                                                                     "产品": "dangling", "客户经理": "dangling", "区域": "dangling"}

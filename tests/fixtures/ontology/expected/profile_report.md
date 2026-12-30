@@ -1,17 +1,45 @@
 # 画像报告：DWB_CUST_ASSET_D
 
-- 行数 400（范围：全表）｜画像语句 23/23 条已记
+- 行数 400（范围：全表）｜全景（必做）20 条：已记 20｜跳过 0｜待跑 0｜完成度 100%（跑完了）｜第二档 2 条｜标准检查 1 条)
 
-## 意外清单（7 条）
-工具算得出、现有逻辑解释不了的。每条要么在说明书里有解释，要么进 conflicts。
+## 画像的账（每条语句的状态）
 
-- cust_type 的取值 P（201 行）、C（199 行） 在表达式原文和注释里找不到
-- region_id → region_name 不是一对一：R03 对应 ['区域03', '区域03（旧）']
-- overdue_loa_bal 有负数 8 行（2.0%）
-- cert_no 的空值跟着 cust_type 走：cust_type=C 时 100% 为空（199 行）；=P 时 0% 为空（201 行）
-- first_txn_date 和 last_txn_date 要么都有值要么都为空（同进同出；同时为空 36 行）
-- first_txn_date 和 contact_phone 要么都有值要么都为空（同进同出；同时为空 36 行）
-- last_txn_date 和 contact_phone 要么都有值要么都为空（同进同出；同时为空 36 行）
+| 编号 | 优先级 | 做什么 | 状态 | 备注 |
+|---|---|---|---|---|
+| S001 | P0 行数与粒度键 | 范围内的总行数 | 已记 |  |
+| S002 | P0 行数与粒度键 | 第一轮·列画像：cust_id … dep_txn_m1 | 已记 |  |
+| S003 | P0 行数与粒度键 | 第一轮·列画像：dep_txn_m3 … wea_avg_m1 | 已记 |  |
+| S004 | P0 行数与粒度键 | 第一轮·列画像：wea_avg_m3 … loa_bal_m1 | 已记 |  |
+| S005 | P0 行数与粒度键 | 第一轮·列画像：loa_bal_m3 … ins_cnt_m1 | 已记 |  |
+| S006 | P0 行数与粒度键 | 第一轮·列画像：ins_cnt_m3 … bon_txn_m1 | 已记 |  |
+| S007 | P0 行数与粒度键 | 第一轮·列画像：bon_txn_m3 … is_risk_cust | 已记 |  |
+| S008 | P0 行数与粒度键 | 第一轮·列画像：first_txn_date … del_flag | 已记 |  |
+| S009 | P0 行数与粒度键 | 粒度键分析：候选粒度键（cust_id, data_date）在范围内唯一吗 | 已记 |  |
+| S010 | P0 行数与粒度键 | 粒度键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的） | 已记 |  |
+| S011 | P0 行数与粒度键 | 粒度键分析：每个 data_date 分区里候选粒度键唯一吗 | 已记 |  |
+| S012 | P1 每列的取值 | 取值频次：region_id, cust_type, cust_type_name, region_name, branch_id…（每个值多少行） | 已记 |  |
+| S013 | P1 每列的取值 | 取值频次：is_hold_wea_12m, is_hold_fnd_12m, is_hold_loa_12m, is_hold_ins_12m, is_hold_bon_12m…（每个值多少行） | 已记 |  |
+| S020 | P1 每列的取值 | 码值与名称的对应：cust_type→cust_type_name、region_id→region_name | 已记 |  |
+| S014 | P2 列间关系 | 函数依赖：cust_type 解释了哪些列（每个取值下各列有几个不同值） | 已记 |  |
+| S015 | P2 列间关系 | 函数依赖：cust_lvl 解释了哪些列（每个取值下各列有几个不同值） | 已记 |  |
+| S016 | P2 列间关系 | 函数依赖：region_id 解释了哪些列（每个取值下各列有几个不同值） | 已记 |  |
+| S017 | P2 列间关系 | 函数依赖：branch_id 解释了哪些列（每个取值下各列有几个不同值） | 已记 |  |
+| S018 | P2 列间关系 | 函数依赖：cust_id 解释了哪些列（每个取值下各列有几个不同值） | 已记 |  |
+| S019 | P2 列间关系 | 互斥与同进同出：cert_no×first_txn_date；cert_no×last_txn_date；cert_no×contact_phone；first_txn_date×last_txn_date；first_txn_date×contact_phone；last_txn_date×contact_phone | 已记 |  |
+| S021 | 标准检查 | 粒度键（cust_id, data_date）唯一吗——工具按说明书声明起草 | 已记 |  |
+| S022 | 第二档 | 条件非空：cert_no 的空值跟着谁走——按 region_id, cust_type, branch_id, is_hold_dep… 看 | 已记 |  |
+| S023 | 第二档 | 条件非空：cert_no 的空值跟着谁走——按 is_hold_bon_12m, cust_lvl, is_risk_cust… 看 | 已记 |  |
+
+## 意外清单（7 条：已有下文 0 条、还没有下文 7 条）
+工具算得出、现有逻辑解释不了的。每条要有下文：在说明书某条的 evidence 里写它的编号并解释，或写进 conflicts（evidence 里写编号），或 `--stage profile --dismiss 编号 --reason "…"` 标为不是问题。没有下文的，`--stage check` 会报缺口。
+
+- U17f8 cert_no 的空值跟着 cust_type 走：cust_type=C 时 100% 为空（199 行）；=P 时 0% 为空（201 行）
+- U2dd3 last_txn_date 和 contact_phone 要么都有值要么都为空（同进同出；同时为空 36 行）
+- U5fd3 first_txn_date 和 last_txn_date 要么都有值要么都为空（同进同出；同时为空 36 行）
+- U7ae1 overdue_loa_bal 有负数 8 行（2.0%）
+- Ua080 cust_type 的取值 P（201 行）、C（199 行） 在表达式原文和注释里找不到
+- Uc7b9 first_txn_date 和 contact_phone 要么都有值要么都为空（同进同出；同时为空 36 行）
+- Uec56 region_id → region_name 不是一对一：R03 对应 ['区域03', '区域03（旧）']
 
 ## 留给你的问题（11 条）
 按角色套出来的问句：答得了的写进说明书（含义、空值含义、码表、矛盾），答不了的自己写 SQL 查；带 `--stage ask` 的是第二档——问到了才出题（条件非空、分位、标签蕴含、两列对应），执行后 `--stage log-profile` 记下。

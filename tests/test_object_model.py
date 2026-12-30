@@ -8,7 +8,7 @@
     查没查数据如实   指向的状态由工具按指向检查算；对象升到「已验证」要求主表的说明书已验证、指进来的指向都验过（通过 / 阈值内 / 标了失效）；
                     没对上又没交代是缺口；写了 data 的其它信息要引用有结论的检查
     推导            边只到主表、一个表对一个对象一条；同一个对象的任意两组键可直连；没有主表的对象悬空、不画边
-    渲染            Markdown / json / html 同源；参考模型的静态版与数据验证版与黄金一致；模型写得再不规范也不抛
+    渲染            json / html 同源（不出 Markdown，报告打到屏幕）；跨表事实全文、检查报告、画像脚本与黄金一致；模型写得再不规范也不抛
 运行:
     pytest tests/test_object_model.py -v
 """
@@ -80,7 +80,7 @@ class TestSpecIsTheSingleSource:
 
     def test_expected_dir_contents(self):
         assert sorted(p.name for p in EXPECTED.iterdir()) == [
-            "facts.md", "object_model.static.md", "object_model.verified.md", "profile.sql", "schema.md", "verification_report.md"]
+            "facts.txt", "profile.sql", "schema.md", "verification_report.txt"]            # 只有 stdout 文本 + 脚本的黄金，没有交付物 md
 
 
 class TestPutBlock:
@@ -252,7 +252,7 @@ class TestDataHonesty:
                                  "actions": [{"name": 1, "acts_on": [], "recorded_in": "x"}], "issues": [1, {"affects": "x"}]}):
             r = om.check_model(junk, built["facts"], built["evidence"])
             assert r["status"] == "draft"
-            om.materialize(junk, built["facts"], built["evidence"]) and om.render_model(junk, built["facts"], built["evidence"])
+            om.render_html(om.materialize(junk, built["facts"], built["evidence"]), built["facts"])
             full = om.materialize(junk, built["facts"], built["evidence"])
             json.dumps(full, ensure_ascii=False)                                           # 推出来的东西都能落盘
 
@@ -309,28 +309,26 @@ class TestMaterializeAndRender:
         assert obj["status"] == "verified" and obj["holders"] == [PLAN, FCST, APPL] and obj["actions"] == ["审批通过并转化", "直接创建", "阶段推进", "赢单 / 输单", "客户转派"]
         assert obj["pointers"][1]["stats"]["orphan_cnt"] == 3 and "member_of" not in obj["pointers"][0]
 
-    def test_markdown_json_html_come_from_the_same_content(self, built):
+    def test_json_and_html_come_from_the_same_content(self, built):
         root = str(built["root"])
         full = om.materialize(built["model"], built["facts"], built["evidence"], object_dir=root)
-        md = om.render_model(built["model"], built["facts"], built["evidence"], object_dir=root)
         html = om.render_html(full, built["facts"])
-        assert md.startswith("# 对象语义模型（网）：6 个对象 · 5 张表") and "> 状态：**已验证**" in md and "没有提醒" in md
-        assert "指向同一个对象的任意两组键可以直接相等 join，不必经过主表" in md
-        assert "## 全网" in md and "| **机会点** | DWB_OPP_INFO_D · `opp_id` | DWB_OPP_INFO_D、DWB_OPP_PLAN_D、DWB_OPP_FCST_M | 3 张 | 产品、审批单、客户、客户经理 | 已验证 |" in md
-        assert "## 表 × 指向" in md and "| DWB_OPP_PLAN_D | 机会点 | `opp_id` 所属机会点 | `cust_id` 建方案时的客户 |  |  |  |  |" in md
-        assert "| DWB_OPP_FCST_M | `opp_id` | 所属机会点 | 验证通过（含告警） | 663 | 660 | 99.6% |  |" in md
-        assert "## 对象：客户经理" in md and "- 标识：`manager_id`（客户经理编号）" in md and "主表：没有主表（网里只有指向它的列）" in md
         payload = json.loads(re.search(r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))
-        assert payload["model"]["status"] == "verified" and set(payload["assets"]) == {INFO, PLAN, FCST, APPL, CUST}
+        assert payload["model"]["status"] == "verified" and payload["model"]["objects"] == full["objects"] and payload["model"]["edges"] == full["edges"]
+        assert set(payload["assets"]) == {INFO, PLAN, FCST, APPL, CUST}                          # 各表的族与列塞进页面供下钻
         assert "__PAYLOAD__" not in html and "const DATA = JSON.parse" in html
+        assert "指向同一个对象的任意两组键可以直接相等 join" in html and "可直接连接" in html    # 人看得出谁能直连谁
+        assert not list(Path(root).glob("*.md"))                                                   # 交付物只有 json + html
+
+    def test_the_static_model_is_a_draft_and_still_renders(self, built):
+        full = om.materialize(built["static"], built["facts"], None, object_dir=str(built["root"]))
+        assert full["status"] == "draft" and full["coverage"]["pointer_states"] == {"data": 0, "data_warn": 0, "refuted": 0, "unchecked": 7, "static": 5}
+        assert sum(1 for o in full["objects"] if o["status"] == "draft") == 3
+        html = om.render_html(full, built["facts"])
+        assert "草稿" in html and "__PAYLOAD__" not in html
 
     def test_golden_files(self, built):
-        root = str(built["root"])
-        assert ov.render_facts(built["facts"]) == (EXPECTED / "facts.md").read_text(encoding="utf-8")
-        assert _norm(om.render_model(built["static"], built["facts"], None, object_dir=root)) == \
-            (EXPECTED / "object_model.static.md").read_text(encoding="utf-8")
-        assert _norm(om.render_model(built["model"], built["facts"], built["evidence"], object_dir=root)) == \
-            (EXPECTED / "object_model.verified.md").read_text(encoding="utf-8")
-        assert oc.render_verification_report(built["evidence"], "网") == (EXPECTED / "verification_report.md").read_text(encoding="utf-8")
+        assert ov.render_facts(built["facts"]) == (EXPECTED / "facts.txt").read_text(encoding="utf-8")
+        assert oc.render_verification_report(built["evidence"], "网") == (EXPECTED / "verification_report.txt").read_text(encoding="utf-8")
         assert re.sub(r"生成时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "生成时间：<T>", oc.render_script_sql(built["script"])) == \
             (EXPECTED / "profile.sql").read_text(encoding="utf-8")

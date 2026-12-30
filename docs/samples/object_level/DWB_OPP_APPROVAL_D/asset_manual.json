@@ -67,7 +67,8 @@
       "DDL 主键 (apply_no, data_date)",
       "DDL：PARTITION BY RANGE (data_date)",
       "每日重写当天分区（写入方式 TRUNCATE PARTITION）",
-      "C001：apply_no, data_date 唯一性成立（去重键数 = 行数）"
+      "C001：apply_no, data_date 唯一性成立（去重键数 = 行数）",
+      "画像 U2324：假库里只有一个数据日期，去掉 data_date 看起来仍唯一；按日快照在全表范围内 data_date 必须在粒度键里"
     ],
     "confirmation": "data"
   },
@@ -139,7 +140,8 @@
         "nullable_meaning": "",
         "evidence": [
           "来源 ods.ods_opp_apply_di",
-          "全链路直取"
+          "全链路直取",
+          "画像 Uc761：prod_code 的码值来自上游源表的分类字段，本表全链路直取，表达式原文里没有"
         ],
         "confirmation": "static"
       },
@@ -176,7 +178,8 @@
         "unit": "",
         "nullable_meaning": "审批中的单子 approve_date 为空",
         "evidence": [
-          "中文名是表达式里的 CASE 翻译的；代码本身全链路直取"
+          "中文名是表达式里的 CASE 翻译的；代码本身全链路直取",
+          "画像 Ua124：approve_status 的码值来自上游源表的分类字段，本表全链路直取，表达式原文里没有"
         ],
         "confirmation": "static"
       },
@@ -736,28 +739,226 @@
     }
   ],
   "profile": {
-    "statements_done": 13,
-    "statements_total": 13,
-    "missing": [],
+    "total": 12,
+    "done": 12,
+    "skipped": 0,
+    "pending": [],
+    "complete": true,
+    "completion": 1.0,
+    "ask": 0,
+    "check": 1,
+    "statements": [
+      {
+        "id": "S001",
+        "kind": "rows",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "范围内的总行数",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S002",
+        "kind": "columns",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "第一轮·列画像：apply_no … etl_time",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F002",
+          "F003",
+          "F004",
+          "F005",
+          "F006",
+          "F007",
+          "F008",
+          "F009",
+          "F010",
+          "F011",
+          "F012"
+        ]
+      },
+      {
+        "id": "S003",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：候选粒度键（apply_no, data_date）在范围内唯一吗",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F011"
+        ]
+      },
+      {
+        "id": "S004",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F011"
+        ]
+      },
+      {
+        "id": "S005",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：每个 data_date 分区里候选粒度键唯一吗",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F011"
+        ]
+      },
+      {
+        "id": "S006",
+        "kind": "check",
+        "tier": "check",
+        "priority": 9,
+        "purpose": "粒度键（apply_no, data_date）唯一吗——工具按说明书声明起草",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F011"
+        ]
+      },
+      {
+        "id": "S007",
+        "kind": "freq",
+        "tier": "must",
+        "priority": 1,
+        "purpose": "取值频次：cust_id, prod_code, approve_status, approve_status_name, approve_user（每个值多少行）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F002",
+          "F003",
+          "F006",
+          "F007",
+          "F010"
+        ]
+      },
+      {
+        "id": "S008",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：prod_code 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S009",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：approve_status 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S010",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：cust_id 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S011",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：apply_no 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S012",
+        "kind": "mutex",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "互斥与同进同出：approve_date×opp_id",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S013",
+        "kind": "map",
+        "tier": "must",
+        "priority": 1,
+        "purpose": "码值与名称的对应：approve_status→approve_status_name",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F006",
+          "F007"
+        ]
+      }
+    ],
+    "target": "dws.dwb_opp_approval_d",
+    "is_view": false,
+    "base_tables": [
+      "ods.ods_opp_apply"
+    ],
     "surprises": [
       {
-        "text": "prod_code 的取值 DEP（23 行）、INS（22 行）、FND（21 行）、WM（20 行）、LOA（14 行） 在表达式原文和注释里找不到",
-        "fields": [
-          "F003"
-        ],
-        "role": "dimension"
+        "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
+        "fields": [],
+        "role": "",
+        "id": "U2324",
+        "handled": true,
+        "dismiss_reason": ""
       },
       {
         "text": "approve_status 的取值 1（55 行）、0（25 行）、2（20 行） 在表达式原文和注释里找不到",
         "fields": [
           "F006"
         ],
-        "role": "dimension"
+        "role": "dimension",
+        "id": "Ua124",
+        "handled": true,
+        "dismiss_reason": ""
       },
       {
-        "text": "候选粒度键去掉 data_date 仍然唯一——这一列可能是多余的键（或范围内只有一个取值）",
-        "fields": [],
-        "role": ""
+        "text": "prod_code 的取值 DEP（23 行）、INS（22 行）、FND（21 行）、WM（20 行）、LOA（14 行） 在表达式原文和注释里找不到",
+        "fields": [
+          "F003"
+        ],
+        "role": "dimension",
+        "id": "Uc761",
+        "handled": true,
+        "dismiss_reason": ""
       }
     ],
     "questions": [

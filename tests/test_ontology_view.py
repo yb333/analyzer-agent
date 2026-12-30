@@ -28,7 +28,7 @@ sys.path.insert(0, str(ONT_FIX))
 import ontology_view as ov  # noqa: E402
 from _golden import make_asset_dir  # noqa: E402
 
-EMPTY_EVIDENCE = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": []}
+EMPTY_EVIDENCE = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": [], "surprises": []}
 
 
 @pytest.fixture(scope="module")
@@ -51,7 +51,8 @@ class TestLoadContract:
 
     def test_dossier_shape(self, dossier):
         assert set(dossier) == {"schema_version", "provenance", "asset", "fields", "relations", "constraints",
-                                "templates", "skeleton", "data_evidence"}
+                                "templates", "skeleton", "data_evidence", "profile_ledger"}          # 画像的账（跳过 / 不是问题）是过程件
+        assert dossier["asset"]["is_view"] is False and dossier["asset"]["base_tables"] == ["dws.tmp_cust_asset_detail", "ods.dim_region"]
         assert dossier["schema_version"] == "dossier/1"
         assert dossier["asset"]["name"] == "DWB_CUST_ASSET_D" and dossier["asset"]["target_full"] == "dws.dwb_cust_asset_d"
         assert len(dossier["fields"]) == 132 and dossier["fields"][0]["id"] == "F001"
@@ -90,7 +91,7 @@ class TestLoadContract:
             out.unlink()
 
     def test_manual_goes_next_to_asset_report(self, asset_dir):
-        assert ov.manual_path_of(asset_dir) == asset_dir / "asset_manual.md"
+        assert ov.manual_path_of(asset_dir) == asset_dir / "asset_manual.json"      # 说明书只有 JSON（HTML 同名、从它渲染）
         assert ov.work_dir_of(asset_dir) == asset_dir / "_internal" / "ontology"
 
 
@@ -199,7 +200,7 @@ class TestSummary:
     def test_recorded_checks_and_truncation(self, dossier):
         dossier["data_evidence"] = {**EMPTY_EVIDENCE, "checks": [{"id": "C001", "holds": True}, {"id": "C002", "holds": False}],
                                     "rows": 400}
-        assert "- 已记录 2 笔检查（成立 1｜不成立 1｜其余只留证或判不了），行数 400——明细见 `verification_report.md`" \
+        assert "- 已记录 2 笔检查（成立 1｜不成立 1｜其余只留证或判不了），行数 400——明细见 `--stage report`" \
             in ov.render_dossier(dossier)
         short = ov.render_dossier(dossier, max_lines=20)
         assert "概要超长已截断" in short and short.count("\n") <= 20

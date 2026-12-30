@@ -533,9 +533,144 @@
     }
   ],
   "profile": {
-    "statements_done": 9,
-    "statements_total": 9,
-    "missing": [],
+    "total": 8,
+    "done": 8,
+    "skipped": 0,
+    "pending": [],
+    "complete": true,
+    "completion": 1.0,
+    "ask": 0,
+    "check": 1,
+    "statements": [
+      {
+        "id": "S001",
+        "kind": "rows",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "范围内的总行数",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S002",
+        "kind": "columns",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "第一轮·列画像：opp_id … etl_time",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F002",
+          "F003",
+          "F004",
+          "F005",
+          "F006",
+          "F007",
+          "F008"
+        ]
+      },
+      {
+        "id": "S003",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：候选粒度键（fcst_month, opp_id）在范围内唯一吗",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F002",
+          "F001"
+        ]
+      },
+      {
+        "id": "S004",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F002",
+          "F001"
+        ]
+      },
+      {
+        "id": "S005",
+        "kind": "key",
+        "tier": "must",
+        "priority": 0,
+        "purpose": "粒度键分析：每个 data_date 分区里候选粒度键唯一吗",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F002",
+          "F001"
+        ]
+      },
+      {
+        "id": "S006",
+        "kind": "check",
+        "tier": "check",
+        "priority": 9,
+        "purpose": "粒度键（opp_id, fcst_month, data_date）唯一吗——工具按说明书声明起草",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F001",
+          "F002",
+          "F007"
+        ]
+      },
+      {
+        "id": "S007",
+        "kind": "freq",
+        "tier": "must",
+        "priority": 1,
+        "purpose": "取值频次：fcst_month（每个值多少行）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": [
+          "F002"
+        ]
+      },
+      {
+        "id": "S008",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：fcst_month 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      },
+      {
+        "id": "S009",
+        "kind": "fd",
+        "tier": "must",
+        "priority": 2,
+        "purpose": "函数依赖：opp_id 解释了哪些列（每个取值下各列有几个不同值）",
+        "status": "logged",
+        "reason": "",
+        "error": "",
+        "field_ids": []
+      }
+    ],
+    "target": "dws.dwb_opp_fcst_m",
+    "is_view": false,
+    "base_tables": [
+      "ods.ods_opp_fcst"
+    ],
     "surprises": [],
     "questions": [],
     "key": {

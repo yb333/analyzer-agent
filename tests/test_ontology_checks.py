@@ -35,7 +35,8 @@ from _reference_manual import reference_manual  # noqa: E402
 from _sqlite_sim import MODEL_CHECKS, make_db, run_sql, to_csv, to_json  # noqa: E402
 
 T = "dws.dwb_cust_asset_d"
-EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": [], "ids": {}}
+EMPTY = {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": [], "ids": {},
+         "surprises": []}
 
 
 @pytest.fixture(scope="module")
@@ -69,30 +70,34 @@ def _table(columns, rows):
 
 
 class TestProfileScriptIsFactsOnly:
-    def test_rows_and_column_chunks_only(self, dossier):
+    def test_upfront_is_rows_columns_and_key_analysis(self, dossier):
+        """全景第一步 prepare 时一次出全：行数 + 每 20 列一条的列指标 + 候选粒度键分析（DDL 就能定的），全是必做 P0。"""
         script = ovc.build_profile_script(dossier)
         kinds = [s["kind"] for s in script["statements"]]
-        assert kinds[0] == "rows" and kinds.count("columns") == 7 and len(kinds) == 8
+        assert kinds[0] == "rows" and kinds.count("columns") == 7 and kinds.count("key") == 3 and len(kinds) == 11
         covered = [i for s in script["statements"] if s["kind"] == "columns" for i in s["field_ids"]]
         assert covered == [f["id"] for f in dossier["fields"]]
+        assert all(s["tier"] == "must" and s["priority"] == 0 for s in script["statements"])
+        assert script["plan"] == {"upfront": 11, "must": 11, "ask": 0, "check": 0}
 
     def test_no_judgement_queries_and_header_says_how_to_log(self, dossier):
-        """不含粒度检查、不含取值 Top-N：那些是模型按自己的疑问决定要不要查的。"""
+        """不含取值 Top-N、不含模型自己疑问的查询：那些要等形态出来按规则追加，或模型问到了才出。"""
         sql = ovc.render_script_sql(ovc.build_profile_script(dossier))
-        for word in ("DISTINCT cust_id, data_date", "GROUP BY", "ORDER BY", "LIMIT", "FETCH"):
+        for word in ("ORDER BY", "LIMIT", "FETCH"):
             assert word not in sql, word
+        assert "DISTINCT cust_id, data_date" in sql                          # 候选粒度键的唯一性是事实，第一步就算
         assert "--stage log-profile --result-file profile/results 记下" in sql and "dbkit" in sql
 
     def test_each_statement_is_its_own_runnable_file(self, dossier, tmp_path):
         """内网的库访问工具只认 select / with 开头的单条脚本：每条语句一个文件，第一行就是语句本身，不带注释和分号。"""
         script = ovc.build_profile_script(dossier)
         files = ovc.write_script_files(script, tmp_path / "profile")
-        assert len(files) == len(script["statements"]) == 8
+        assert len(files) == len(script["statements"]) == 11
         for f, s in zip(files, script["statements"]):
             text = f.read_text(encoding="utf-8")
             assert text.splitlines()[0].upper().startswith("SELECT") and ";" not in text and not text.lstrip().startswith("--")
             assert s["id"].replace(" ", "_") in f.name or s["id"] in f.name
-        assert files[0].name.startswith("01_") and files[-1].name.startswith("08_")
+        assert files[0].name.startswith("01_") and files[-1].name.startswith("11_")
 
     def test_readonly_single_statement_and_scope(self, dossier):
         script = ovc.build_profile_script(dossier, scope="data_date = '2026-12-18'")
@@ -289,8 +294,11 @@ class TestJudge:
         d, _, _ = _checked(asset_dir)
         de = d["data_evidence"]
         prof = de["profile"]
-        assert prof["rows"] == 400 and prof["missing"] == [] and prof["pending"] == []
-        assert prof["statements_done"] == prof["statements_total"] == 23 and prof["columns_profiled"] == 854   # 第一轮 8 + 必做 13 + 按需 2
+        assert prof["rows"] == 400 and prof["missing_metrics"] == [] and prof["pending"] == []
+        assert (prof["total"], prof["done"], prof["skipped"], prof["ask"], prof["check"]) == (20, 20, 0, 2, 1)   # 全景 20 + 第二档 2 + 标准检查 1
+        assert prof["complete"] is True and prof["completion"] == 1.0 and prof["columns_profiled"] == 854
+        assert {r["status"] for r in prof["statements"]} == {"logged"} and len(prof["statements"]) == 23
+        assert [(s["id"], len(s["text"]) > 0) for s in de["surprises"]] and len({s["id"] for s in de["surprises"]}) == len(de["surprises"])
         assert de["rows"] == 400 and len(de["fields"]) == 132 and sorted(de["statements"]) == [f"S{i:03d}" for i in range(1, 24)]
         f001 = de["fields"]["F001"]
         assert {"notnull": 400, "distinct": 100, "null_rate": 0.0, "len_min": 6, "len_avg": 6, "len_max": 6, "blank": 0,
@@ -317,8 +325,9 @@ class TestJudge:
         entries = [ovc.make_statement_result(rows_stmt["id"], ovc.parse_result_text(text), rows_stmt["fingerprint"]),
                    ovc.make_statement_result(cols_stmt["id"], ovc.parse_result_text(cut), cols_stmt["fingerprint"])]
         de = ovc.judge(dossier, entries)
-        assert de["rows"] == 400 and de["profile"]["missing"] == cols_stmt["metrics"][3:]
-        assert de["profile"]["statements_done"] == 2 and de["profile"]["pending"] == [s["id"] for s in script["statements"][2:]]
+        assert de["rows"] == 400 and de["profile"]["missing_metrics"] == cols_stmt["metrics"][3:]
+        assert de["profile"]["done"] == 2 and de["profile"]["pending"] == [s["id"] for s in script["statements"][2:]]
+        assert de["profile"]["complete"] is False and de["profile"]["completion"] == round(2 / 11, 4)
 
     def test_result_of_a_statement_that_changed_is_asked_to_rerun(self, dossier):
         script = ovc.build_profile_script(dossier)
@@ -405,7 +414,7 @@ class TestTieredProfile:
 
     def test_tier_one_is_small_and_ids_never_move(self, dossier, con):
         first = ovc.build_profile_script(dossier)
-        assert [s["kind"] for s in first["statements"]] == ["rows"] + ["columns"] * 7      # 没有第一轮的结果：出不了后面的
+        assert [s["kind"] for s in first["statements"]] == ["rows"] + ["columns"] * 7 + ["key"] * 3   # 第一步 DDL 就能定；没有它的结果：出不了第二步
         run_profile(dossier, con, manual=reference_manual(dossier))
         script = dossier["profile_script"]
         kinds = [s["kind"] for s in script["statements"]]
@@ -571,7 +580,8 @@ class TestReport:
         ex = ovc.explain_claim("a > 1", _table(["a"], [["x"]]))
         assert ex["holds"] is None and "数与字符串" in ex["note"]
         assert "改说明书" in report and "重查" in report
-        assert "画像：行数 400｜列指标 854｜画像语句 23/23 条已记" in report
+        assert "画像：行数 400｜列指标 854｜全景（必做）20 条：已记 20｜跳过 0｜待跑 0｜完成度 100%（跑完了）" in report
+        assert "## 画像的账（每条语句的状态）" in report and "| S001 | P0 行数与粒度键 | 范围内的总行数 | 已记 |  |" in report
         assert "形态：度量 100 · 枚举 19" in report and "恒空列" not in report and "常量列：region_lvl, etl_cycle" in report
 
     def test_report_before_any_record(self, dossier):

@@ -116,7 +116,8 @@ class TestSpecIsTheSingleSource:
         for m in junk:
             result = om.check_manual(m, dossier)
             assert result["status"] == "draft" and isinstance(result["gaps"], list)
-            om.render_manual(m, dossier)                                # 垃圾也能渲染，不抛异常
+            full = om.materialize(m, dossier)                          # 垃圾也能落成 JSON、渲染网页，不抛异常
+            json.dumps(full, ensure_ascii=False) and om.render_html(full)
 
     def test_manual_roundtrip(self, dossier, tmp_path):
         p = om.save_manual(om.manual_skeleton(dossier), tmp_path / "x" / "manual.json")
@@ -143,14 +144,21 @@ class TestReferenceManual:
         result = om.check_manual(manual, dossier)
         assert result["gaps"] == [] and result["reminders"] == [] and result["status"] == "draft"
         assert result["grain"] == {"done": False, "holds": None, "check_id": None}
-        assert _norm(om.render_manual(manual, dossier)) == (EXPECTED / "asset_manual.static.md").read_text(encoding="utf-8")
+        full = om.materialize(manual, dossier)                        # 说明书只有 JSON：静态版照样能出，状态草稿
+        assert full["status"] == "draft" and full["profile"] is None and full["notes"] == {"gaps": [], "reminders": []}
 
     def test_verified_version(self, checked):
         m = reference_manual(checked, with_data=True)
         result = om.check_manual(m, checked)
         assert result["gaps"] == [] and result["reminders"] == [] and result["status"] == "verified"
         assert result["grain"] == {"done": True, "holds": True, "check_id": "C001"}
-        assert _norm(om.render_manual(m, checked)) == (EXPECTED / "asset_manual.verified.md").read_text(encoding="utf-8")
+        full = om.materialize(m, checked)
+        assert full["status"] == "verified" and full["grain"] == {"fields": ["cust_id", "data_date"], "holds": True, "check_id": "C001", "unique_key": None}
+        prof = full["profile"]                                                   # 画像的账：全景跑完、每条意外都有下文，才到得了已验证
+        assert prof["complete"] is True and prof["done"] == prof["total"] and not prof["pending"]
+        assert prof["surprises"] and all(s["handled"] for s in prof["surprises"]) and all(s["id"] for s in prof["surprises"])
+        assert prof["target"] == "dws.dwb_cust_asset_d" and prof["is_view"] is False
+        assert {r["status"] for r in prof["statements"]} == {"logged"} and len(prof["statements"]) == prof["total"] + prof["ask"] + prof["check"]
         # 没有数据证据时，同一份说明书里写了 data 的条目都会被提醒，状态也升不上去
         plain = ov.load_dossier(make_asset_dir(), with_data=False)
         result = om.check_manual(m, plain)
@@ -203,9 +211,10 @@ class TestShapeAndVocabulary:
         assert note == "cust_id 的角色 '主键' 不在 关系 relation / 维度 dimension / 标签 label / 度量 measure / 属性 attribute / 审计 audit 里，按属性探索"
         assert "probably" in _at(result, "reminders", "catalog.groups[1]")[0]
         assert len(result["gaps"]) == 0
-        md = om.render_manual(m, dossier)
-        assert "**快照表**" in md and "| 主键 | P01 |" in md and "| probably |" in md and "time：maybe" in md
-        assert "| P01 | 键与数据日期 |  | 客户 + 数据日期唯一确定一行 | 关系 |" in md   # 族的角色由成员列推
+        full = om.materialize(m, dossier)                          # 不在建议范围的词原样进 JSON
+        assert full["row"]["kind"] == "快照表" and full["catalog"]["groups"][0]["meaning"] == "客户 + 数据日期唯一确定一行"
+        assert next(c for c in full["catalog"]["columns"] if c["name"] == "cust_id")["role_shown"] == "主键"
+        assert full["catalog"]["groups"][0]["role"] == "relation"   # 族的角色由成员列推
 
     def test_measure_and_enum_housekeeping(self, dossier, manual):
         m = copy.deepcopy(manual)
@@ -237,11 +246,11 @@ class TestDataHonesty:
         p15 = next(g for g in m["catalog"]["groups"] if g["id"] == "P15")
         assert p15["confirmation"] == "data" and "C006" in p15["evidence"][2]
         assert om.check_manual(m, checked)["reminders"] == []
-        assert "数据验证过（C006）" in om.render_manual(m, checked)
+        full = om.materialize(m, checked)
+        assert full["catalog"]["groups"][14]["confirmation"] == "data" and "C006" in full["catalog"]["groups"][14]["evidence"][2]
         # 规则被数据否证：规则条目自己也能标 data 并引用那笔不成立的检查
         rule = m["metrics"]["rules"][0]
         assert rule["confirmation"] == "data" and "C004" in rule["evidence"][1]
-        assert "｜确认程度：数据验证过（C004）" in om.render_manual(m, checked)
 
     def test_status_follows_the_grain_check(self, dossier, manual, checked):
         assert om.check_manual(manual, dossier)["status"] == "draft"              # 没查数据
@@ -277,10 +286,10 @@ class TestDataHonesty:
         assert r["status"] == "verified" and not [x for x in r["reminders"] if x["where"] == "row.unique_key"]
         full = om.materialize(m, d2)
         assert full["grain"]["unique_key"] is False and full["grain"]["holds"] is True
-        assert "已验证：没有唯一键（C001）" in om.render_manual(m, d2) and "已验证：没有唯一键" in om.render_html(full)
+        assert full["status"] == "verified" and full["data_checks"][0]["id"] == "C001" and "已验证：没有唯一键" in om.render_html(full)
         m2 = copy.deepcopy(manual)                                 # 没声明就是原来的意思：工具只认主张的真假，说法由声明决定
-        md2 = om.render_manual(m2, d2)
-        assert om.check_manual(m2, d2)["status"] == "verified" and "成立（C001）" in md2 and "没有唯一键" not in md2
+        full2 = om.materialize(m2, d2)
+        assert full2["status"] == "verified" and full2["grain"]["check_id"] == "C001" and full2["grain"]["unique_key"] is None
 
     def test_a_refuted_check_needs_a_follow_up(self, checked):
         """内网实测：agent 的主张和数据冲突，工具只说"不成立"，agent 就放着。现在没有下文 = 缺口，状态停在草稿。"""
@@ -319,8 +328,8 @@ class TestDataHonesty:
         result = om.check_manual(m, dossier)
         assert len(_at(result, "reminders", "conflicts[1].text")) == 1 and len(_at(result, "reminders", "conflicts[1].evidence")) == 1
         assert not _at(result, "reminders", "conflicts[0]")
-        md = om.render_manual(m, dossier)
-        assert "- 逻辑与数据不符：x（cust_id）｜依据：C005" in md
+        full = om.materialize(m, dossier)                          # 矛盾原样进 JSON：没依据的那条不拦
+        assert full["conflicts"][0] == {"kind": "逻辑与数据不符", "text": "x", "fields": ["F001"], "evidence": ["C005"]}
 
 
 class TestRemindersOnly:
@@ -377,35 +386,37 @@ class TestRemindersOnly:
         assert om.check_manual(manual, dossier)["reminders"] == []
 
 
-class TestRenderAndFormat:
-    def test_header_and_reminder_section(self, dossier, manual):
+class TestJsonOutput:
+    """说明书只有 JSON（HTML 从它渲染）：状态、缺口、提醒、检查记录都在 JSON 里。"""
+
+    def test_status_gaps_and_reminders_travel_in_the_json(self, dossier, manual):
         m = copy.deepcopy(manual)
         m["catalog"]["groups"] = m["catalog"]["groups"][1:]
         m["row"]["kind"] = "快照表"
         m["conflicts"] = [{"kind": "逻辑与数据不符", "text": "联系电话约一成空值"}]
-        md = om.render_manual(m, dossier)
-        assert md.startswith("# 资产说明书：DWB_CUST_ASSET_D\n\n> 状态：**草稿**（1 处缺口；粒度键还没用数据验证）｜第 1 轮｜生成时间 ")
-        assert "｜提醒 3 条：缺口 1｜提醒 2" in md.splitlines()[2]
-        assert "### 缺口 1 条（改了才能到已验证）" in md and "### 提醒 2 条（不影响出稿）" in md
-        assert "- catalog.groups：2 列没有归进任何族：F001 cust_id、F128 data_date" in md
-        assert "- conflicts[0].evidence：矛盾要带依据" in md
-        assert "| P15 | 联系电话 |" in md                                             # 正文照常出
+        full = om.materialize(m, dossier)
+        assert full["status"] == "draft" and len(full["notes"]["gaps"]) == 1 and len(full["notes"]["reminders"]) == 2
+        assert full["notes"]["gaps"][0] == {"where": "catalog.groups", "message": "2 列没有归进任何族：F001 cust_id、F128 data_date"}
+        assert [r["where"] for r in full["notes"]["reminders"]] == ["row.kind", "conflicts[0].evidence"]
+        assert full["row"]["kind"] == "快照表" and full["catalog"]["groups"][0]["id"] == "P02"   # 正文照常出
 
-    def test_static_and_verified_headers(self, dossier, manual, checked):
-        md = om.render_manual(manual, dossier)
-        assert "> 状态：**草稿**（粒度键还没用数据验证）｜第 1 轮" in md and "没有提醒" in md and "## 提醒" not in md
-        assert "- 粒度键：cust_id, data_date｜数据验证：未验证" in md
-        v = om.render_manual(reference_manual(checked, with_data=True), checked, round_no=2)
-        assert "> 状态：**已验证**｜第 2 轮" in v and "数据验证：成立（C001）" in v
-        assert "- C006 非空（contact_phone）：联系电话是不是每行都有（决定它算不算必有属性）｜主张 `null_cnt = 0` → 不成立" in v
-        assert v.count("- 规则与数据不符：客户等级按表达式里的分档规则") == 1      # 合成数据里故意埋的矛盾
-        assert "- 质量规则与数据不符：质量规则 DQ_0002 声称同一日期下证件号唯一" in v and "- 码表不是一对一：区域编码 R03" in v
-        assert "只留证，不下结论" in v and "## 背景资料" not in v
+    def test_static_and_verified_json(self, dossier, manual, checked):
+        full = om.materialize(manual, dossier)
+        assert full["status"] == "draft" and full["notes"] == {"gaps": [], "reminders": []} and full["grain"]["holds"] is None
+        assert full["grain"]["fields"] == ["cust_id", "data_date"] and full["data_checks"] == []
+        v = om.materialize(reference_manual(checked, with_data=True), checked)
+        assert v["status"] == "verified" and v["grain"]["holds"] is True and v["grain"]["check_id"] == "C001"
+        c6 = next(c for c in v["data_checks"] if c["id"] == "C006")
+        assert c6 == {"id": "C006", "kind": "非空", "fields": ["contact_phone"], "purpose": "联系电话是不是每行都有（决定它算不算必有属性）",
+                      "claim": "null_cnt = 0", "holds": False}
+        assert v["rows"] == 400 and v["generated_at"]
+        assert [c["kind"] for c in v["conflicts"]] == ["质量规则与数据不符", "码表不是一对一", "规则与数据不符"]   # 合成数据里故意埋的矛盾
+        assert v["conflicts"][0]["text"].startswith("质量规则 DQ_0002 声称同一日期下证件号唯一") and "区域编码 R03" in v["conflicts"][1]["text"]
+        assert next(c for c in v["data_checks"] if c["id"] == "C011")["holds"] is None      # 只留证，不下结论
         m = reference_manual(checked, with_data=True)
         m["background"] = [{"source": "设计说明.docx", "readable": True, "used_for": ["一行是什么"]},
                            {"source": "扫描件.pdf", "readable": False}]
-        bg = om.render_manual(m, checked)
-        assert "- 设计说明.docx（已读）：用在了 一行是什么" in bg and "- 扫描件.pdf（读不了，未采用）" in bg
+        assert om.materialize(m, checked)["background"] == m["background"]              # 背景资料原样进 JSON
 
     def test_materialize(self, checked):
         full = om.materialize(reference_manual(checked, with_data=True), checked)
@@ -454,6 +465,5 @@ class TestHtmlView:
 
 class TestGoldenFiles:
     def test_expected_dir_contents(self):
-        assert sorted(p.name for p in EXPECTED.iterdir()) == [
-            "asset_manual.static.md", "asset_manual.verified.md", "profile.sql", "profile_report.md", "schema.md", "summary.md",
-            "verification_report.md"]
+        assert sorted(p.name for p in EXPECTED.iterdir()) == [     # 说明书的黄金是 JSON（docs/samples 里的 asset_manual.json 与现场重建比对）
+            "profile.sql", "profile_report.md", "schema.md", "summary.md", "verification_report.md"]

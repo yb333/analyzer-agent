@@ -58,8 +58,14 @@ ROLE_OVERRIDES = {"cert_no": "attribute",        # 证件号：主体自己的�
                   "cust_type_name": "dimension"}   # 客户类型名称：维度属性
 
 
+def _uid(dossier: dict, keyword: str) -> str:
+    """意外清单里文本含 keyword 的那一条的编号（内容指纹，Uxxxx）；数据版用它给每条意外一个下文。"""
+    return next((s["id"] for s in (dossier.get("data_evidence") or {}).get("surprises") or [] if keyword in s["text"]), "")
+
+
 def reference_manual(dossier: dict, with_data: bool = False) -> dict:
     ids = _ids(dossier)
+    U = (lambda k: f"画像 {_uid(dossier, k)}") if with_data else (lambda k: "")
     groups, measures = [], []
     grain_ev = ["DDL 主键 (cust_id, data_date)", "质量规则 DQ_0001 也查它", "data_date 由批次变量生成"]
     if with_data:
@@ -70,12 +76,14 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
     groups.append(_group("P02", "区域信息（借来的）", "从区域维表带出的属性，归区域对象所有",
                          [ids["region_id"], ids["region_name"], ids["region_lvl"]],
                          ["region_id 全链路直取；区域名称、层级是关联区域维表后直接投影"]
-                         + (["画像：码值↔名称 R03 对应两个名称（区域03 / 区域03（旧），各 28 行），已写进矛盾"] if with_data else [])))
+                         + ([U("region_id → region_name") + "：码值↔名称 R03 对应两个名称（区域03 / 区域03（旧），各 28 行），已写进矛盾"] if with_data else [])))
     groups.append(_group("P03", "客户基本信息（借来的）",
                          "从客户基本信息表带出的属性，归客户对象所有；证件号加密",
                          [ids[n] for n in ("cust_name", "cust_type", "cert_no", "branch_id")],
                          ["来源都是 ods.ods_cust_info_di", "都是 MAX(t.x) 带出"]
-                         + (["画像：cert_no 的空值取决于 cust_type（企业客户 100% 为空）"] if with_data else []),
+                         + ([U("cert_no 的空值跟着") + "：cert_no 的空值跟着 cust_type 走（企业客户 100% 为空）",
+                             U("cust_type 的取值") + "：码值 P / C 来自客户信息表的类型字段，表达式原文里只在 cust_type_name 的 CASE 里出现"]
+                            if with_data else []),
                          nullable_meaning="企业客户（cust_type = C）没有个人证件号，cert_no 为空" if with_data else ""))
     for n, (infix, name, definition, template, unit, additive) in enumerate(METRIC_FAMILIES):
         tpl = next(t for t in dossier["templates"] if t["example_member"].endswith(f"_{infix}_cur"))
@@ -111,13 +119,14 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                [ids["is_risk_cust"]], ["表达式里的 CASE 字面量；与 12 月持有标志表达式同模板，但不是一族"]),
         _group("P13", "日期", "客户最早开户日期、首次与最近交易日期",
                [ids["join_date"], ids["first_txn_date"], ids["last_txn_date"]],
-               ["MIN / MAX；类型 DATE"] + (["画像：首次 / 最近交易日期与联系电话同进同出（约一成客户都为空）"] if with_data else []),
+               ["MIN / MAX；类型 DATE"] + ([U("first_txn_date 和 last_txn_date") + "、" + U("first_txn_date 和 contact_phone")
+                                           + "：首次 / 最近交易日期与联系电话同进同出（约一成客户都为空）"] if with_data else []),
                nullable_meaning="没交易过的客户没有交易日期（约一成，和联系电话同时为空）" if with_data else ""),
         _group("P14", "区域内余额排名", "区域内按当期总余额降序排名",
                [ids["bal_rank_in_region"]], ["RANK() OVER (PARTITION BY region_id …)"]),
         _group("P15", "联系电话", "优先手机号，其次固话，最后 N/A；加密列",
                [ids["contact_phone"]], ["COALESCE(MAX(mobile), MAX(home_phone), 'N/A')", "制品包登记加密方式 SM4"]
-               + (["C006：null_cnt = 36，约一成为空"] if with_data else []),
+               + (["C006：null_cnt = 36，约一成为空", U("last_txn_date 和 contact_phone") + "：和交易日期同进同出"] if with_data else []),
                nullable_meaning="约一成客户为空：不是必有属性" if with_data else "",
                confirmation="data" if with_data else "static"),
         _group("P16", "账户总数", "去重账户数", [ids["acct_cnt"]], ["COUNT(DISTINCT t.acct_id)"], unit="个"),
@@ -127,7 +136,7 @@ def reference_manual(dossier: dict, with_data: bool = False) -> dict:
                unit="元", confirmation="data" if with_data else "static"),
         _group("P18", "逾期贷款余额", "逾期 30 天以上的贷款余额；少量负数是冲销",
                [ids["overdue_loa_bal"]], ["SUM(CASE WHEN prod_code = 'LOA' AND overdue_days > 30 …)"]
-               + (["画像：负数 8 行（2%）"] if with_data else []), unit="元"),
+               + ([U("overdue_loa_bal 有负数") + "：负数 8 行（2%），是冲销"] if with_data else []), unit="元"),
         _group("P19", "技术列", "审计、批次、常量列，不进业务语义",
                [ids[n] for n in ("etl_cycle", "etl_time", "data_src", "del_flag")], ["都是常量或批次变量"]),
     ]

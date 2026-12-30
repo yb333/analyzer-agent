@@ -12,7 +12,7 @@
 
     load_assets(object_dir, dirs)   按登记表读各表的说明书（dirs 给了就登记）
     build_facts(assets)             跨表事实：老家、候选指向、没有老家的同名列……
-    render_facts / render_summary   facts.md 全文 / 打到屏幕的概要
+    render_facts / render_summary   跨表事实全文（`--stage inspect` 打到屏幕）/ 概要
     inspect_facts(facts, …)         按对象（一个老家一页）/ 按表 / 按列 / 按关键字查
 
 Author: 院博
@@ -50,7 +50,8 @@ def work_dir_of(object_dir) -> Path:
 
 
 def model_path_of(object_dir) -> Path:
-    return Path(object_dir) / "object_model.md"
+    """对象语义模型（JSON）：唯一交付物；HTML 视图同名、从它渲染。"""
+    return Path(object_dir) / "object_model.json"
 
 
 def manifest_path_of(object_dir) -> Path:
@@ -59,7 +60,7 @@ def manifest_path_of(object_dir) -> Path:
 
 # ═══════════════════════════════════════════════════════════════
 # 网目录与登记：对象级在资产级的上一层
-#     {网目录}/                        对象语义模型放这里（object_model.md|json|html，过程件在 _internal/object/）
+#     {网目录}/                        对象语义模型放这里（object_model.json + 从它渲染的 .html，过程件在 _internal/object/）
 #     ├── {资产目录A}/                  资产目录（/analyze 的输出目录，里面有 asset_manual.json）直接放在下面，或者
 #     ├── {业务分文件夹}/{资产目录B}/    隔一层业务文件夹也认（最多往下两层）
 #     └── …
@@ -598,7 +599,7 @@ def render_asset(facts: dict, a: dict) -> list:
 
 
 def render_summary(facts: dict, max_hubs: int = 40) -> str:
-    """打到屏幕上的概要（200 张表时全文只落 facts.md，不刷屏）。"""
+    """打到屏幕上的概要（200 张表时不刷屏，细的用 --stage inspect 一页一页看）。"""
     cov = coverage(facts)
     L = [f"跨表事实概要：{cov['assets']} 张表｜说明书已验证 {cov['verified']} 张｜老家 {cov['hubs']} 个（被指着的有指向的 "
          f"{sum(1 for h in facts['hubs'] if h['candidates'])} 个）｜候选指向 {cov['candidates']} 处（预填 {cov['prefill']}）"
@@ -608,7 +609,7 @@ def render_summary(facts: dict, max_hubs: int = 40) -> str:
         L.append(f"| `{h['column']}` | {_cell(h['asset'])}（{_cell(h['subject'] or '—')}） | {len(h['candidates'])} | "
                  f"{sum(1 for c in h['candidates'] if c['prefill'])} | {h['status'] or '—'} |")
     if len(facts["hubs"]) > max_hubs:
-        L.append(f"| … | 共 {len(facts['hubs'])} 个，全文见 facts.md | | | |")
+        L.append(f"| … | 共 {len(facts['hubs'])} 个，`--stage inspect --object 键列名` 一页一页看 | | | |")
     if facts.get("no_home"):
         L += ["", "没有老家的同名列：" + "、".join(f"`{g['name']}`（{len(g['places'])} 张表）" for g in facts["no_home"][:12])
               + ("…" if len(facts["no_home"]) > 12 else "")]

@@ -10,12 +10,11 @@
 
 产出（expected/ 之下，时间戳已归一化）：
     schema.md                           说明书的结构说明 + 怎么记检查（打给模型看的文档）
-    summary.md / profile.sql           本体技能的准备产物
-    asset_manual.static.md             静态版渲染的说明书（草稿）
-    verification_report.md             数据检查报告
-    profile_report.md                   画像报告（事实 / 意外 / 留给你的问题）
-    asset_manual.verified.md           数据检查后的版本渲染的说明书（已验证）
+    summary.md / profile.sql           本体技能的准备产物（打到屏幕的概要、语句清单）
+    verification_report.md             数据检查报告（打到屏幕）
+    profile_report.md                   画像报告（账 / 意外 / 留给你的问题；打到屏幕）
 
+都是命令行输出的快照（说明书本身只有 JSON + HTML，不出 Markdown）。
 测试里拿模块函数和两个技能 CLI 的实际产出与这些文件逐行比对。
 """
 
@@ -72,12 +71,13 @@ def run_profile(dossier: dict, con, max_rounds: int = 6, manual: dict = None, as
     数据证据随之回填（dossier["profile_script"] 挂上当前脚本）。
     """
     entries, seen = [], set()
+    # 像 prepare：说明书还没有时就先出了全景第一步（行数 / 列指标 / 粒度键）；之后每记完一批，工具按事实（和说明书）重新出语句——
+    # 编号按第一次出现派，所以标准检查排在第二步的语句后面（和 CLI 流程一致）
+    dossier["profile_script"] = ovc.build_profile_script(dossier)
 
     def drain():
         for _ in range(max_rounds):
-            script = ovc.build_profile_script(dossier, manual=manual)
-            dossier["profile_script"] = script
-            fresh = [s for s in script["statements"] if s["id"] not in seen]
+            fresh = [s for s in dossier["profile_script"]["statements"] if s["id"] not in seen]
             if not fresh:
                 return
             for s in fresh:
@@ -85,11 +85,13 @@ def run_profile(dossier: dict, con, max_rounds: int = 6, manual: dict = None, as
                 text = to_json(run_sql(con, s["sql"]))          # dbkit 的 JSON 原样存盘
                 entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(text), s["fingerprint"]))
             ovc.judge(dossier, entries)
+            dossier["profile_script"] = ovc.build_profile_script(dossier, manual=manual)
         raise AssertionError("画像语句一直出不完")
 
     drain()
     if asks:                                                   # 读报告时问到的问题：--stage ask --null-of cert_no
         dossier["asks"] = [ovc.normalize_ask(dossier, k, [x]) for k, x in asks]
+        dossier["profile_script"] = ovc.build_profile_script(dossier, manual=manual)   # 像 --stage ask：出了题再跑
         drain()
     return entries
 
@@ -104,10 +106,6 @@ def log_all_checks(dossier: dict, con, manual: dict = None) -> list:
                                       fields=c["fields"], kind=c["kind"], claim=c["claim"]))
     ovc.judge(dossier, entries)
     return entries
-
-
-def _norm_time(md: str) -> str:
-    return re.sub(r"生成时间 \d{4}-\d\d-\d\d \d\d:\d\d", "生成时间 <T>", md)
 
 
 def _norm_sql(sql: str) -> str:
@@ -129,8 +127,6 @@ def main() -> None:
     result = om.check_manual(static, dossier)
     assert not result["gaps"] and not result["reminders"], result
     assert result["status"] == "draft"                      # 没查数据：停在草稿
-    (expected / "asset_manual.static.md").write_text(
-        _norm_time(om.render_manual(static, dossier)), encoding="utf-8")
 
     con = make_db()
     log_all_checks(dossier, con)
@@ -144,8 +140,6 @@ def main() -> None:
     result = om.check_manual(verified, dossier)
     assert not result["gaps"] and not result["reminders"], result
     assert result["status"] == "verified"
-    (expected / "asset_manual.verified.md").write_text(
-        _norm_time(om.render_manual(verified, dossier)), encoding="utf-8")
     print(f"黄金快照已更新: {expected}")
 
 

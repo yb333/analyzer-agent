@@ -67,7 +67,7 @@ def _work(out) -> Path:
 
 
 def _manual(out) -> Path:
-    return _asset_dir(out) / "asset_manual.md"
+    return _asset_dir(out) / "asset_manual.json"          # 说明书只有 JSON（HTML 同名、从它渲染），不出 Markdown
 
 
 def _analyze(out, fixture=FIX) -> subprocess.CompletedProcess:
@@ -194,18 +194,21 @@ class TestOntologyStages:
         asset_dir, work = _asset_dir(out), _work(out)
         r = _ont(asset_dir)
         assert r.returncode == 0, r.stderr
-        for label in ("summary:", "manual_skeleton:", "profile（画像第一轮）:"):
+        for label in ("manual_skeleton:", "profile（画像语句，每条一个文件）:", "画像对象: dws.dwb_cust_asset_d",
+                      "全景扫描（脚本做广度，只陈述事实）: 第一步 11 条已出全", "P0 → P1 → P2 → P3"):
             assert label in r.stdout, label
-        assert _read(work / "summary.md") == _read(EXPECTED / "summary.md")
+        assert not (work / "summary.md").exists()                        # 过程件不出 Markdown：概要打到屏幕
+        assert "# 语义证据概要：DWB_CUST_ASSET_D" in r.stdout and r.stdout.count("# 语义证据概要：DWB_CUST_ASSET_D") == 1
         assert _norm_sql(_read(work / "profile.sql")) == _norm_sql(_read(EXPECTED / "profile.sql"))
-        assert "# 语义证据概要：DWB_CUST_ASSET_D" in r.stdout
         sk = json.loads(_read(work / "manual_skeleton.json"))
         assert sk["schema_version"] == "2.0" and len(sk["catalog"]["groups"]) == 3 and len(sk["catalog"]["roles"]) == 132 \
             and "confirmation" in sk["row"]
-        assert "dbkit" in _read(work / "profile.sql") and "GROUP BY" not in _read(work / "profile.sql")
+        assert "dbkit" in _read(work / "profile.sql") and "ORDER BY" not in _read(work / "profile.sql")
         nxt = r.stdout.split("下一步：")[1]
-        assert "--stage check" in nxt and "log-profile" in nxt and "dbkit" in nxt and str(work / "manual.json") in nxt
-        assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile", "profile.sql", "profile_script.json", "summary.md"]
+        assert "--stage check" in nxt and "log-profile" in nxt and "dbkit" in nxt and "--stage profile --run" in nxt and str(work / "manual.json") in nxt
+        assert sorted(p.name for p in work.iterdir()) == ["manual_skeleton.json", "profile", "profile.sql", "profile_script.json"]
+        script = json.loads(_read(work / "profile_script.json"))
+        assert script["plan"] == {"upfront": 11, "must": 11, "ask": 0, "check": 0} and all(s["priority"] == 0 for s in script["statements"])
         one = sorted((work / "profile").glob("*.sql"))
         assert one and all(f.read_text(encoding="utf-8").upper().startswith("SELECT") for f in one)   # 每条语句一个文件，第一行就是 SELECT
         assert (work / "profile" / "results").is_dir()
@@ -270,15 +273,13 @@ class TestFullFlow:
         assert "log-profile --result-file" in r.stdout and '--claim "key_cnt = row_cnt"' in r.stdout   # 下一步：查数据
         r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 0 and "状态 draft" in r.stdout, r.stderr
-        assert sorted(p.name for p in asset_dir.iterdir()) == [
-            "_internal", "asset_manual.html", "asset_manual.json", "asset_manual.md", "asset_report.html",
-            "mapping.xlsx", "tech_design.md"]
+        assert sorted(p.name for p in asset_dir.iterdir()) == [            # 交付物只有 JSON + HTML，不出 Markdown
+            "_internal", "asset_manual.html", "asset_manual.json", "asset_report.html", "mapping.xlsx", "tech_design.md"]
         html = _read(_manual(out).with_suffix(".html"))
         assert "__PAYLOAD__" not in html and "资产说明书" in html and '"status": "draft"' in html
-        assert "网页视图" in r.stdout
-        assert _norm_md(_read(_manual(out))) == _norm_md(_read(EXPECTED / "asset_manual.static.md"))
-        full = json.loads(_read(_manual(out).with_suffix(".json")))
-        assert full["status"] == "draft" and len(full["catalog"]["columns"]) == 132 and full["data_checks"] == []
+        assert "网页视图，从 JSON 渲染" in r.stdout and "JSON，唯一交付物" in r.stdout
+        full = json.loads(_read(_manual(out)))
+        assert full["status"] == "draft" and len(full["catalog"]["columns"]) == 132 and full["data_checks"] == [] and full["profile"] is None
         assert "向用户汇报" in r.stdout
 
     def test_investigation_to_verified_manual_without_touching_the_draft(self, fresh, con, tmp_path):
@@ -293,18 +294,30 @@ class TestFullFlow:
         de = json.loads(_read(_work(out) / "data_evidence.json"))
         assert de["rows"] == 400 and len(de["checks"]) == 11 and de["checks"][3]["holds"] is False
         assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 34   # 23 条画像语句（含标准检查 1、按需出题 2）+ 11 笔模型检查
-        assert _read(_work(out) / "verification_report.md") == _read(EXPECTED / "verification_report.md")
+        r = _ont(asset_dir, "--stage", "report")                           # 检查报告打到屏幕，不落文件
+        assert r.returncode == 0 and _read(EXPECTED / "verification_report.md") in r.stdout and not (_work(out) / "verification_report.md").exists()
+        prof = de["profile"]
+        assert (prof["total"], prof["done"], prof["ask"], prof["check"], prof["complete"]) == (20, 20, 2, 1, True)
+
+        # 静态版说明书：画像跑完了，但意外一条都没有下文 → 缺口，到不了已验证
+        _write_manual(out, reference_manual(ov.load_dossier(asset_dir, with_data=False)))
+        r = _ont(asset_dir, "--stage", "check")
+        assert r.returncode == 0 and "状态: draft" in r.stdout and "意外还没有下文" in r.stdout, r.stdout
+        assert sum(1 for ln in r.stdout.splitlines() if ln.startswith("- profile：意外 ")) == len(de["surprises"]) and "画像的缺口" in r.stdout
+        r = _ont(asset_dir, "--stage", "profile")
+        assert r.returncode == 0 and f"意外清单（{len(de['surprises'])} 条：已有下文 0 条、还没有下文 {len(de['surprises'])} 条）" in r.stdout
+        assert "跑完了" in r.stdout and "画像对象: dws.dwb_cust_asset_d" in r.stdout and "下一批" not in r.stdout
 
         _write_manual(out, reference_manual(ov.load_dossier(asset_dir), with_data=True))
         r = _ont(asset_dir, "--stage", "check")
         assert r.returncode == 0 and "状态: verified" in r.stdout and "没有提醒" in r.stdout, r.stdout
+        assert "没有缺口：画像必做的语句都有下落、意外都有下文、粒度键已被一笔成立的检查验证" in r.stdout
         assert "--stage render" in r.stdout.split("下一步：")[1]
-        r = _ont(asset_dir, "--stage", "render", "--round", "2")
+        r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 0 and "状态 verified" in r.stdout, r.stderr
-        expected = _read(EXPECTED / "asset_manual.verified.md").replace("第 1 轮", "第 2 轮")
-        assert _norm_md(_read(_manual(out))) == _norm_md(expected)
-        full = json.loads(_read(_manual(out).with_suffix(".json")))
+        full = json.loads(_read(_manual(out)))
         assert full["status"] == "verified" and len(full["data_checks"]) == 11 and full["rows"] == 400
+        assert full["profile"]["complete"] is True and all(s["handled"] for s in full["profile"]["surprises"])
         assert _ont(asset_dir, "--stage", "summary").stdout.count("已记录 11 笔检查（成立 7｜不成立 3") == 1
 
     def test_log_prints_verdict_and_grain_line(self, fresh, con, tmp_path):
@@ -343,7 +356,8 @@ class TestFullFlow:
         r = _ont(asset_dir, "--stage", "log-profile", "--result", "row_cnt\n400")
         assert r.returncode == 2 and "--statement" in r.stderr                        # 内联结果要说明是哪条语句的
         r = _ont(asset_dir, "--stage", "log-profile", "--statement", "S001", "--result", "row_cnt\n400")
-        assert r.returncode == 0 and "画像已记录：本次 1 条｜行数 400｜列指标 0" in r.stdout
+        assert r.returncode == 0 and "画像已记录：本次 1 条｜行数 400" in r.stdout
+        assert "画像的账: 全景（必做）11 条：已记 1｜跳过 0｜待跑 10" in r.stdout and "下一批（8 条）: S002、S003、S004、S005、S006、S007、S008、S009（之后还有 2 条）" in r.stdout
         assert not (_work(out) / "data_log.jsonl").exists() is False            # 不合约的记录不落盘
         assert len([x for x in _read(_work(out) / "data_log.jsonl").splitlines() if x.strip()]) == 1
 
@@ -394,7 +408,7 @@ class TestFullFlow:
             (work / "profile" / "results" / f"{sid}.json").write_text(to_json(run_sql(con, f.read_text(encoding="utf-8"))), encoding="utf-8")
         r = _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results"))
         assert r.returncode == 0, r.stderr + r.stdout
-        report = _read(work / "profile_report.md")
+        report = _ont(asset_dir, "--stage", "profile").stdout            # 画像报告打到屏幕
         assert "### 条件非空（按需出题的结果）" in report and "cert_no 跟着 cust_type 走：=P 时 0% 为空（201 行）；=C 时 100% 为空（199 行）" in report
         assert "cert_no 的空值跟着 cust_type 走" in report and "--null-of cert_no" not in report     # 问过了就不再问
         r = _ont(asset_dir, "--stage", "ask", "--null-of", "cert_no")
@@ -409,15 +423,15 @@ class TestFullFlow:
         sid = re.search(r"(S\d{3})", pair[0].name).group(1)
         (work / "profile" / "results" / f"{sid}.json").write_text(to_json(run_sql(con, pair[0].read_text(encoding="utf-8"))), encoding="utf-8")
         assert _ont(asset_dir, "--stage", "log-profile", "--result-file", str(work / "profile" / "results")).returncode == 0
-        assert "cust_lvl → cust_type_name（不是一对一）" in _read(work / "profile_report.md")
+        assert "cust_lvl → cust_type_name（不是一对一）" in _ont(asset_dir, "--stage", "profile").stdout
         assert json.loads(_read(work / "asks.json")) == [{"kind": "null_of", "fields": ["F006"]}, {"kind": "pair", "fields": ["F119", "F005"]}]
 
     def test_report_without_any_record(self, fresh):
         _, asset_dir = fresh
         assert _ont(asset_dir).returncode == 0
         r = _ont(asset_dir, "--stage", "report")
-        assert r.returncode == 0 and "已重判 0 笔检查" in r.stdout
-        assert "还没有记录任何数据检查" in _read(_work(asset_dir.parent) / "verification_report.md")
+        assert r.returncode == 0 and "已重判 0 笔检查" in r.stdout and "还没有记录任何数据检查" in r.stdout
+        assert "- 画像：没记画像" in r.stdout and not (_work(asset_dir.parent) / "verification_report.md").exists()
 
 
 class TestRemindersDoNotBlock:
@@ -435,8 +449,8 @@ class TestRemindersDoNotBlock:
         assert "按上面的「缺口」改 manual.json" in r.stdout
         r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 0 and "缺口 1｜提醒 1" in r.stdout
-        md = _read(_manual(out))
-        assert "> 状态：**草稿**（1 处缺口" in md and "## 提醒" in md and "### 缺口 1 条" in md and "## 一句话" in md
+        full = json.loads(_read(_manual(out)))
+        assert full["status"] == "draft" and [g["where"] for g in full["notes"]["gaps"]] == ["catalog.groups"] and full["row"]["one_sentence"]
 
     def test_data_without_checks_is_a_reminder_not_a_rejection(self, fresh):
         out, asset_dir = fresh
@@ -462,7 +476,8 @@ class TestRemindersDoNotBlock:
         assert r.returncode == 0 and "C001 不成立（数据实际：key_cnt=400, row_cnt=402）还没有下文" in r.stdout
         assert "粒度键被数据否证：回头改 row.grain_fields" in r.stdout and "状态: draft" in r.stdout
         assert _ont(asset_dir, "--stage", "render").returncode == 0
-        assert "> 状态：**草稿**（1 处缺口；粒度键已被检查但未成立）" in _read(_manual(out))   # 缺口 = C001 没有下文
+        gaps = json.loads(_read(_manual(out)))["notes"]["gaps"]
+        assert [g["where"] for g in gaps] == ["data_evidence"] and gaps[0]["message"].startswith("C001 不成立")   # 缺口 = C001 没有下文
 
     def test_skeleton_renders_with_all_columns_listed_as_gap(self, fresh):
         out, asset_dir = fresh
@@ -473,11 +488,11 @@ class TestRemindersDoNotBlock:
         assert r.returncode == 0 and "缺口 5 条" in r.stdout and "120 列没有归进任何族" in r.stdout
         r = _ont(asset_dir, "--stage", "render")
         assert r.returncode == 0 and "缺口 5｜提醒 4" in r.stdout
-        md = _read(_manual(out))
-        assert "> 状态：**草稿**（5 处缺口" in md and "| P01 | 技术列 |" in md
-        assert "…（完整清单见 --stage check）" in md                  # 抬头只列前面一段，完整清单看逐列明细
-        assert "| F001 | cust_id | 客户ID | VARCHAR(64) | 关系 | P02 | 全链路直取 |" in md and \
-            "| F132 | del_flag | 删除标志 | CHAR(1) | 审计 | P01 | 常量/变量 |" in md
+        full = json.loads(_read(_manual(out)))
+        assert full["status"] == "draft" and len(full["notes"]["gaps"]) == 5 and full["catalog"]["groups"][0]["name"] == "技术列"
+        cols = {c["name"]: c for c in full["catalog"]["columns"]}
+        assert cols["cust_id"]["type"] == "VARCHAR(64)" and cols["cust_id"]["role"] == "relation" and cols["cust_id"]["lineage_kind"] == "pass_through"
+        assert cols["del_flag"]["comment"] == "删除标志" and cols["del_flag"]["role"] == "audit" and cols["del_flag"]["lineage_kind"] == "constant"
 
     def test_manual_path_and_broken_manual(self, fresh, tmp_path):
         out, asset_dir = fresh

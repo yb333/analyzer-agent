@@ -9,7 +9,7 @@ docs/samples/object_level 本身就是一个网目录：object_model.* 在根，
 
 这里锁住：
     资产这一层    五张表的说明书都是已验证（0 缺口 0 提醒）；对象级依赖的引擎事实都在
-    与仓库一致    docs/samples/object_level 里的东西等于现场重建的结果（模型 md / json / html、各表的说明书）
+    与仓库一致    docs/samples/object_level 里的东西等于现场重建的结果（模型 json / html、各表的说明书；没有 md）
     只存指向      模型里没有取数路径；对象与动作用名字引用、不设编号；边、直连、悬空都是工具从指向推出来的
     数据说话      埋的三处问题被查出；"28 个机会点没方案、10 个没预测"让成员说明里写的是事实；
                   静态版里想当然的"每个机会点都有方案"被数据改掉；数据推断出来的「客户转派」只在数据版里有；
@@ -25,7 +25,6 @@ from pathlib import Path
 import pytest
 
 import ontology_manual as oam
-import ontology_view as oav
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIX = PROJECT_ROOT / "tests" / "fixtures" / "object_level"
@@ -50,10 +49,6 @@ def _no_time(obj):
     if isinstance(obj, list):
         return [_no_time(x) for x in obj]
     return obj
-
-
-def _norm_md(text: str) -> str:
-    return re.sub(r"生成时间 \d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?", "生成时间 <T>", text)
 
 
 def om_objects(built, static):
@@ -85,8 +80,7 @@ class TestAssetLayer:
 class TestCommittedSample:
     def test_committed_model_equals_a_fresh_build(self, built):
         """仓库里的样例就是现在这套代码和夹具跑出来的；改了任何一边都要重新生成。"""
-        assert _norm_md((SAMPLE / "object_model.md").read_text(encoding="utf-8")) == \
-            _norm_md((built["root"] / "object_model.md").read_text(encoding="utf-8"))
+        assert sorted(p.name for p in SAMPLE.iterdir() if p.is_file()) == ["object_model.html", "object_model.json"]   # 只有 json + html
         committed = json.loads((SAMPLE / "object_model.json").read_text(encoding="utf-8"))
         assert _no_time(committed) == _no_time(built["full"])
         html = (SAMPLE / "object_model.html").read_text(encoding="utf-8")
@@ -99,19 +93,17 @@ class TestCommittedSample:
             base = SAMPLE / name                                  # 资产目录是网目录的直接子文件夹
             committed = json.loads((base / "asset_manual.json").read_text(encoding="utf-8"))
             assert _no_time(committed) == _no_time(oam.materialize(m, d)), name
-            assert _norm_md((base / "asset_manual.md").read_text(encoding="utf-8")) == _norm_md(oam.render_manual(m, d)), name
+            assert sorted(p.name for p in base.iterdir() if p.is_file()) == ["asset_manual.html", "asset_manual.json"], name
             html = (base / "asset_manual.html").read_text(encoding="utf-8")
             assert "__PAYLOAD__" not in html and _no_time(json.loads(re.search(
                 r'<script type="application/json" id="payload">(.*?)</script>', html, re.S).group(1))) == _no_time(committed), name
-            assert (base / "summary.md").read_text(encoding="utf-8") == oav.render_dossier(d), name
 
     def test_published_files(self):
-        assert sorted(p.name for p in SAMPLE.iterdir() if p.is_file()) == ["object_model.html", "object_model.json", "object_model.md"]
         assert sorted(p.name for p in SAMPLE.iterdir() if p.is_dir()) == sorted([INFO, PLAN, FCST, APPL, CUST])
         for asset in (INFO, PLAN, FCST, APPL, CUST):
-            assert sorted(p.name for p in (SAMPLE / asset).iterdir()) == [
-                "asset_manual.html", "asset_manual.json", "asset_manual.md", "summary.md"], asset
+            assert sorted(p.name for p in (SAMPLE / asset).iterdir()) == ["asset_manual.html", "asset_manual.json"], asset
         assert not (SAMPLE / "_internal").exists(), "过程件不进仓库"
+        assert not list(SAMPLE.rglob("*.md")), "仓库样例里没有一个 md：交付物只有 JSON + HTML"
 
     def test_view_template_lives_in_the_skill(self):
         assert TEMPLATE.exists() and not (FIX / "object_model_view.html").exists()

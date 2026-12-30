@@ -319,7 +319,7 @@ function openDrawer(asset) {
       ${ins ? `<div class="lab">谁指着它</div>${ins}` : ''}
       <div class="lab">可以直接相连的表（指向同一个对象，不必经过主表）</div>${direct || '<div class="mute small">没有</div>'}
       <h3>列目录（按族，点开看逐列）</h3>${fams || '<div class="mute">没有这张表的资产说明书</div>'}
-      <div class="mute small" style="margin-top:14px">文件：${esc(asset)}/asset_manual.md · asset_manual.json${n.manual_html ? `　<a href="${esc(n.manual_html)}" target="_blank">打开资产说明书页 ↗</a>` : ''}</div>
+      <div class="mute small" style="margin-top:14px">文件：${esc(asset)}/asset_manual.json${n.manual_html ? `　<a href="${esc(n.manual_html)}" target="_blank">打开资产说明书页 ↗</a>` : ''}</div>
     </div>`;
   document.body.classList.add('drawer-open');
   $('drawer-x').onclick = closeDrawer;
@@ -911,7 +911,7 @@ function renderOverview() {
     <div class="two">
       <div class="card"><h2>一致性问题 <span class="hint">数据检查发现的、数据与模型不一致的地方</span></h2>${issues || '<div class="mute">没有发现。</div>'}</div>
       <div class="card"><h2>模型说明</h2><ol class="notes">${strs(M.notes).map((n) => `<li>${esc(n)}</li>`).join('')}</ol>
-        ${arr(dict(M.reminders).gaps).length || arr(dict(M.reminders).reminders).length ? `<div class="small mute" style="margin-top:8px">出稿时的提醒：缺口 ${arr(dict(M.reminders).gaps).length} 条、提醒 ${arr(dict(M.reminders).reminders).length} 条（见 object_model.md 抬头）</div>` : ''}</div>
+        ${arr(dict(M.reminders).gaps).length || arr(dict(M.reminders).reminders).length ? `<div class="small mute" style="margin-top:8px">出稿时的提醒：缺口 ${arr(dict(M.reminders).gaps).length} 条、提醒 ${arr(dict(M.reminders).reminders).length} 条（见 --stage check）</div>` : ''}</div>
     </div>`;
 }
 function renderSrc() {

@@ -1,7 +1,7 @@
 ---
 name: dws-object-ontology
 description: |-
-  对象本体技能：回答「这些表描述了哪些对象、表和表怎么连」，端到端产出一张网状的对象语义模型 object_model.md——
+  对象本体技能：回答「这些表描述了哪些对象、表和表怎么连」，端到端产出一张网状的对象语义模型 object_model.json（+ 从它渲染的 html）——
   每个对象是什么、圈了哪些表、哪张表的哪一列指向它、每条信息带依据，并用数据验证。
   输入是各表的资产说明书（资产本体技能 dws-asset-ontology 的产出）；哪张表没有就先跑那个技能（本技能负责到底）。
   模型是分析师：读按"指向"分页的跨表事实、自己判断、一块一块写、自己写 SQL 用 dbkit 查数据；工具只拼事实、起草指向检查、记账、推网、提醒、渲染，不解析 SQL。
@@ -10,7 +10,7 @@ description: |-
 
 # 对象本体技能（dws-object-ontology）
 
-对一组表回答"**它们描述了哪些对象、怎么连**"，写成一张**对象语义模型（网）** `object_model.md`：每个对象是什么、圈了哪些表、
+对一组表回答"**它们描述了哪些对象、怎么连**"，写成一张**对象语义模型（网）** `object_model.json`（HTML 从它渲染，不出 Markdown）：每个对象是什么、圈了哪些表、
 哪张表的哪一列指向它、身上会发生什么。给人看，也给别的模型看——终极用法是别的模型拿着它，把用户的问题换成 SQL 去答问。
 
 ## 分工（先读这一节）
@@ -38,10 +38,10 @@ description: |-
 
 ```
 机会点/                           ← 网目录：只需指定它
-├── DWB_OPP_INFO_D/               ← 资产目录（/analyze 的输出目录；asset_manual.md|json|html 都在里面）
+├── DWB_OPP_INFO_D/               ← 资产目录（/analyze 的输出目录；asset_manual.json|html 都在里面）
 ├── 审批/DWB_OPP_APPROVAL_D/      ← 隔一层业务文件夹也认
 ├── …
-├── object_model.md|json|html      ← 对象语义模型，技能出在这里
+├── object_model.json|html         ← 对象语义模型（JSON + 从它渲染的 HTML），技能出在这里
 └── _internal/object/             ← 过程件
 ```
 
@@ -81,7 +81,7 @@ python {skill_dir}/run.py --object-dir {网目录} --stage schema               
 
 ```bash
 python {skill_dir}/run.py --object-dir {网目录} --stage check      # 列缺口和提醒；按你写的指向起草检查语句（一个对象一条）
-python {skill_dir}/run.py --object-dir {网目录} --stage render     # 出 object_model.md / .json / .html（随时能出）
+python {skill_dir}/run.py --object-dir {网目录} --stage render     # 出 object_model.json / .html（随时能出）
 ```
 
 ### 第 2 步：查数据（必做）

@@ -9,8 +9,8 @@
   3. 我写模型（_reference_model，先出静态版）
   4. 数据验证：关联列画像 + 模型自己的检查（MODEL_CHECKS）在 sqlite 假库上真跑，主张由工具算真假；
      我按数据改模型（数据验证版）→ check → render（md / json / html）
-  5. 落到 docs/samples/object_level/（它本身就是一个对象目录）：object_model.md|json|html 在根，
-     各表的资产目录 <资产>/asset_manual.md|json|html 是它的直接子文件夹；黄金文件落到 tests/fixtures/object_level/expected/
+  5. 落到 docs/samples/object_level/（它本身就是一个网目录）：object_model.json|html 在根（不出 Markdown），
+     各表的资产目录 <资产>/asset_manual.json|html 是它的直接子文件夹；黄金文件落到 tests/fixtures/object_level/expected/
 
 样例是以后做对象级技能的参照，也是测试的底子：样例必须等于"现在这套代码 + 夹具现场跑出来的结果"。
 """
@@ -87,6 +87,7 @@ def build_assets(con):
                 seen.add(s["id"])
                 entries.append(ovc.make_statement_result(s["id"], ovc.parse_result_text(to_json(run_sql(con, s["sql"]))), s["fingerprint"]))
             ovc.judge(d, entries)
+        m = asset_manual(name, d)                               # 画像跑完了：说明书按意外清单把每条意外交代掉
         r = oam.check_manual(m, d)
         assert r["status"] == "verified" and not r["gaps"] and not r["reminders"], (name, r)
         out[name] = (d, m, r)
@@ -95,15 +96,13 @@ def build_assets(con):
 
 
 def write_manuals(assets, root):
-    """把五张表的资产说明书写成资产目录的形状（root/<资产>/asset_manual.md|json|html），对象级技能就从这里读。"""
+    """把五张表的资产说明书写成资产目录的形状（root/<资产>/asset_manual.json|html），对象级技能就从这里读。"""
     for name, (d, m, r) in assets.items():
         base = Path(root) / name
         base.mkdir(parents=True, exist_ok=True)
         full = oam.materialize(m, d)
-        (base / "asset_manual.md").write_text(oam.render_manual(m, d), encoding="utf-8")
         (base / "asset_manual.json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
-        (base / "asset_manual.html").write_text(oam.render_html(full), encoding="utf-8")
-        (base / "summary.md").write_text(oav.render_dossier(d), encoding="utf-8")
+        (base / "asset_manual.html").write_text(oam.render_html(full), encoding="utf-8")      # 说明书只有 JSON + 从它渲染的 HTML
 
 
 # ── 对象这一层：走对象本体技能 ──
@@ -145,7 +144,6 @@ def _build_object(root, con, assets) -> dict:
     work = ov.work_dir_of(root)
     work.mkdir(parents=True, exist_ok=True)
     # prepare：跨表事实 + 骨架
-    (work / "facts.md").write_text(ov.render_facts(facts), encoding="utf-8")
     om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")
     # 我（模型）一块一块 put：先凭说明书里的事实写一版（静态版）
     static = reference_model(facts)
@@ -182,40 +180,28 @@ def _build_object(root, con, assets) -> dict:
     oc.save_evidence(evidence, work)
     (work / "profile_script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
     assert not evidence["errors"] and not evidence["stale"], evidence
-    (work / "verification_report.md").write_text(oc.render_verification_report(evidence, "网"), encoding="utf-8")
     # 我按数据改模型（数据验证版），再出
     model = reference_model(facts, evidence)
     result = om.check_model(model, facts, evidence)
     assert result["status"] == "verified" and not result["gaps"] and not result["reminders"], result
     om.save_model(model, work / "model.json")
     full = om.materialize(model, facts, evidence, object_dir=str(root))
-    (root / "object_model.md").write_text(om.render_model(model, facts, evidence, object_dir=str(root)), encoding="utf-8")
     (root / "object_model.json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
     (root / "object_model.html").write_text(om.render_html(full, facts), encoding="utf-8")
     return {"assets": assets, "facts": facts, "evidence": evidence, "static": static, "model": model,
             "static_result": static_result, "result": result, "full": full, "root": root, "script": script}
 
 
-def _norm_time(text: str) -> str:
-    return re.sub(r"生成时间[： ]\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?", lambda m: m.group(0).split("：")[0].split(" ")[0] + "<T>" if "：" in m.group(0) else m.group(0)[:4] + " <T>", text)
-
-
 def write_goldens(built: dict) -> None:
-    """黄金文件：facts.md、schema.md、profile.sql、object_model.static.md、object_model.verified.md、verification_report.md。"""
+    """黄金文件：schema.md（结构说明）、profile.sql（指向检查语句清单）、verification_report.txt（检查报告，打到屏幕的那份）。"""
     EXPECTED.mkdir(parents=True, exist_ok=True)
-    facts, work = built["facts"], ov.work_dir_of(built["root"])
-    (EXPECTED / "facts.md").write_text(ov.render_facts(facts), encoding="utf-8")
+    for old in EXPECTED.glob("*"):
+        old.unlink()
     (EXPECTED / "schema.md").write_text(om.model_schema_doc(), encoding="utf-8")
     (EXPECTED / "profile.sql").write_text(
-        re.sub(r"生成时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "生成时间：<T>", (work / "profile.sql").read_text(encoding="utf-8")),
+        re.sub(r"生成时间：\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", "生成时间：<T>", (ov.work_dir_of(built["root"]) / "profile.sql").read_text(encoding="utf-8")),
         encoding="utf-8")
-    (EXPECTED / "object_model.static.md").write_text(
-        re.sub(r"生成时间 \d{4}-\d\d-\d\d \d\d:\d\d", "生成时间 <T>",
-               om.render_model(built["static"], facts, None, object_dir=str(built["root"])), ), encoding="utf-8")
-    (EXPECTED / "object_model.verified.md").write_text(
-        re.sub(r"生成时间 \d{4}-\d\d-\d\d \d\d:\d\d", "生成时间 <T>",
-               om.render_model(built["model"], facts, built["evidence"], object_dir=str(built["root"]))), encoding="utf-8")
-    (EXPECTED / "verification_report.md").write_text((work / "verification_report.md").read_text(encoding="utf-8"), encoding="utf-8")
+    (EXPECTED / "verification_report.txt").write_text(oc.render_verification_report(built["evidence"], "网"), encoding="utf-8")
 
 
 def main():
@@ -223,7 +209,7 @@ def main():
     try:
         built = build_object(tmp, make_db())
         OUT.mkdir(parents=True, exist_ok=True)
-        for name in ("object_model.md", "object_model.json", "object_model.html"):
+        for name in ("object_model.json", "object_model.html"):
             shutil.copy2(tmp / name, OUT / name)
         if (OUT / "assets").exists():                 # 旧布局（资产目录隔了一层 assets/）
             shutil.rmtree(OUT / "assets")

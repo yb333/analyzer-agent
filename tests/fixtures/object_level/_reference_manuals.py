@@ -35,6 +35,29 @@ def _enums(ids, col, label, values, expr_note):
 
 
 def asset_manual(name: str, d: dict, with_data: bool = True) -> dict:
+    m = _asset_manual(name, d, with_data)
+    return _cite_surprises(d, m)
+
+
+def _cite_surprises(d: dict, m: dict) -> dict:
+    """画像的意外每条要有下文（v1.47 的门槛）：码值在表达式原文里找不到的，在它所在的族里解释一句；
+    "去掉 data_date 仍唯一"的，在 row 里说明假库只有一个数据日期。按内容认，不依赖编号。"""
+    by_name = {f["id"]: f["name"] for f in d["fields"]}
+    for s in (d.get("data_evidence") or {}).get("surprises") or []:
+        tag = f"画像 {s['id']}"
+        if "在表达式原文和注释里找不到" in s["text"]:
+            fid = next((x for x in s["fields"] if x in by_name), "")
+            g = next((g for g in m["catalog"]["groups"] if fid in g["fields"]), None)
+            if g is not None:
+                g["evidence"].append(f"{tag}：{by_name.get(fid, '')} 的码值来自上游源表的分类字段，本表全链路直取，表达式原文里没有")
+        elif "多余的键" in s["text"]:
+            m["row"]["evidence"].append(f"{tag}：假库里只有一个数据日期，去掉 data_date 看起来仍唯一；按日快照在全表范围内 data_date 必须在粒度键里")
+        else:
+            m["conflicts"].append({"kind": "画像意外", "text": s["text"], "fields": list(s["fields"]), "evidence": [tag]})
+    return m
+
+
+def _asset_manual(name: str, d: dict, with_data: bool = True) -> dict:
     ids = _ids(d)
     conf = "data" if with_data else "static"
     grain_ev = _grain_ev(d, with_data, PARTITION_EV if name != "DIM_CUSTOMER" else ["MERGE 写入：按客户号合并，不留历史"])

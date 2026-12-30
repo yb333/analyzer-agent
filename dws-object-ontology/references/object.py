@@ -17,16 +17,16 @@
     python run.py --object-dir {网目录} --stage check                        # 提醒 + 按指向起草检查语句（profile/ 每条一个文件）
     python run.py --object-dir {网目录} --stage log-profile --result-file _internal/object/profile/results
     python run.py --object-dir {网目录} --stage log [--try] --purpose "…" --kind 引用完整性 --claim "orphan_cnt = 0" --sql "…" --result-file r.json
-    python run.py --object-dir {网目录} --stage report       # 重判全部记录，出检查报告
-    python run.py --object-dir {网目录} --stage render       # 出 object_model.md / .json / .html
+    python run.py --object-dir {网目录} --stage report       # 重判全部记录，检查报告打到屏幕
+    python run.py --object-dir {网目录} --stage render       # 出 object_model.json 与 .html（HTML 从 JSON 渲染）
 
 对象级在资产级的上一层：{网目录} 是放着几张表的资产目录的那一层文件夹（直接放着，或隔一层业务文件夹），对象语义模型就放在这里；
 {资产目录} 是 /analyze 的输出目录，资产本体技能 dws-asset-ontology 出的 asset_manual.json 也在里面。
 只指定网目录，下面的资产目录自动认出来；资产目录散在别处时才用 --assets。对象级只读各表的资产说明书。
 本技能往网目录里写：
-    object_model.md / .json / .html       对象语义模型（网）
-    _internal/object/                     assets.json、facts.md、model_skeleton.json、model.json、profile_script.json、profile/、
-                                          data_log.jsonl、data_evidence.json、verification_report.md
+    object_model.json / .html             对象语义模型（网）：JSON 是唯一交付物，HTML 从它渲染；不出 Markdown
+    _internal/object/                     assets.json、model_skeleton.json、model.json、profile_script.json、profile/、
+                                          data_log.jsonl、data_evidence.json（过程件只有 JSON；报告打到屏幕）
 查数据由模型经库访问能力（内网是 dbkit）执行，本技能不连库。
 
 Author: 院博
@@ -187,9 +187,7 @@ def stage_prepare(args) -> None:
         print(f"还没出说明书的文件夹（只有 /analyze 的草稿，没登记为表）：{'、'.join(d.name for d in pending[:10])}{'…' if len(pending) > 10 else ''}——先跑资产本体技能：")
         for d in pending[:10]:
             print(f"    {ov.asset_skill_command(d)}")
-    (work / "facts.md").write_text(ov.render_facts(facts), encoding="utf-8")
     sk_path = om.save_model(om.model_skeleton(facts), work / "model_skeleton.json")
-    print(f"facts（跨表事实）: {work / 'facts.md'}")
     print(f"model_skeleton（预填了显而易见的对象块）: {sk_path}")
     print()
     print(ov.render_summary(facts), end="")
@@ -381,7 +379,6 @@ def stage_log_profile(args) -> None:
         return
     ev = oc.judge(oc.read_log(log), known=ev_old.get("ids") or {}, script=script)
     oc.save_evidence(ev, work)
-    (work / "verification_report.md").write_text(oc.render_verification_report(ev, "网"), encoding="utf-8")
     rows = ev["profile"]["rows"] if ev.get("profile") else []
     print(f"已记下 {len(noted)} 条语句的结果：{'、'.join(noted)}（指向检查共 {len(rows)} 行，每个指向一行）")
     for sid in noted:
@@ -399,7 +396,6 @@ def stage_log_profile(args) -> None:
             print(f"  {sid} {s['purpose']}：{len(rs)} 行")
     for st in stale_lines(ev):
         print(f"  [对不上] {st}", file=sys.stderr)
-    print(f"检查报告: {work / 'verification_report.md'}")
     _next(*_after_profile(ev))
 
 
@@ -485,7 +481,6 @@ def stage_log(args) -> None:
     oc.append_log(work / "data_log.jsonl", entry)
     ev = oc.judge(oc.read_log(work / "data_log.jsonl"), known=ev_old.get("ids") or {}, script=script)
     oc.save_evidence(ev, work)
-    (work / "verification_report.md").write_text(oc.render_verification_report(ev, "网"), encoding="utf-8")
     if len(ev["errors"]) > len(ev_old["errors"]):      # 刚记的这笔被判不了之外的原因拒了（不合形）
         print(f"错误: 这笔检查没记上——{ev['errors'][-1]['error']}", file=sys.stderr)
         sys.exit(2)
@@ -496,7 +491,6 @@ def stage_log(args) -> None:
     first = "；".join(c.get("actual") or [])
     print(f"已记录 {c['id']} {c['kind']}" + (f"（{'、'.join(c['assets'])}）" if c["assets"] else "")
           + f" → {_verdict(c)}" + (f"（{first}）" if first else "") + (f"｜{c['note']}" if c["note"] else ""))
-    print(f"检查报告: {work / 'verification_report.md'}")
     if c["holds"] is False:
         head = f"{c['id']} 不成立（{oc.CLAIM_TYPE_LABELS.get(c.get('claim_type'), '')}）——数据实际：{first}"
         if c.get("claim_type") == "threshold":
@@ -524,8 +518,8 @@ def stage_report(args) -> None:
         print(f"  [判不了] {e.get('id', '')}: {e['error']}", file=sys.stderr)
     for st in stale_lines(ev):
         print(f"  [对不上] {st}", file=sys.stderr)
-    (work / "verification_report.md").write_text(oc.render_verification_report(ev, "网"), encoding="utf-8")
-    print(f"report: {work / 'verification_report.md'}")
+    print()
+    print(oc.render_verification_report(ev, "网"), end="")
 
 
 # ── 渲染 ──
@@ -534,14 +528,13 @@ def stage_render(args) -> None:
     facts = _open(args)[0]
     model = _load_model(args)
     ev, _script, result = _pipeline(args, facts, model)
-    md_path = ov.model_path_of(args.object_dir)
-    md_path.write_text(om.render_model(model, facts, ev, object_dir=args.object_dir, round_no=args.round), encoding="utf-8")
     full = om.materialize(model, facts, ev, object_dir=args.object_dir)
-    md_path.with_suffix(".json").write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
-    md_path.with_suffix(".html").write_text(om.render_html(full, facts), encoding="utf-8")
-    print(f"model: {md_path}（状态 {result['status']}；缺口 {len(result['gaps'])}｜提醒 {len(result['reminders'])}）")
-    print(f"model（结构化全量内容）: {md_path.with_suffix('.json')}")
-    print(f"model（网页视图）: {md_path.with_suffix('.html')}")
+    json_path = ov.model_path_of(args.object_dir)
+    json_path.write_text(json.dumps(full, ensure_ascii=False, indent=2), encoding="utf-8")
+    html_path = json_path.with_suffix(".html")
+    html_path.write_text(om.render_html(full, facts), encoding="utf-8")      # HTML 只从 JSON 渲染
+    print(f"model（JSON，唯一交付物）: {json_path}（状态 {result['status']}；缺口 {len(result['gaps'])}｜提醒 {len(result['reminders'])}）")
+    print(f"model（网页视图，从 JSON 渲染）: {html_path}")
     _next("向用户汇报：模型路径、状态、一句话结论（有几个对象、表和表怎么连）、做了哪些检查、有哪些一致性问题；"
           "用大白话，拿具体的表和列举例")
 
@@ -573,7 +566,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--try", dest="try_", action="store_true", help="log：只试算不落账——按结果算出结论、数据实际是什么、实测摘要，看完再决定怎么写")
     # model
     p.add_argument("--model", default="", help="模型路径（默认 _internal/object/model.json）")
-    p.add_argument("--round", type=int, default=1, help="render：第几轮（写进抬头）")
     return p
 
 

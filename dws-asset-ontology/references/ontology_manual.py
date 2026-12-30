@@ -7,7 +7,6 @@
     manual_skeleton(dossier)      一张空骨架，省得手敲括号
     check_manual(m, dossier)      提醒（不拦）：只守两条底线，其余只提醒
     asset_facts(dossier)          这张表自己的加工事实（目标表、来源表、加工里的关联；工具取，模型不写）
-    render_manual(m, dossier)     渲染成 Markdown 说明书（与 asset_report.html 同级）
     render_html(full)             渲染成 asset_manual.html（给人看的视图，与 md、json 同一份内容）
 
 两条底线（用户定的）：
@@ -38,7 +37,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from ontology_checks import (CLAIM_DOC, SHAPE_LABELS, actual_values, check_map, cited_ids, field_flags, field_summary,
+from ontology_checks import (open_surprises, cited_u_ids, CLAIM_DOC, SHAPE_LABELS, actual_values, check_map, cited_ids, field_flags, field_summary,
                              grain_status, questions, surprises)
 from ontology_view import (LINEAGE_LABELS, ROLES, ROLE_DOC, ROLE_LABELS, ROLE_ORDER, name_stem,
                             normalize_role, relation_text, same_stem_clusters)
@@ -319,7 +318,7 @@ def check_manual(manual, dossier: dict) -> dict:
 
     gaps       缺口：没写核心内容、有列没归族。有缺口状态停在草稿。
     reminders  提醒：其余一切，不影响出稿。
-    status     verified（没有缺口，且所声明的粒度键被一笔成立的检查验证过）/ draft
+    status     verified（没有缺口：画像必做的语句都有下落、意外都有下文、列都归了族……，且所声明的粒度键被一笔成立的检查验证过）/ draft
     """
     gaps, reminders = [], []
 
@@ -379,7 +378,7 @@ def check_manual(manual, dossier: dict) -> dict:
         cited = cited_ids(_strs(item.get("evidence")))
         for cid in cited:
             if cid not in cmap:
-                remind(where, f"引用的检查 {cid} 不存在（编号见 verification_report.md）")
+                remind(where, f"引用的检查 {cid} 不存在（编号见 `--stage report`）")
         judged = [c for c in cited if c in cmap and cmap[c].get("holds") in (True, False)]
         if str(item.get("confirmation") or "static") == "data" and not judged:
             remind(where, "写了 data（数据验证过），但 evidence 里没有引用有结论的检查——"
@@ -541,6 +540,19 @@ def check_manual(manual, dossier: dict) -> dict:
             remind("data_evidence", f"{c['id']} 判不了（{c.get('note') or '见检查报告'}）——主张或 SQL 有问题就改了重查，"
                                     f"重查后在依据里写「{c['id']} 当时写错，Cxxx 重查成立」")
 
+    # ── 画像要跑完、要有人读（v1.47，用户定调"把完成度并入状态门槛"）──
+    # 必做（全景）的语句每条都要有下落：已记结果，或显式跳过并写了原因（--stage profile --skip S012 --reason "…"）；
+    # 第二档（问到了才出）和标准检查不计入。意外清单每条都要有下文：被说明书引用解释、写进 conflicts，或标为不是问题
+    de = dossier.get("data_evidence") or {}
+    prof = de.get("profile")
+    if prof and prof.get("pending"):
+        gap("profile", f"画像没跑完：必做的语句还有 {len(prof['pending'])} 条没有下落（{'、'.join(prof['pending'][:10])}"
+                       f"{'…' if len(prof['pending']) > 10 else ''}）——跑完记下（`--stage profile --run` 或 dbkit 逐个执行后 "
+                       "`--stage log-profile`），或 `--stage profile --skip 编号 --reason \"…\"` 说明为什么跳过")
+    for s in open_surprises(dossier, manual):
+        gap("profile", f"意外 {s['id']} 还没有下文：{s['text']}——解释它（在说明书某条的 evidence 里写 {s['id']} 并说明）、"
+                       f"写进 conflicts（evidence 里写 {s['id']}），或 `--stage profile --dismiss {s['id']} --reason \"…\"` 标为不是问题")
+
     gs = grain_status(dossier, grain)
     if _obj(manual.get("row")).get("unique_key") is False:       # 声明没有唯一键：也要用数据证明，证明的是"确实重复"
         if not gs["done"]:
@@ -687,10 +699,22 @@ def materialize(manual: dict, dossier: dict) -> dict:
     out["data_checks"] = checks
     facts = de.get("facts") or {}
     prof = de.get("profile") or {}
+    dismissed = (dossier.get("profile_ledger") or {}).get("dismissed") or {}
+    cited_u = set(cited_u_ids(manual))
+    rows = [{"id": r["id"], "kind": r["kind"], "tier": r["tier"], "priority": r["priority"], "purpose": r["purpose"],
+             "status": r["status"], "reason": r.get("reason", ""), "error": r.get("error", ""), "field_ids": r.get("field_ids", [])}
+            for r in prof.get("statements") or []]
     out["profile"] = ({
-        "statements_done": prof.get("statements_done", 0), "statements_total": prof.get("statements_total", 0),
-        "missing": prof.get("missing") or [],
-        "surprises": surprises(dossier, manual), "questions": questions(dossier, manual),
+        # 画像的账（只有一本）：必做 total 条——done 已记、skipped 跳过、pending 待跑；completion = (done + skipped) / total
+        "total": prof.get("total", 0), "done": prof.get("done", 0), "skipped": prof.get("skipped", 0),
+        "pending": list(prof.get("pending") or []), "complete": prof.get("complete"), "completion": prof.get("completion"),
+        "ask": prof.get("ask", 0), "check": prof.get("check", 0), "statements": rows,
+        "target": dossier["asset"].get("target_full", ""), "is_view": dossier["asset"].get("is_view", False),
+        "base_tables": list(dossier["asset"].get("base_tables") or []),
+        "surprises": [{**s, "handled": s["id"] in dismissed or s["id"] in cited_u,
+                       "dismiss_reason": (dismissed.get(s["id"]) or {}).get("reason", "")}
+                      for s in de.get("surprises") or []],
+        "questions": questions(dossier, manual),
         "key": {**facts.get("key", {}), "names": [_name(dossier, i) for i in (facts.get("key") or {}).get("fields") or []]},
         "maps": [{**m, "a_name": _name(dossier, m["a"]), "b_name": _name(dossier, m["b"])} for m in facts.get("map", {}).values()],
         "fd": [{"a": _name(dossier, a), "bs": [_name(dossier, b) for b, r in others.items() if r["holds"]]} for a, others in facts.get("fd", {}).items()],
@@ -723,180 +747,6 @@ def asset_facts(dossier: dict) -> dict:
             "partition_columns": list(a.get("partition", {}).get("columns") or []),
             "pk": list(dossier.get("constraints", {}).get("pk") or []),
             "source_tables": tables, "relations": relations}
-
-
-def render_manual(manual: dict, dossier: dict, round_no: int = 1) -> str:
-    """资产说明书，Markdown。与 asset_manual.json（结构化全量内容）同源。永远能出（manual 是对象即可）。"""
-    by = {f["id"]: f for f in dossier["fields"]}
-    manual = manual if isinstance(manual, dict) else {}
-    full = materialize(manual, dossier)
-    a = dossier["asset"]
-    result = check_manual(manual, dossier)
-    row, ar, metrics = _obj(manual.get("row")), _obj(manual.get("access_rules")), _obj(manual.get("metrics"))
-    groups = _items(manual, "catalog.groups")
-    cmap = check_map(dossier)
-    gs = result["grain"]
-    gaps, reminders = result["gaps"], result["reminders"]
-    state = "已验证" if result["status"] == "verified" else "草稿"
-    why = "" if result["status"] == "verified" else (
-        f"（{len(gaps)} 处缺口；粒度键{'已被检查但未成立' if gs['holds'] is False else '还没用数据验证'}）"
-        if gaps else "（粒度键还没用数据验证）" if gs["holds"] is None else "（粒度键被数据否证）")
-    note = (f"提醒 {len(gaps) + len(reminders)} 条：缺口 {len(gaps)}｜提醒 {len(reminders)}"
-            if (gaps or reminders) else "没有提醒")
-    L = [f"# 资产说明书：{a['name']}", ""]
-    L.append(f"> 状态：**{state}**{why}｜第 {round_no} 轮｜生成时间 {full['generated_at'][:16]}｜{note}")
-    L += ["", f"目标表：`{a['target_full']}`" + (f"（{a['table_comment']}）" if a["table_comment"] else ""),
-          f"基于知识草稿（分析时间 {full['draft_analysis_time'] or '未记录'}）；行数 {_n(full['rows'])}", ""]
-    if gaps or reminders:
-        L.append("## 提醒")
-        if gaps:
-            L.append(f"### 缺口 {len(gaps)} 条（改了才能到已验证）")
-            L += [f"- {_cell(g['where'])}：{_cell(_short(g['message']))}" for g in gaps]
-        if reminders:
-            L += ["", f"### 提醒 {len(reminders)} 条（不影响出稿）"]
-            L += [f"- {_cell(r['where'])}：{_cell(_short(r['message']))}" for r in reminders]
-        L.append("")
-    L += ["## 一句话", str(row.get("one_sentence") or ""), ""]
-    no_key = _obj(full.get("grain")).get("unique_key") is False
-    grain_verdict = {True: f"已验证：没有唯一键（{gs['check_id']}）" if no_key else f"成立（{gs['check_id']}）",
-                     False: f"不成立（{gs['check_id']}）", None: "未验证"}[gs["holds"]]
-    L += ["## 一行是什么",
-          f"- 类型：**{ROW_KIND_LABELS.get(row.get('kind'), row.get('kind') or '未写')}**"
-          f"｜关于：{row.get('subject') or '未写'}",
-          f"- 粒度键：{_names(by, [i for i in _list(row.get('grain_fields')) if i in by]) or '未写'}｜"
-          f"数据验证：{grain_verdict}",
-          f"- 时间口径：{row.get('time_basis') or '未写'}｜更新频率：{row.get('update_frequency') or '未写'}",
-          f"- 确认程度：{_c(row, cmap)}｜依据：{_ev(row.get('evidence'))}", ""]
-    L.append("## 取数规则")
-    filters = _items(manual, "access_rules.must_filters")
-    if filters:
-        L += ["| 必带条件 | 为什么必带 | 涉及的列 |", "|---|---|---|"]
-        for fl in filters:
-            L.append(f"| `{_cell(fl.get('condition'))}` | {_cell(fl.get('why'))} | "
-                     f"{_cell(_names(by, [i for i in _list(fl.get('fields')) if i in by]))} |")
-    else:
-        L.append("- 无必带条件")
-    part = _obj(ar.get("partition"))
-    if part.get("column"):
-        L.append(f"- 分区：按 `{by[part['column']]['name'] if part['column'] in by else part['column']}` 取数"
-                 + (f"；取最新：{_cell(part.get('how_to_pick_latest'))}" if part.get("how_to_pick_latest") else "")
-                 + (f"；数据范围：{_cell(part.get('data_range'))}" if part.get("data_range") else ""))
-    if ar.get("freshness"):
-        L.append(f"- 数据新鲜度：{_cell(ar.get('freshness'))}")
-    if ar.get("counting_notes"):
-        L.append(f"- 计数与加总：{_cell(ar.get('counting_notes'))}")
-    if _strs(ar.get("evidence")):
-        L.append(f"- 依据：{_ev(ar.get('evidence'))}")
-    L.append("")
-    facts = full["facts"]
-    L += ["## 加工事实（这张表自己的情况，工具从知识草稿取）",
-          f"- 目标表：`{facts['target_table']}`｜写入：{_cell(facts['write'] or '—')}"
-          + (f"（{_cell(facts['write_detail'])}）" if facts["write_detail"] else "")
-          + f"｜分区列：{', '.join(facts['partition_columns']) or '无'}｜DDL 主键：{', '.join(facts['pk']) or '未声明'}",
-          f"- 来源表：{'、'.join(f'`{t}`' for t in facts['source_tables']) or '无（常量/变量）'}"]
-    if facts["relations"]:
-        L.append("- 加工里的关联：")
-        L += [f"  - {_cell(r['text'])}" for r in facts["relations"]]
-    else:
-        L.append("- 加工里没有关联（单表加工）")
-    L.append("")
-    L += ["## 列目录", "### 按族",
-          "| 族 | 业务名 | 同义说法 | 含义 | 角色 | 列数 | 变化轴 | 单位 | 空值含义 | 确认程度 |",
-          "|---|---|---|---|---|---|---|---|---|---|"]
-    for g in sorted(groups, key=lambda x: ROLE_ORDER.get(x.get("role"), 99)):
-            L.append(f"| {g.get('id', '')} | {_cell(g.get('name'))} | {_cell('、'.join(map(str, _list(g.get('aliases')))))} | "
-                     f"{_cell(g.get('meaning'))} | {ROLE_LABELS.get(g.get('role'), g.get('role') or '—')} | "
-                     f"{len(_list(g.get('fields')))} | {_cell(g.get('axis') or '—')} | {_cell(g.get('unit') or '—')} | "
-                     f"{_cell(g.get('nullable_meaning') or '—')} | {_c(g, cmap)} |")
-    if not groups:
-        L.append("| — | 还没有归族 | | | | 0 | | | | |")
-    L += ["", "### 逐列明细", "| 编号 | 列名 | 中文名 | 类型 | 角色 | 族 | 全链路 | 物理来源 | 可空 | 数据（画像/取值） |",
-          "|---|---|---|---|---|---|---|---|---|---|"]
-    for col in full["catalog"]["columns"]:
-        origin = ", ".join(f"{p['table'].split('.')[-1]}.{p['field']}" for p in col["origin"]) or "常量/变量"
-        data = ", ".join(f"{SHAPE_LABELS.get(v, v) if k == 'shape' else k}={_n(v)}" for k, v in col["data"].items() if k != "shape")
-        data = (SHAPE_LABELS.get(col["data"].get("shape"), "") + "｜" if col["data"].get("shape") else "") + data
-        L.append(f"| {col['id']} | {col['name']} | {_cell(col['comment'])} | {col['type'] or '—'} | "
-                 f"{col['role_shown'] or '—'} | "
-                 f"{col['group'] or '—'} | {LINEAGE_LABELS.get(col['lineage_kind'], col['lineage_kind'])} | "
-                 f"{_cell(origin)} | "
-                 f"{'可空' if col['nullable'] is True else '非空' if col['nullable'] is False else '未知'} | "
-                 f"{_cell(data or '—')} |")
-    L += ["", "## 度量口径", "### 度量", "| 度量 | 定义 | 算法模板 | 过滤 | 时间窗 | 能否加总 | 单位 | 确认程度 |",
-          "|---|---|---|---|---|---|---|---|"]
-    measures = _items(manual, "metrics.measures")
-    for m in measures:
-        ad = m.get("additive")
-        additive = ad if isinstance(ad, str) else (
-            "；".join(f"{k}：{v}" for k, v in ad.items()) if isinstance(ad, dict) else "")
-        L.append(f"| {_cell(m.get('name'))} | {_cell(m.get('definition'))} | {_cell(m.get('template') or '—')} | "
-                 f"{_cell('；'.join(map(str, _list(m.get('filters')))) or '—')} | "
-                 f"{_cell(m.get('time_window') or '—')} | {_cell(additive or '—')} | "
-                 f"{_cell(m.get('unit') or '—')} | {_c(m, cmap)} |")
-    if not measures:
-        L.append("- 无")
-    L += ["", "### 枚举"]
-    enums = _items(manual, "metrics.enums")
-    if enums:
-        L += ["| 枚举 | 列 | 取值 | 确认程度 |", "|---|---|---|---|"]
-        for e in enums:
-            vals = "、".join(
-                f"{v.get('value')}={v.get('label')}"
-                if isinstance(v, dict) and v.get("label") and v.get("label") != v.get("value")
-                else str(v.get("value") if isinstance(v, dict) else v)
-                for v in _list(e.get("values")))
-            L.append(f"| {_cell(e.get('name'))} | {_names(by, [e.get('field')] if e.get('field') in by else [])} | "
-                     f"{_cell(vals)} | {_c(e, cmap)} |")
-    else:
-        L.append("- 无")
-    L += ["", "### 分类规则"]
-    rules = _items(manual, "metrics.rules")
-    for r in rules:
-        L.append(f"- **{_cell(r.get('name'))}**（{_names(by, [i for i in _list(r.get('fields')) if i in by])}）："
-                 f"{_cell(r.get('text'))}"
-                 + (f"｜模板：`{_cell(r.get('template'))}`" if r.get("template") else "")
-                 + (f"｜确认程度：{_c(r, cmap)}" if r.get("confirmation") else "")
-                 + (f"｜依据：{_ev(r.get('evidence'))}" if _strs(r.get("evidence")) else ""))
-    if not rules:
-        L.append("- 无")
-    checks = full["data_checks"]
-    held = sum(1 for c in checks if c["holds"] is True)
-    failed = sum(1 for c in checks if c["holds"] is False)
-    L += ["", "## 依据与数据检查",
-          f"- 粒度键唯一性：{grain_verdict}｜行数 {_n(full['rows'])}｜检查 {len(checks)} 笔"
-          + (f"：成立 {held}｜不成立 {failed}｜其余只留证或判不了" if checks else "")]
-    for c in checks:
-        verdict = {True: "成立", False: "不成立",
-                   None: "只留证，不下结论" if not c["claim"] else "判不了"}[c["holds"]]
-        L.append(f"- {c['id']} {_cell(c['kind'])}" + (f"（{', '.join(c['fields'])}）" if c["fields"] else "")
-                 + f"：{c['purpose'] or '—'}" + (f"｜主张 `{_cell(c['claim'])}`" if c["claim"] else "")
-                 + f" → {verdict}")
-    dead = [f["name"] for f in dossier["fields"] if field_flags(dossier).get(f["id"]) == "all_null"]
-    if dead:
-        L.append(f"- 基础画像里恒空的列：{', '.join(dead)}")
-    if not checks and full["rows"] is None:
-        L.append("- 尚未记录任何数据检查：以上内容全部只有静态证据")
-    L += ["", "## 矛盾提示"]
-    conflicts = _items(manual, "conflicts")
-    for c in conflicts:
-        L.append(f"- {_cell(c.get('kind') or '矛盾')}：{_cell(c.get('text'))}"
-                 + (f"（{_names(by, [i for i in _list(c.get('fields')) if i in by])}）" if c.get("fields") else "")
-                 + (f"｜依据：{_ev(c.get('evidence'))}" if _strs(c.get("evidence")) else ""))
-    if not conflicts:
-        L.append("- 无")
-    background = [b for b in _list(manual.get("background")) if isinstance(b, dict)]
-    if background:
-        L += ["", "## 背景资料"]
-        for b in background:
-            L.append(f"- {_cell(b.get('source'))}（{'已读' if b.get('readable', True) else '读不了，未采用'}）"
-                     + (f"：用在了 {'、'.join(map(str, b.get('used_for') or []))}" if b.get("used_for") else ""))
-    L.append("")
-    return "\n".join(L)
-
-
-# ═══════════════════════════════════════════════════════════════
-# HTML 视图（给人看的；与 Markdown、json 同一份内容）
-# ═══════════════════════════════════════════════════════════════
 
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "asset_manual_view.html"
 

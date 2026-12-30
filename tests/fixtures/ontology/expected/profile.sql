@@ -888,3 +888,14 @@ SELECT
   MIN(del_flag) AS F132_min,
   MAX(del_flag) AS F132_max
 FROM dws.dwb_cust_asset_d;
+
+-- [S009] 粒度键分析：候选粒度键（cust_id, data_date）在范围内唯一吗
+SELECT COUNT(*) AS key_cnt FROM (SELECT DISTINCT cust_id, data_date FROM dws.dwb_cust_asset_d) x;
+
+-- [S010] 粒度键分析：去掉粒度键里的任一列，还唯一吗（还唯一说明那一列是多余的）
+SELECT (SELECT COUNT(*) FROM (SELECT DISTINCT data_date FROM dws.dwb_cust_asset_d)) AS drop_cust_id, (SELECT COUNT(*) FROM (SELECT DISTINCT cust_id FROM dws.dwb_cust_asset_d)) AS drop_data_date;
+
+-- [S011] 粒度键分析：每个 data_date 分区里候选粒度键唯一吗
+SELECT 'rows' AS kind, CAST(data_date AS VARCHAR) AS part, COUNT(*) AS n FROM dws.dwb_cust_asset_d GROUP BY CAST(data_date AS VARCHAR)
+UNION ALL
+SELECT 'keys', part, COUNT(*) FROM (SELECT DISTINCT CAST(data_date AS VARCHAR) AS part, cust_id FROM dws.dwb_cust_asset_d) x GROUP BY part;

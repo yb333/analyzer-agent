@@ -123,7 +123,8 @@ def _where(scope: str) -> str:
 
 
 def round1_statements(dossier: dict, target: str, scope: str, dialect: str = "") -> list:
-    """第一轮：行数 + 每 20 列一条的宽表（一行结果）。记下后工具据此给每列定形态。"""
+    """全景第一步（prepare 时一次出全，只依赖 DDL 和草稿）：行数 + 每 20 列一条的宽表（一行结果）+ 候选粒度键分析。
+    记下后工具据此给每列定形态、按规则自动追加第二步（取值、函数依赖、互斥、码值↔名称）。"""
     stmts = [{"round": 1, "kind": "rows", "purpose": "范围内的总行数", "metrics": ["row_cnt"],
               "sql": f"SELECT COUNT(*) AS row_cnt\nFROM {target}{_where(scope)}"}]
     for i in range(0, len(dossier["fields"]), PROFILE_CHUNK):
@@ -138,6 +139,9 @@ def round1_statements(dossier: dict, target: str, scope: str, dialect: str = "")
             "field_ids": [f["id"] for f in chunk], "metrics": metrics,
             "sql": "SELECT\n  " + ",\n  ".join(parts) + f"\nFROM {target}{_where(scope)}",
         })
+    for s in _key_statements(dossier, target, scope):        # 候选粒度键来自 DDL / 加工逻辑（看数据之前就知道候选是谁）
+        s["round"] = 1
+        stmts.append(s)
     return stmts
 
 
@@ -348,14 +352,13 @@ def _key_statements(dossier: dict, target: str, scope: str) -> list:
 
 
 def round2_statements(dossier: dict, target: str, scope: str, dialect: str = "") -> list:
-    """第二档之外、一定做的那一档（高价值）：粒度键、每列的取值、哪些列解释哪些列、哪些列绑死、码值↔名称。
-    要等第一轮记下（有了形态）才出得来。每条语句的结果都很小。"""
+    """全景第二步（第一步记下后工具按形态规则自动追加，不用模型判断）：每列的取值、哪些列解释哪些列、哪些列绑死、码值↔名称。
+    要等第一步记下（有了形态）才出得来。每条语句的结果都很小。"""
     de = dossier.get("data_evidence") or {}
-    if not de.get("rows"):
+    if not de.get("rows") or not de.get("fields"):         # 列指标（形态）记下了才出第二步：按形态规则追加，不看模型判断
         return []
     shapes = _shapes(dossier)
-    out = _key_statements(dossier, target, scope)
-    out += _freq_statements(dossier, target, scope, shapes, dialect)
+    out = _freq_statements(dossier, target, scope, shapes, dialect)
     out += _fd_statements(dossier, target, scope, shapes, dialect)
     out += _mutex_statements(dossier, target, scope)
     by = {f["id"]: f for f in dossier["fields"]}
@@ -511,6 +514,86 @@ def standard_checks(dossier: dict, target: str, scope: str, manual: dict = None)
              "sql": sql}]
 
 
+# 语句的档与优先级：must = 全景（必做，计入完成度）；ask = 第二档（模型问到了才出）；check = 标准检查（按说明书声明起草）
+TIERS = {"must": "必做", "ask": "第二档", "check": "标准检查"}
+PRIORITY_LABELS = {0: "P0 行数与粒度键", 1: "P1 每列的取值", 2: "P2 列间关系", 3: "P3 追查"}
+
+
+def _tier_of(s: dict) -> tuple:
+    kind = s.get("kind") or ""
+    if kind == "check":
+        return "check", 9
+    if kind in ("nullby", "quant", "implies", "pair"):
+        return "ask", 8
+    if kind in ("rows", "columns") or (kind == "key" and not str(s.get("key") or "").startswith("add_")):
+        return "must", 0
+    if kind in ("freq", "map"):
+        return "must", 1
+    if kind in ("fd", "mutex"):
+        return "must", 2
+    return "must", 3
+
+
+def statement_ledger(dossier: dict) -> dict:
+    """画像的账（只有一本）：每条语句的状态、完成度。
+
+    status  logged  已记结果｜pending 待跑｜skipped 跳过（带原因，--stage profile --skip）
+    必做（全景）的语句才计入完成度；第二档和标准检查单列。被跳过的语句后来又记了结果，按已记算。
+    """
+    de = dossier.get("data_evidence") or {}
+    stmts = (dossier.get("profile_script") or {}).get("statements") or []
+    skipped = (dossier.get("profile_ledger") or {}).get("skipped") or {}
+    done = de.get("statements") or {}
+    rows = []
+    for s in stmts:
+        sid = s["id"]
+        if sid in done:
+            status, reason = "logged", ""
+        elif sid in skipped:
+            status, reason = "skipped", str(skipped[sid].get("reason") or "")
+        else:
+            status, reason = "pending", ""
+        rows.append({"id": sid, "kind": s.get("kind", ""), "field_ids": list(s.get("field_ids") or []),
+                     "tier": s.get("tier") or _tier_of(s)[0],
+                     "priority": s.get("priority") if s.get("priority") is not None else _tier_of(s)[1],
+                     "purpose": s.get("purpose", ""), "status": status, "reason": reason,
+                     "error": next((e["error"] for e in de.get("errors") or [] if e.get("id") == sid), ""),
+                     "logged_at": (done.get(sid) or {}).get("logged_at", "")})
+    must = [r for r in rows if r["tier"] == "must"]
+    n_done = sum(1 for r in must if r["status"] == "logged")
+    n_skip = sum(1 for r in must if r["status"] == "skipped")
+    pending = [r["id"] for r in must if r["status"] == "pending"]
+    pending.sort(key=lambda i: (next((r["priority"] for r in must if r["id"] == i), 9), i))
+    return {"rows": rows, "total": len(must), "done": n_done, "skipped": n_skip, "pending": pending,
+            "complete": bool(must) and not pending,
+            "completion": round((n_done + n_skip) / len(must), 4) if must else None,
+            "ask": sum(1 for r in rows if r["tier"] == "ask"), "check": sum(1 for r in rows if r["tier"] == "check")}
+
+
+FACT_LABELS = {"freq": "频次表", "quant": "分位", "nullby": "条件非空", "implies": "标签蕴含", "pair": "两列对应",
+               "map": "码值↔名称", "fd": "函数依赖", "mutex": "互斥", "key": "粒度键分析", "columns": "列指标", "rows": "行数"}
+STATUS_LABELS = {"logged": "已记", "pending": "待跑", "skipped": "已跳过", "none": "不适用"}
+
+
+def fact_status(dossier: dict, fid: str, kind: str) -> str:
+    """某一列的某类事实现在是什么状态：logged 已记｜pending 待跑（语句出了、结果没记）｜skipped 跳过｜none 没出过这条语句。
+    没跑的写"待跑"，不写"没记"——两回事。"""
+    rows = (dossier.get("data_evidence") or {}).get("profile", {}).get("statements") if (dossier.get("data_evidence") or {}).get("profile") else []
+    hits = [r for r in rows or [] if r.get("kind") == kind and fid in (r.get("field_ids") or [])]
+    if not hits:
+        return "none"
+    if any(r["status"] == "logged" for r in hits):
+        return "logged"
+    if all(r["status"] == "skipped" for r in hits):
+        return "skipped"
+    return "pending"
+
+
+def next_batch(ledger: dict, size: int = 8) -> list:
+    """下一批该跑的：待跑的必做语句，按优先级、编号排，每批不超过 size 条。"""
+    return ledger["pending"][:max(1, size)]
+
+
 def _record(columns: list, row: list) -> dict:
     return {str(c).strip().lower(): v for c, v in zip(columns, row)}
 
@@ -546,8 +629,13 @@ def build_profile_script(dossier: dict, dialect: str = "", scope: str = "", manu
     stmts.sort(key=lambda s: s["id"])
     for s in stmts:
         s["fingerprint"] = statement_fingerprint(s["id"], s["sql"])
+        s["tier"], s["priority"] = _tier_of(s)
+    must = [s for s in stmts if s["tier"] == "must"]
     return {
-        "schema_version": "0.3", "kind": "profile",
+        "schema_version": "0.4", "kind": "profile",
+        # 全景两步：第一步 prepare 时就出全（DDL 就能定的）；第二步第一步记完后按形态规则追加。两步都是必做
+        "plan": {"upfront": sum(1 for s in must if s["priority"] == 0), "must": len(must),
+                 "ask": sum(1 for s in stmts if s["tier"] == "ask"), "check": sum(1 for s in stmts if s["tier"] == "check")},
         "script_id": f"profile_{a['target_table']}",
         "dialect": dialect, "target": target, "scope": scope,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1507,7 +1595,9 @@ def judge(dossier: dict, entries: list, known: dict = None) -> dict:
 
     data_evidence = {
       checks:  [{id: C001, check_kind, fields, purpose, sql, claim, columns, rows, holds, note, actual}],
-      profile: {rows, columns_profiled, logged_at, missing, statements_done, statements_total, pending} | None,
+      profile: {rows, columns_profiled, logged_at, missing_metrics, statements: [{id, kind, tier, priority, purpose, status, reason}],
+                total, done, skipped, pending, complete, completion, ask, check} | None（画像的账，见 statement_ledger），
+      surprises: [{id: U3f9c, text, fields, role}]（意外清单，编号 = 内容指纹）,
       rows:    行数 | None,
       fields:  {Fxxx: {notnull, distinct, min, max, len_*, blank, zero, neg, null_rate, shape}}（来自第一轮画像）,
       facts:   第二轮画像的事实（derive_facts），
@@ -1575,11 +1665,16 @@ def judge(dossier: dict, entries: list, known: dict = None) -> dict:
     expected = [m for s in done_cols for m in s.get("metrics") or []]
     got = {str(c).strip().lower() for c in picked}
     missing = [m for m in expected if str(m).strip().lower() not in got]
-    de["profile"] = ({"rows": rows, "columns_profiled": len(picked), "logged_at": logged_at, "missing": missing,
-                      "statements_done": len(de["statements"]), "statements_total": len(stmts),
-                      "pending": [sid for sid in stmts if sid not in de["statements"]]}
+    ledger = statement_ledger({**dossier, "data_evidence": de, "profile_script": dossier.get("profile_script")})
+    de["profile"] = ({"rows": rows, "columns_profiled": len(picked), "logged_at": logged_at, "missing_metrics": missing,
+                      "statements": ledger["rows"], "total": ledger["total"], "done": ledger["done"], "skipped": ledger["skipped"],
+                      "pending": ledger["pending"], "complete": ledger["complete"], "completion": ledger["completion"],
+                      "ask": ledger["ask"], "check": ledger["check"]}
                      if de["statements"] else None)
     derive_facts(de, dossier)
+    # 意外清单编号（按内容派生，U01…）：每条意外要有下文——被说明书引用解释、写进 conflicts，或 --stage profile --dismiss
+    de["surprises"] = sorted(({**s, "id": _surprise_id(s)} for s in surprises({**dossier, "data_evidence": de})),
+                              key=lambda s: s["id"])
     # ── 检查：模型记的 + 工具起草的标准检查，同一套算法；同一笔（SQL 和主张一样）只留一笔，以模型记的为准 ──
     by_fp = {}
     for entry_id, e in std_checks + checks_in:
@@ -1610,6 +1705,12 @@ def judge(dossier: dict, entries: list, known: dict = None) -> dict:
 
 
 # ── 说明书这一侧问「有没有数据支撑」──
+
+def _surprise_id(s: dict) -> str:
+    """意外的编号 = 内容指纹（角色 + 文本的哈希前 4 位，如 U3f9c）：同一条意外不管重判几次、不管画像按什么顺序记，编号都一样；
+    内容变了就是另一条，编号不会被别的内容复用。说明书引用它、--dismiss 它，都靠这个。"""
+    return "U" + hashlib.sha1(f"surprise|{s.get('role', '')}|{s['text']}".encode("utf-8")).hexdigest()[:4]
+
 
 def check_map(dossier: dict) -> dict:
     return {c["id"]: c for c in ((dossier.get("data_evidence") or {}).get("checks") or [])}
@@ -1728,10 +1829,7 @@ def render_verification_report(dossier: dict, grain_ids=None) -> str:
     grain_text = {True: f"成立（{gs['check_id']}）", False: f"不成立（{gs['check_id']}）",
                   None: "未检查" if not gs["done"] else "判不了"}[gs["holds"]]
     prof = de.get("profile")
-    prof_text = (f"行数 {_fmt(de.get('rows'))}｜列指标 {prof['columns_profiled']}"
-                 + (f"｜缺 {len(prof['missing'])} 个（{', '.join(prof['missing'][:8])}{'…' if len(prof['missing']) > 8 else ''}）"
-                    if prof.get("missing") else "")
-                 + f"｜画像语句 {prof['statements_done']}/{prof['statements_total']} 条已记"
+    prof_text = (f"行数 {_fmt(de.get('rows'))}｜列指标 {prof['columns_profiled']}｜{ledger_line(prof)}"
                  if prof else "没记画像")
     lines = ["# 数据检查报告", "", f"- 画像：{prof_text}",
              f"- 粒度键（{_names(dossier, grain_ids)}）：{grain_text}" if grain_ids else "- 粒度键：说明书里还没声明",
@@ -1781,10 +1879,30 @@ def render_verification_report(dossier: dict, grain_ids=None) -> str:
         lines += [f"- {c['id']}：{c.get('note')}" for c in undecidable]
         lines += [f"- {c['id']}：{c.get('note')}" for c in skipped]
         lines += [f"- {e['id']}：{e['error']}" for e in de.get("errors") or []]
-    if prof and prof.get("pending"):
-        lines += ["", f"## 还没记结果的画像语句（{len(prof['pending'])} 条）",
-                  "、".join(prof["pending"])]
+    if prof:
+        lines += ledger_section(prof)
     return "\n".join(lines) + "\n"
+
+
+def ledger_line(prof: dict) -> str:
+    """账的一句话：必做 N 条——已记 a｜跳过 b｜待跑 c（完成度 x%）；第二档 d 条；标准检查 e 条。"""
+    pct = f"{prof['completion'] * 100:.0f}%" if prof.get("completion") is not None else "—"
+    return (f"全景（必做）{prof.get('total', 0)} 条：已记 {prof.get('done', 0)}｜跳过 {prof.get('skipped', 0)}｜待跑 {len(prof.get('pending') or [])}"
+            f"｜完成度 {pct}{'（跑完了）' if prof.get('complete') else ''}"
+            + (f"｜第二档 {prof['ask']} 条" if prof.get("ask") else "") + (f"｜标准检查 {prof['check']} 条" if prof.get("check") else "") + ")")
+
+
+def ledger_section(prof: dict) -> list:
+    """账的明细：每条语句一行（编号、优先级、做什么、状态；跳过的带原因；报错的带错）。"""
+    rows = prof.get("statements") or []
+    if not rows:
+        return []
+    L = ["", "## 画像的账（每条语句的状态）", "", "| 编号 | 优先级 | 做什么 | 状态 | 备注 |", "|---|---|---|---|---|"]
+    for r in sorted(rows, key=lambda r: ({"must": 0, "check": 1, "ask": 2}.get(r.get("tier"), 3), r.get("priority", 9), r["id"])):
+        note = r.get("reason") or r.get("error") or ""
+        label = {"must": PRIORITY_LABELS.get(r.get("priority"), "必做"), "ask": "第二档", "check": "标准检查"}.get(r.get("tier"), "")
+        L.append(f"| {r['id']} | {label} | {_md(r.get('purpose'))} | {STATUS_LABELS.get(r.get('status'), r.get('status'))} | {_md(note)} |")
+    return L
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1856,7 +1974,9 @@ def field_summary(de: dict, dossier: dict, fid: str) -> str:
             vals = "、".join(f"{v['v']} {_n2(v['n'])}（{_pct(v['share'])}）" for v in fr["values"][:8])
             more = f" …共 {fr['distinct']} 个值" if (fr.get("distinct") or 0) > 8 else ""
             return f"枚举 {fr['distinct']} 个值：{vals}{more}" + (f"｜空值 {_n2(fr['null_n'])}" if fr["null_n"] else "")
-        return f"枚举（频次表没记）去重 {_n2(fe.get('distinct'))}{tail}"
+        st = fact_status(dossier, fid, "freq")                    # 频次表待跑 / 已跳过 / 没出过这条语句——各说各的
+        note = {"pending": "频次表待跑", "skipped": "频次表已跳过", "logged": "频次表没记上", "none": "没出频次表"}.get(st, "没出频次表")
+        return f"枚举（{note}）去重 {_n2(fe.get('distinct'))}{tail}"
     if shape == "measure":
         base = (f"去重 {_n2(fe.get('distinct'))}｜最小 {_n2(fe.get('min'))}｜最大 {_n2(fe.get('max'))}｜均值 {_n2(_round(fe.get('avg')))}"
                 f"｜负数 {_n2(fe.get('neg'))}｜零值 {_n2(fe.get('zero'))}")
@@ -2106,6 +2226,25 @@ def questions(dossier: dict, manual: dict = None, limit: int = 80) -> list:
     return uniq[:limit]
 
 
+_U_ID_RE = re.compile(r"\bU[0-9a-f]{4}\b")
+
+
+def cited_u_ids(manual) -> list:
+    """说明书（任何位置的文本）引用到的意外编号，去重、保序。"""
+    out = []
+    for m in _U_ID_RE.finditer(json.dumps(manual, ensure_ascii=False) if manual is not None else ""):
+        if m.group(0) not in out:
+            out.append(m.group(0))
+    return out
+
+
+def open_surprises(dossier: dict, manual=None) -> list:
+    """还没有下文的意外：没被说明书引用、也没被标为不是问题的。"""
+    dismissed = (dossier.get("profile_ledger") or {}).get("dismissed") or {}
+    cited = set(cited_u_ids(manual)) if isinstance(manual, dict) else set()
+    return [s for s in (dossier.get("data_evidence") or {}).get("surprises") or [] if s["id"] not in dismissed and s["id"] not in cited]
+
+
 def render_profile_report(dossier: dict, manual: dict = None) -> str:
     """画像报告（给模型读）：进度 → 意外清单 → 留给你的问题 → 每列一行事实 → 粒度键分析 → 依赖与联动。"""
     de = dossier.get("data_evidence") or {}
@@ -2113,16 +2252,30 @@ def render_profile_report(dossier: dict, manual: dict = None) -> str:
     by = {f["id"]: f for f in dossier.get("fields") or []}
     script = dossier.get("profile_script") or {}
     L = [f"# 画像报告：{dossier['asset']['name']}", "",
-         f"- 行数 {_n2(de.get('rows'))}（范围：{script.get('scope') or '全表'}）｜画像语句 {prof.get('statements_done', 0)}/{prof.get('statements_total', 0)} 条已记"
-         + (f"｜没探到的语句 {len(prof['pending'])} 条：{', '.join(prof['pending'][:12])}{'…' if len(prof['pending']) > 12 else ''}" if prof.get("pending") else "")
-         + (f"｜第一轮缺 {len(prof['missing'])} 个指标：{', '.join(prof['missing'][:6])}" if prof.get("missing") else "")]
+         f"- 行数 {_n2(de.get('rows')) if de.get('rows') is not None else '未取到'}（范围：{script.get('scope') or '全表'}）"
+         + (f"｜{ledger_line(prof)}" if prof else "｜画像：还没记")]
+    L += ledger_section(prof) if prof else []
+    if prof and prof.get("missing_metrics"):
+        L += ["", f"第一轮的列指标缺 {len(prof['missing_metrics'])} 个（结果被截断或格式不认）：{', '.join(prof['missing_metrics'][:8])}"
+              "——重跑缺指标所在的那条语句"]
     if not de.get("rows"):
-        L += ["", "还没记画像：用 dbkit 逐个执行 profile/ 下的文件，结果（JSON）按编号存成 profile/results/S001.json，`--stage log-profile` 记下"]
+        L += ["", "还没记画像：全景第一步的语句已经出全（P0）——用 dbkit 逐个执行 profile/ 下的文件，结果（JSON）按编号存成 profile/results/S001.json，"
+              "`--stage log-profile --result-file profile/results` 记下；或 `--stage profile --run` 让脚本自己跑"]
         return "\n".join(L) + "\n"
     # ── 意外 ──
-    ss = surprises(dossier, manual)
-    L += ["", f"## 意外清单（{len(ss)} 条）", "工具算得出、现有逻辑解释不了的。每条要么在说明书里有解释，要么进 conflicts。", ""]
-    L += [f"- {s['text']}" for s in ss] or ["- 没有发现意外"]
+    ss = list(de.get("surprises") or [])
+    seen = {s["text"] for s in ss}
+    ss += [{**s, "id": _surprise_id(s)} for s in surprises(dossier, manual) if s["text"] not in seen]   # 和说明书对出来的意外（声明了取值却对不上）也在
+    ss.sort(key=lambda s: s["id"])
+    dismissed = (dossier.get("profile_ledger") or {}).get("dismissed") or {}
+    cited = set(cited_u_ids(manual)) if isinstance(manual, dict) else set()
+    open_ = [s for s in ss if s["id"] not in dismissed and s["id"] not in cited]
+    L += ["", f"## 意外清单（{len(ss)} 条：已有下文 {len(ss) - len(open_)} 条、还没有下文 {len(open_)} 条）",
+          "工具算得出、现有逻辑解释不了的。每条要有下文：在说明书某条的 evidence 里写它的编号并解释，或写进 conflicts（evidence 里写编号），"
+          "或 `--stage profile --dismiss 编号 --reason \"…\"` 标为不是问题。没有下文的，`--stage check` 会报缺口。", ""]
+    L += [f"- {'**' if s['id'] in open_ else ''}{s['id']} {s['text']}{'**' if s['id'] in open_ else ''}"
+          + (f"（已标为不是问题：{dismissed[s['id']].get('reason', '')}）" if s["id"] in dismissed else "")
+          + ("" if s["id"] not in open_ else "——还没有下文") for s in ss] or ["- 没有发现意外"]
     # ── 问题 ──
     qs = questions(dossier, manual)
     L += ["", f"## 留给你的问题（{len(qs)} 条）",

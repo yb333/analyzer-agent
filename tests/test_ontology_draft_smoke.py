@@ -62,7 +62,8 @@ def _dossier(xlsx: Path) -> dict:
 def test_draft_round_trip_and_consumable_on_every_case(xlsx):
     d = _dossier(xlsx)
     assert d["fields"], "草稿一个字段都没有"
-    assert d["data_evidence"] == {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {}, "errors": []}
+    assert d["data_evidence"] == {"checks": [], "profile": None, "rows": None, "fields": {}, "facts": {}, "raw": {}, "statements": {},
+                                  "errors": [], "surprises": []}
     names = [f["name"] for f in d["fields"]]
     assert len(names) == len(set(names)), "同名列没有去重"
     assert all(f["lineage_kind"] and isinstance(f["signature"], str) for f in d["fields"])
@@ -93,11 +94,16 @@ def test_draft_round_trip_and_consumable_on_every_case(xlsx):
         assert unassigned[0]["message"].startswith(f"{len(d['fields']) - len(prefilled)} 列没有归进任何族：")
     else:
         assert not unassigned
-    assert f"## 一句话" in om.render_manual(sk, d)
+    full = om.materialize(sk, d)                          # 说明书只有 JSON：骨架也能落成 JSON（网页从它渲染）
+    assert full["row"]["one_sentence"] == "" and full["status"] == "draft"
     script = ovc.build_profile_script(d)
     ovc.ensure_readonly(script)
     ovc.render_script_sql(script)
-    assert len(script["statements"]) == 1 + (len(d["fields"]) + ovc.PROFILE_CHUNK - 1) // ovc.PROFILE_CHUNK
+    # 全景第一步 prepare 时出全：行数 + 每 20 列一条的列指标 + 候选粒度键分析（DDL 就能定的），全是必做 P0
+    assert len([s for s in script["statements"] if s["kind"] in ("rows", "columns")]) == \
+        1 + (len(d["fields"]) + ovc.PROFILE_CHUNK - 1) // ovc.PROFILE_CHUNK
+    assert all(s["tier"] == "must" and s["priority"] == 0 for s in script["statements"])
+    assert script["plan"]["upfront"] == len(script["statements"])
 
 
 def test_multi_scenario_and_dual_chain_dedupe():

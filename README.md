@@ -67,8 +67,8 @@ git pull
 | 跨资产影响分析 | `/impact-analysis --cross-asset` | 按表名自动定位代码仓目录，批量分析受影响资产 |
 | 需求 SPEC 导出 | `/export-spec` | 术加制品 → 需求SPEC.xlsx：数据源/表关联/需求字段自动填，业务背景人工位留给人补 |
 | 资产事实包导出 | `/export-facts` | 存量资产 → asset_facts.json 纯物理事实包（给 design-dev-agent 优化场景当输入） |
-| 资产说明书（语义视角） | **另一个技能** `dws-asset-ontology`：`run.py --asset-dir {资产目录}` | 回答"这个资产是什么"：读 /analyze 落下的知识草稿（没有就先调 /analyze），模型做分析、自己查数据，出 `asset_manual.md` / `.html` |
-| 对象语义模型（对象视角） | **第三个技能** `dws-object-ontology`：`run.py --object-dir {网目录}` | 回答"这些表描述了哪些对象、表和表怎么连"，出一张网状的 `object_model.md`：网目录是放着几张表的资产目录的文件夹，只指定它；读各表的资产说明书（没有就先跑资产本体技能），模型一块一块圈对象、认指向、自己查数据 |
+| 资产说明书（语义视角） | **另一个技能** `dws-asset-ontology`：`run.py --asset-dir {资产目录}` | 回答"这个资产是什么"：读 /analyze 落下的知识草稿（没有就先调 /analyze），模型做分析、自己查数据，出 `asset_manual.json` / `.html`（画像全景由脚本直接驱动 dbkit 跑，完成度并入「已验证」门槛） |
+| 对象语义模型（对象视角） | **第三个技能** `dws-object-ontology`：`run.py --object-dir {网目录}` | 回答"这些表描述了哪些对象、表和表怎么连"，出一张网状的对象语义模型 `object_model.json` / `.html`：网目录是放着几张表的资产目录的文件夹，只指定它；读各表的资产说明书（没有就先跑资产本体技能），模型一块一块圈对象、认指向、自己查数据 |
 
 ---
 
@@ -181,9 +181,9 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 ### 8. 资产说明书·语义视角（本体技能 `dws-asset-ontology`）
 
 上面的 `/analyze` 回答"这个资产**怎么加工的**"；本体技能回答"这个资产**是什么**"——出一份
-**资产说明书** `asset_manual.md`：一行是什么、怎么取数、每一列是什么意思（按族）、度量怎么算、
-哪里有矛盾，每条信息带依据与确认程度，并用数据验证。给人看，也给别的模型看——终极用法是别的模型
-拿着它把用户的问题换成 SQL 去答问。
+**资产说明书** `asset_manual.json`（网页 `asset_manual.html` 从它渲染；不出 Markdown）：一行是什么、怎么取数、
+每一列是什么意思（按族）、度量怎么算、哪里有矛盾，每条信息带依据与确认程度，并用数据验证。
+给人看，也给别的模型看——终极用法是别的模型拿着它把用户的问题换成 SQL 去答问。
 
 这是**第二个技能**：仓库里的 `dws-asset-ontology/` 目录，安装时与本技能一起装。两个技能各自独立，
 之间只有一个文件——`/analyze` 落在 `{资产目录}/_internal/knowledge_draft.json` 的**知识草稿**。
@@ -191,7 +191,7 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 
 ```
 制品目录 ──(dws-pipeline-analyzer：/analyze)──────────> {资产目录}/_internal/knowledge_draft.json
-         ──(dws-asset-ontology：run.py --asset-dir …)──> {资产目录}/asset_manual.md + .json + .html
+         ──(dws-asset-ontology：run.py --asset-dir …)──> {资产目录}/asset_manual.json + .html
 ```
 
 **引擎负责追和拼，模型负责读懂和解释，工具只组卷、记账、提提醒。** 一条原则：确定性的动作、
@@ -204,20 +204,27 @@ mapping.xlsx 与需求SPEC（/export-spec）同一条装配链，两张表逐格
 - **模型当分析师**：读概要，按来源表 / 全链路 / 用法筛着看列，自己判断怎么归族、每列是什么角色、
   一行是什么，从头写说明书的结构化内容 `manual.json`（五个要素：一行是什么、取数规则、列目录按族、
   度量口径、矛盾）。概要里"表达式模板相同的列"只是一条事实，角色、行类型只是线索。
-- **数据验证必做，由模型决定查什么**：先跑工具起草的画像（第一轮行数与各列的形态、空值率，记下后出必做的一档：粒度键、
-  取值、函数依赖、互斥、码值↔名称；读画像报告里的意外清单和留给你的问题，要再探的 `--stage ask` 按问题出题）；
-  再把自己的疑问写成 SQL、用库访问能力（内网是 dbkit，结果选 JSON）执行、`--try` 先试算再落账，
-  每次检查写一句能判真假的主张（如 `key_cnt = row_cnt`），`--stage log --claim` 记一笔，工具按结果算真假并留证。
-- **只守两条底线，其余只提醒**：列要全（没归族的列是缺口）；查没查数据要如实（"已验证"要求粒度键
-  恰好被一笔成立的检查验证过）。说明书随时能出，缺口和提醒写在抬头；没有待确认清单——只有矛盾才提醒。
+- **数据验证必做——脚本做广度，模型做深度**：画像是工具起草的纯事实 SQL，**全景两步**都由脚本出题、自己跑：第一步
+  （行数、每列形态、候选粒度键）prepare 时一次出全，记完后按形态规则自动追加第二步（每列取值 → 函数依赖、互斥、
+  码值↔名称 → 追查）；`--stage profile --run` 按优先级一批一批地直接驱动 dbkit（内网）跑、落盘、记账，中断了再跑接着来。
+  模型读画像报告（意外清单、留给你的问题），点名要深挖的（`--stage ask` 问到了才出），再把自己的疑问写成 SQL 执行、
+  `--try` 先试算再落账，每次检查写一句能判真假的主张（如 `key_cnt = row_cnt`），`--stage log --claim` 记一笔，工具按结果算真假并留证。
+  **画像对象是资产自己**：资产是 `_i` 视图就跑视图（两个 f 表 union 成一个 i 的，对着 f 跑和资产不一样），
+  `_i` 没被认出来时 prepare 会打 `[注意]`。
+- **只守两条底线，其余只提醒**：列要全（没归族的列是缺口）；查没查数据要如实——**画像完成度在门槛里**：
+  "已验证"要求全景必做的语句每条都有下落（已记，或跳过并写了原因）、每条意外都有下文（引用解释 / 进矛盾 / 标为不是问题）、
+  粒度键恰好被一笔成立的检查验证过。画像有一本账（已记 / 跳过 / 待跑），说明书随时能出，缺口和提醒写在抬头；
+  没有待确认清单——只有矛盾才提醒。
 - **说明书只说这张表自己的情况**：这张表和别的表怎么连，资产级不知道，也不记（见下一节）；工具把自己从
-  知识草稿里取的加工事实（目标表、来源表、加工里的关联）补进说明书。网页视图 `asset_manual.html` 与 md、json 同源。
+  知识草稿里取的加工事实（目标表、来源表、加工里的关联）补进说明书。网页视图 `asset_manual.html` 从 json 渲染。
 
 ```
 python dws-pipeline-analyzer/run.py analyze --input 制品目录 --output ./output/      # 逆向技能：落知识草稿，打印「输出目录」
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 骨架（角色初始值、同干簇）+ 画像第一轮（并打印下一步）
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX                        # 本体技能：概要 + 骨架 + 全景画像第一步（画像对象、并打印下一步）
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage profile --run   # 脚本直接驱动 dbkit 跑下一批画像、落盘、记账；重复到跑完
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage profile         # 画像台：账（完成度）、意外清单、留给你的问题、每列一行
 python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage log --kind 唯一性 --fields F001,F128 --claim "key_cnt = row_cnt" --purpose "…" --sql "…" --result-file r.txt
-python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.md / .json / .html（与 asset_report.html 同级）
+python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render          # 出 asset_manual.json / .html（与 asset_report.html 同级）
 ```
 
 三个技能都不依赖斜杠命令。三步流程、分工、一个样例写在 `dws-asset-ontology/SKILL.md`；
@@ -226,7 +233,7 @@ python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render      
 ### 9. 对象语义模型·对象视角（对象本体技能 `dws-object-ontology`）
 
 资产说明书回答"**这张表是什么**"；对象本体技能回答"**这些表描述了哪些对象、表和表怎么连**"——出一张**网状的对象语义模型**
-`object_model.md`（v1.46 起是网，不再是围着中心的星型）。内网实测发现：按业务给的分组做出来的星型画错了连接——审批产品属于机会点
+`object_model.json`（网页 `object_model.html` 从它渲染；v1.46 起是网，不再是围着中心的星型）。内网实测发现：按业务给的分组做出来的星型画错了连接——审批产品属于机会点
 这一圈，但它直接连着的是审批，和机会点是经审批串起来的；对象一多，"机会点—客户"这种关系还会在两个对象里各写一遍。
 所以改成：**网是本体，对象是网上的圈**。
 
@@ -244,10 +251,10 @@ python dws-asset-ontology/run.py --asset-dir output/DWB_XXX --stage render      
 
 ```
 机会点域/                     ← 网目录：只需指定它
-├── DWB_OPP_INFO_D/            ← 资产目录（/analyze 的输出目录，asset_manual.md|json|html 都在里面）
+├── DWB_OPP_INFO_D/            ← 资产目录（/analyze 的输出目录，asset_manual.json|html 都在里面）
 ├── 审批/DWB_OPP_APPROVAL_D/   ← 隔一层业务文件夹也认
 ├── …
-├── object_model.md|json|html  ← 对象语义模型（网），与资产目录同级
+├── object_model.json|html     ← 对象语义模型（网），与资产目录同级
 └── _internal/object/          ← 过程件
 ```
 
@@ -263,7 +270,7 @@ python dws-object-ontology/run.py --object-dir output/机会点域              
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage put --file 块.json   # 一块一块放：对象块（成员 + 指向）、动作与问题
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage check   # 缺口与提醒 + 按指向起草检查语句
 python dws-object-ontology/run.py --object-dir output/机会点域 --stage log-profile --result-file _internal/object/profile/results
-python dws-object-ontology/run.py --object-dir output/机会点域 --stage render   # 出 object_model.md / .json / .html
+python dws-object-ontology/run.py --object-dir output/机会点域 --stage render   # 出 object_model.json / .html
 ```
 
 资产目录散在别处、不在同一个文件夹下时，用 `--assets {资产目录1},{资产目录2},…` 逐个指定。
