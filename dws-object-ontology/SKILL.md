@@ -72,6 +72,8 @@ python {skill_dir}/run.py --object-dir {网目录} --stage schema               
 3. **认指向**：指着它的列（候选按 加工里已关联 > 血缘同源 > 同名 排）哪些真的装的是它的标识，写进它的 `pointers`，各带角色名（默认取列的中文名）、
    `to` 写对到对象的哪一列（有主表就是主表里那一列；没有主表写逻辑列名）。同名不同义的（机会点的 manager_id 和客户的 manager_id）不要硬凑。
 4. **后起名**：对象名用业务叫法，定义、状态、分类照各表说明书里的事实写。没有主表的对象照样建（`source` 写 null）。
+   对象之间的关系也起名：工具按指向列出哪几对对象有关系、各自的角色（骨架 `relations`、`--stage check` 都有），你给每一对起一个**不超过 4 个字**的名字
+   （归属 / 申请 / 转化 / 负责），写一块 `{"relations": [{"from": "审批单", "to": "机会点", "name": "转化"}]}` put 进去（from 是存着对方标识的那一方）。
 5. **一块一块放进网**：把 `model_skeleton.json` 里那一块复制出来改（或照 `inspect --object` 打出的预填块改），存成块.json：
 
    ```bash
@@ -129,9 +131,15 @@ python {skill_dir}/run.py --object-dir {网目录} --stage render     # 出 obje
   ],
   "actions": [{"name": "审批通过并转化", "acts_on": "机会点", "effect": "创建对象，并把机会点指向来源审批单",
                "recorded_in": [{"asset": "DWB_OPP_APPROVAL_D", "columns": ["approve_date", "opp_id"]}], "basis": "事件记录", "evidence": ["…"]}],
-  "issues": [{"kind": "引用悬空", "text": "预测表有 3 行挂不到机会点", "affects": ["机会点"], "evidence": ["O004：orphan_rate=0.0045"]}]
+  "issues": [{"kind": "引用悬空", "text": "预测表有 3 行挂不到机会点", "affects": ["机会点"], "evidence": ["O006：orphan_rate=0.0045"]}],
+  "relations": [{"from": "审批单", "to": "机会点", "name": "转化"}, {"from": "机会点", "to": "客户", "name": "归属"}]
 }
 ```
+
+## 全网页怎么读
+
+对象地图：圆盘是对象（实心有主表、虚线是没主表的维度，在最外圈），围着它的小圆是它下面的资产（双圈是主表）；箭头从存着对方标识的对象指向被指的，
+边上写关系名。悬停一个对象展开它的资产和表级连线（哪张表的哪列 → 对方主表的哪列），点对象看这一圈，点连线看依据。
 
 ## 工具只守两条底线，其余只提醒
 

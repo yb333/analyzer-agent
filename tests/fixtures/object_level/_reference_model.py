@@ -297,9 +297,17 @@ def reference_model(facts: dict, evidence: dict = None) -> dict:
          "affects": ["审批单", "审批通过并转化"], "evidence": [f"{C_MULTI}：multi_cnt={n_split}"]},
     ]
     return {
-        "schema_version": "2.1",
+        "schema_version": "2.2",
         "objects": objects, "actions": actions,
         "issues": issues if data else [],
+        # 对象之间的关系名（≤ 4 字）：X 的表里存着 Y 的标识 → X 认得 Y；全网图的边上写它
+        "relations": [
+            {"from": "审批单", "to": "机会点", "name": "转化"}, {"from": "机会点", "to": "审批单", "name": "来源"},
+            {"from": "机会点", "to": "客户", "name": "归属"}, {"from": "审批单", "to": "客户", "name": "申请"},
+            {"from": "机会点", "to": "产品", "name": "针对"}, {"from": "审批单", "to": "产品", "name": "针对"},
+            {"from": "机会点", "to": "客户经理", "name": "负责"}, {"from": "客户", "to": "客户经理", "name": "维护"},
+            {"from": "客户", "to": "区域", "name": "位于"},
+        ],
         "notes": [
             "本层只描述对象与指向，不保存取数路径；指向同一个对象的任意两组键可以直接 join，路径在提问时现算。",
             "画出来的边只到主表；同一个对象的表之间不直接连线。",
@@ -315,4 +323,5 @@ def reference_blocks(model: dict) -> list:
     """把模型拆成 put 的单位：一个对象一块，动作 / 问题 / 说明合一块。"""
     blocks = [{"object": o} for o in model["objects"]]
     blocks.append({"actions": model["actions"], "issues": model["issues"], "notes": model["notes"]})
+    blocks.append({"relations": model["relations"]})
     return blocks

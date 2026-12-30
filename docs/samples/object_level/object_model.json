@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.1",
+  "schema_version": "2.2",
   "objects": [
     {
       "name": "机会点",
@@ -1310,6 +1310,442 @@
       ]
     }
   ],
+  "relations": [
+    {
+      "from": "审批单",
+      "to": "产品",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_APPROVAL_D",
+          "column": "prod_code",
+          "to": "prod_code",
+          "role": "申请的产品",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "DWB_OPP_APPROVAL_D.prod_code 全链路直取自 ods.ods_opp_apply.prod_code"
+          ],
+          "notes": [],
+          "object": "产品",
+          "role_shown": "申请的产品",
+          "to_given": true,
+          "home": "",
+          "verification": "weak",
+          "stats": null,
+          "weak": [
+            {
+              "partner": "DWB_OPP_INFO_D.prod_code",
+              "both_cnt": 5.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S004"
+            }
+          ],
+          "duplicate_of": null,
+          "member_of": [
+            "审批单"
+          ]
+        }
+      ],
+      "roles": [
+        "申请的产品"
+      ],
+      "name": "针对",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    },
+    {
+      "from": "审批单",
+      "to": "客户",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_APPROVAL_D",
+          "column": "cust_id",
+          "to": "cust_id",
+          "role": "申请客户",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "同名",
+            "指向检查 O002：全部匹配（非空 100.0、在主表找到 100.0、匹配率 100.0%）"
+          ],
+          "notes": [],
+          "object": "客户",
+          "role_shown": "申请客户",
+          "to_given": true,
+          "home": "DIM_CUSTOMER",
+          "verification": "data",
+          "stats": {
+            "row_cnt": 100.0,
+            "notnull_cnt": 100.0,
+            "distinct_cnt": 50.0,
+            "matched_cnt": 100.0,
+            "orphan_cnt": 0,
+            "match_rate": 1.0,
+            "sid": "S002"
+          },
+          "weak": [],
+          "duplicate_of": null,
+          "member_of": [
+            "审批单"
+          ]
+        }
+      ],
+      "roles": [
+        "申请客户"
+      ],
+      "name": "申请",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    },
+    {
+      "from": "审批单",
+      "to": "机会点",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_APPROVAL_D",
+          "column": "opp_id",
+          "to": "opp_id",
+          "role": "转化后的机会点",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "同名；审批通过后由审批表回写",
+            "指向检查 O001：全部匹配（非空 55.0、在主表找到 55.0、匹配率 100.0%）"
+          ],
+          "notes": [
+            "回写仅记首个：3 张审批单各拆成 2 个机会点，其余会遗漏"
+          ],
+          "object": "机会点",
+          "role_shown": "转化后的机会点",
+          "to_given": true,
+          "home": "DWB_OPP_INFO_D",
+          "verification": "data",
+          "stats": {
+            "row_cnt": 100.0,
+            "notnull_cnt": 55.0,
+            "distinct_cnt": 55.0,
+            "matched_cnt": 55.0,
+            "orphan_cnt": 0,
+            "match_rate": 1.0,
+            "sid": "S001"
+          },
+          "weak": [],
+          "duplicate_of": null,
+          "member_of": [
+            "审批单"
+          ]
+        }
+      ],
+      "roles": [
+        "转化后的机会点"
+      ],
+      "name": "转化",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    },
+    {
+      "from": "客户",
+      "to": "区域",
+      "pointers": [
+        {
+          "asset": "DIM_CUSTOMER",
+          "column": "region_id",
+          "to": "region_id",
+          "role": "所属区域",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "DIM_CUSTOMER.region_id 全链路直取自 ods.ods_cust_info.region_id"
+          ],
+          "notes": [],
+          "object": "区域",
+          "role_shown": "所属区域",
+          "to_given": true,
+          "home": "",
+          "verification": "static",
+          "stats": null,
+          "weak": [],
+          "duplicate_of": null,
+          "member_of": [
+            "客户"
+          ]
+        }
+      ],
+      "roles": [
+        "所属区域"
+      ],
+      "name": "位于",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data_warn"
+    },
+    {
+      "from": "客户",
+      "to": "客户经理",
+      "pointers": [
+        {
+          "asset": "DIM_CUSTOMER",
+          "column": "manager_id",
+          "to": "manager_id",
+          "role": "客户的客户经理",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "DIM_CUSTOMER.manager_id 全链路直取自 ods.ods_cust_info.manager_id"
+          ],
+          "notes": [],
+          "object": "客户经理",
+          "role_shown": "客户的客户经理",
+          "to_given": true,
+          "home": "",
+          "verification": "weak",
+          "stats": null,
+          "weak": [
+            {
+              "partner": "DWB_OPP_INFO_D.manager_id",
+              "both_cnt": 8.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S005"
+            }
+          ],
+          "duplicate_of": null,
+          "member_of": [
+            "客户"
+          ]
+        }
+      ],
+      "roles": [
+        "客户的客户经理"
+      ],
+      "name": "维护",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    },
+    {
+      "from": "机会点",
+      "to": "产品",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "column": "prod_code",
+          "to": "prod_code",
+          "role": "针对的产品",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "DWB_OPP_INFO_D.prod_code 全链路直取自 ods.ods_opp_info.prod_code"
+          ],
+          "notes": [],
+          "object": "产品",
+          "role_shown": "针对的产品",
+          "to_given": true,
+          "home": "",
+          "verification": "weak",
+          "stats": null,
+          "weak": [
+            {
+              "partner": "DWB_OPP_APPROVAL_D.prod_code",
+              "both_cnt": 5.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S004"
+            }
+          ],
+          "duplicate_of": null,
+          "member_of": [
+            "机会点"
+          ]
+        }
+      ],
+      "roles": [
+        "针对的产品"
+      ],
+      "name": "针对",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    },
+    {
+      "from": "机会点",
+      "to": "审批单",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "column": "apply_no",
+          "to": "apply_no",
+          "role": "来源审批单",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "两列物理来源不同（机会点 ← ods.ods_opp_info.apply_no；审批单 ← ods.ods_opp_apply.apply_no）：审批通过后回写",
+            "指向检查 O003：全部匹配（非空 58.0、在主表找到 58.0、匹配率 100.0%）"
+          ],
+          "notes": [
+            "为空 = 机会点是直接创建的（62 个）"
+          ],
+          "object": "审批单",
+          "role_shown": "来源审批单",
+          "to_given": true,
+          "home": "DWB_OPP_APPROVAL_D",
+          "verification": "data",
+          "stats": {
+            "row_cnt": 120.0,
+            "notnull_cnt": 58.0,
+            "distinct_cnt": 55.0,
+            "matched_cnt": 58.0,
+            "orphan_cnt": 0,
+            "match_rate": 1.0,
+            "sid": "S003"
+          },
+          "weak": [],
+          "duplicate_of": null,
+          "member_of": [
+            "机会点"
+          ]
+        }
+      ],
+      "roles": [
+        "来源审批单"
+      ],
+      "name": "来源",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    },
+    {
+      "from": "机会点",
+      "to": "客户",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "column": "cust_id",
+          "to": "cust_id",
+          "role": "所属客户",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "DWB_OPP_INFO_D 的加工逻辑：[main] INNER JOIN：ods.ods_opp_info.cust_id = ods.ods_cust_info.cust_id",
+            "同名",
+            "指向检查 O002：全部匹配（非空 120.0、在主表找到 120.0、匹配率 100.0%）"
+          ],
+          "notes": [],
+          "object": "客户",
+          "role_shown": "所属客户",
+          "to_given": true,
+          "home": "DIM_CUSTOMER",
+          "verification": "data",
+          "stats": {
+            "row_cnt": 120.0,
+            "notnull_cnt": 120.0,
+            "distinct_cnt": 53.0,
+            "matched_cnt": 120.0,
+            "orphan_cnt": 0,
+            "match_rate": 1.0,
+            "sid": "S002"
+          },
+          "weak": [],
+          "duplicate_of": null,
+          "member_of": [
+            "机会点"
+          ]
+        },
+        {
+          "asset": "DWB_OPP_PLAN_D",
+          "column": "cust_id",
+          "to": "cust_id",
+          "role": "建方案时的客户",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "两列物理来源不同（方案 ← ods.ods_opp_plan.cust_id；机会点 ← ods.ods_opp_info.cust_id）：建方案时的副本",
+            "指向检查 O002：全部匹配（非空 180.0、在主表找到 180.0、匹配率 100.0%）"
+          ],
+          "notes": [],
+          "object": "客户",
+          "role_shown": "建方案时的客户",
+          "to_given": true,
+          "home": "DIM_CUSTOMER",
+          "verification": "data",
+          "stats": {
+            "row_cnt": 180.0,
+            "notnull_cnt": 180.0,
+            "distinct_cnt": 48.0,
+            "matched_cnt": 180.0,
+            "orphan_cnt": 0,
+            "match_rate": 1.0,
+            "sid": "S002"
+          },
+          "weak": [],
+          "duplicate_of": null,
+          "member_of": [
+            "机会点"
+          ]
+        }
+      ],
+      "roles": [
+        "所属客户",
+        "建方案时的客户"
+      ],
+      "name": "归属",
+      "unnamed": false,
+      "count": 2,
+      "verification": "data"
+    },
+    {
+      "from": "机会点",
+      "to": "客户经理",
+      "pointers": [
+        {
+          "asset": "DWB_OPP_INFO_D",
+          "column": "manager_id",
+          "to": "manager_id",
+          "role": "机会点的客户经理",
+          "reliable": true,
+          "issue": "",
+          "evidence": [
+            "DWB_OPP_INFO_D.manager_id 全链路直取自 ods.ods_opp_info.manager_id"
+          ],
+          "notes": [],
+          "object": "客户经理",
+          "role_shown": "机会点的客户经理",
+          "to_given": true,
+          "home": "",
+          "verification": "weak",
+          "stats": null,
+          "weak": [
+            {
+              "partner": "DIM_CUSTOMER.manager_id",
+              "both_cnt": 8.0,
+              "a_in_b_rate": 1.0,
+              "b_in_a_rate": 1.0,
+              "holds": true,
+              "sid": "S005"
+            }
+          ],
+          "duplicate_of": null,
+          "member_of": [
+            "机会点"
+          ]
+        }
+      ],
+      "roles": [
+        "机会点的客户经理"
+      ],
+      "name": "负责",
+      "unnamed": false,
+      "count": 1,
+      "verification": "data"
+    }
+  ],
   "notes": [
     "本层只描述对象与指向，不保存取数路径；指向同一个对象的任意两组键可以直接 join，路径在提问时现算。",
     "画出来的边只到主表；同一个对象的表之间不直接连线。",
@@ -2569,7 +3005,9 @@
       "weak_warn": 0,
       "static": 1
     },
-    "by_threshold": 1
+    "by_threshold": 1,
+    "relations": 9,
+    "unnamed_relations": 0
   },
   "reminders": {
     "gaps": [],

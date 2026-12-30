@@ -32,7 +32,7 @@ from pathlib import Path
 from object_checks import CLAIM_DOC, check_map, cited_ids
 from object_view import ROLE_LABELS
 
-MODEL_SCHEMA_VERSION = "2.1"
+MODEL_SCHEMA_VERSION = "2.2"
 
 CONFIRMATIONS = ("static", "data")
 CONFIRMATION_LABELS = {"static": "从资产说明书里的事实得出", "data": "数据验证过"}
@@ -52,6 +52,7 @@ TOP_SPEC = [
     ("objects", "obj[]", True, "对象（网上的圈）：每个对象一块，一块一块写、一块一块合并（`--stage put --file 块.json`）"),
     ("actions", "obj[]", True, "动作：对象身上会发生的事，以及记录在哪"),
     ("issues", "obj[]", True, "一致性问题：数据检查发现的、数据与模型对不上的地方，没有就留空数组"),
+    ("relations", "obj[]", False, "对象之间的关系：有指向的每一对对象起一个名字（不超过 4 个字），全网图边上的标签就是它"),
     ("notes", "str[]", False, "说明：怎么读这份模型"),
 ]
 OBJECT_SPEC = [
@@ -89,7 +90,10 @@ ITEMS = {
                "recorded_in（记录在哪：每项 asset、columns）、basis（依据：事件记录 / 状态快照 / 数据推断，随手写）、"
                "evidence、confirmation、notes",
     "issues": "每项 kind、text、affects（影响到哪些对象、动作或表，填名字）、evidence",
+    "relations": "每项 from（存着对方标识的那一方，对象名）、to（被指的对象名）、name（这层关系叫什么：不超过 4 个字，如 归属 / 申请 / 转化 / 负责）。"
+                 "哪几对对象、各自有哪几条指向，工具按模型里的指向起草（骨架和 check 都会列出来），你只管起名",
 }
+RELATION_NAME_MAX = 4
 _TYPE_LABEL = {"str": "字符串", "str[]": "字符串数组", "str|null": "字符串或 null", "obj": "对象", "obj[]": "对象数组", "num": "数字"}
 _TEMPLATE = Path(__file__).resolve().parent / "templates" / "object_model_view.html"
 
@@ -108,8 +112,9 @@ def model_schema_doc() -> str:
          "JSON 对象，由你一块一块写：`prepare` 落的 `model_skeleton.json` 里预填了显而易见的对象块，把一块复制出来改好，"
          "`--stage put --file 块.json` 合并进网（块是 `{\"object\": {…}}`；动作、问题、说明是另一块 "
          "`{\"actions\": […], \"issues\": […], \"notes\": […]}`）。", "",
-         "**你写的只有三样**：对象块（定义、主表、键、成员表）、指进来的指向（哪张表的哪一列装的是这个对象的标识、角色名）、"
-         "动作与问题。边只到主表、同一个对象的两组键可以直接 join、没有主表的对象悬空——都是工具从指向推出来的，不用你画。", "",
+         "**你写的只有四样**：对象块（定义、主表、键、成员表）、指进来的指向（哪张表的哪一列装的是这个对象的标识、对到哪一列、角色名）、"
+         "对象之间的关系名（有指向的每一对对象起一个不超过 4 个字的名字）、动作与问题。边只到主表、同一个对象的两组键可以直接 join、"
+         "哪几对对象有关系——都是工具从指向推出来的，不用你画。", "",
          "**对象与动作用名字互相引用，不设编号；不存取数路径**。", "",
          "| 字段 | 必填 | 写什么 |", "|---|---|---|"]
     for path, kind, req, doc in TOP_SPEC:
@@ -131,7 +136,9 @@ def model_schema_doc() -> str:
           "不同表可能指到对象的不同列（有的存编号、有的存代码），所以 to 记在每条指向上，不写在对象上。",
           "- 一张表里有好几列指向同一个对象（创建人 / 审批人 / 客户经理都指向员工）：都记进来，各带角色名——边只有一条，键有几组。",
           "- 角色名取那列的中文名（资产说明书里写好的），不合适就改；取数时按角色名挑键。",
-          "- 同名不同义的列（机会点的 manager_id 和客户的 manager_id）不要硬凑成一个对象：各建各的，或者只记一个、另一个写进 issues。", "",
+          "- 同名不同义的列（机会点的 manager_id 和客户的 manager_id）不要硬凑成一个对象：各建各的，或者只记一个、另一个写进 issues。",
+          "- 对象之间的关系名（`relations`）：工具按指向列出哪几对对象有关系、各自的角色是什么（骨架、`--stage check` 都有），"
+          "你只给每一对起一个不超过 4 个字的名字——归属 / 申请 / 转化 / 负责 / 位于。全网图的边上写它。", "",
           "## 工具只守两条底线，其余只提醒（不拦出稿）", "",
           "1. **每张表都有归属，且依据是校验过的**：输入的每张表都要恰好归进一个对象的 `members`；每张表的资产说明书都要已验证"
           "（校验过才能作为依据，不然对象级又得自己跑一遍）；名字引用要能落地——表名、列名、对象名、动作名都要真存在，"
@@ -168,6 +175,7 @@ def model_skeleton(facts: dict) -> dict:
                                             f"（{h['status'] or '草稿'}）；候选指向见跨表事实"],
              "confirmation": "static", "notes": []}
         sk["objects"].append(o)
+    sk["relations"] = [{k: r[k] for k in ("from", "to")} | {"name": ""} for r in build_network(sk, facts)["relations"]]
     return sk
 
 
@@ -215,12 +223,12 @@ def put_block(model: dict, block) -> tuple:
             seen.add(n)
         model["objects"] = merged + [o for n, o in zip(names, objs) if n not in seen]
         placed.append("对象 " + "、".join(names))
-    for key in ("actions", "issues", "notes"):
+    for key in ("actions", "issues", "notes", "relations"):
         if key in block:
             model[key] = block[key] if isinstance(block[key], list) else []
             placed.append(f"{key} {len(model[key])} 条")
     if not placed:
-        raise ValueError("这一块里没有可合并的内容：要 {\"object\": {…}} / {\"objects\": […]}，或带 actions / issues / notes")
+        raise ValueError("这一块里没有可合并的内容：要 {\"object\": {…}} / {\"objects\": […]}，或带 actions / issues / relations / notes")
     return model, "；".join(placed)
 
 
@@ -357,6 +365,22 @@ def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
         edge_list.append({**e, "verification": _combine(states),
                           "multiplicity": {"from": _side_multiplicity(e["from"], e["keys"], assets), "to": "1" if e["keys"][0]["home"] else "?"}})
     edge_list.sort(key=lambda e: (e["object"], e["from"]))
+    rel = {}                                                   # 对象之间的关系：X 圈里的表存着 Y 的标识（X → Y）；自己圈内的指向不算
+    for p in pointers:
+        holder = (member_of.get(p["asset"]) or [""])[0]
+        if not holder or holder == p["object"]:
+            continue
+        r = rel.setdefault((holder, p["object"]), {"from": holder, "to": p["object"], "pointers": [], "roles": []})
+        r["pointers"].append(p)
+        if p["role_shown"] and p["role_shown"] not in r["roles"]:
+            r["roles"].append(p["role_shown"])
+    names = {}
+    for x in _items(model, "relations"):
+        if _obj(x).get("from") and _obj(x).get("to"):
+            names[(str(x["from"]).strip(), str(x["to"]).strip())] = str(x.get("name") or "").strip()
+    relations = [{**r, "name": names.get(k, ""), "unnamed": not names.get(k), "count": len(r["pointers"]),
+                  "verification": _combine([p["verification"] for p in r["pointers"]])} for k, r in sorted(rel.items())]
+    relations.sort(key=lambda r: (r["from"], r["to"]))
     links = [{"from": p["asset"], "to": p["home"] or f"obj:{p['object']}", "object": p["object"],
               "kind": "home" if p["home"] else "virtual", "column": p["column"], "to_column": p["to"],
               "role": p["role_shown"], "verification": p["verification"], "reliable": p.get("reliable") is not False}
@@ -373,8 +397,9 @@ def build_network(model: dict, facts: dict, evidence: dict = None) -> dict:
         for c in a["columns"]:
             if c["role"] == "relation" and _lc(c["name"]) not in core and (a["name"].lower(), _lc(c["name"])) not in assigned:
                 unassigned.append({"asset": a["name"], "column": c["name"], "comment": c["comment"]})
-    return {"objects": objs, "names": names, "member_of": member_of, "pointers": pointers, "by_object": by_object,
-            "out_of": out_of, "holders": holders, "edges": edge_list, "links": links, "virtual": virtual, "unassigned": unassigned}
+    return {"objects": objs, "names": [o["name"] for o in objs], "member_of": member_of, "pointers": pointers, "by_object": by_object,
+            "out_of": out_of, "holders": holders, "edges": edge_list, "links": links, "virtual": virtual, "unassigned": unassigned,
+            "relations": relations, "relation_names": names}
 
 
 def _pointer_state(p: dict, row: dict, dangling: bool = False, weak: list = None) -> str:
@@ -728,6 +753,20 @@ def check_model(model, facts: dict, evidence: dict = None) -> dict:
             if x and x not in net["names"] and x not in action_names and x not in assets:
                 gap(w + ".affects", f"影响到的 {x!r} 不是对象名、表名，也不是动作名")
 
+    # ── 对象之间的关系：每一对起个名字（≤ 4 字），全网图边上写它 ──
+    rels = net["relations"]
+    unnamed = [r for r in rels if r["unnamed"]]
+    if unnamed:
+        remind("relations", f"有 {len(unnamed)} 对对象之间的关系还没起名（不超过 {RELATION_NAME_MAX} 个字）——全网图的边上写它；"
+                            "写一块 {\"relations\": [{\"from\", \"to\", \"name\"}]} put 进来（from 是存着对方标识的那一方）。"
+                            "待起名：" + "；".join(f"{r['from']} → {r['to']}（角色：{'、'.join(r['roles']) or '—'}）" for r in unnamed[:8])
+                            + ("…" if len(unnamed) > 8 else ""))
+    for r in rels:
+        if r["name"] and len(r["name"]) > RELATION_NAME_MAX:
+            remind("relations", f"关系「{r['from']} → {r['to']}」的名字「{r['name']}」超过了 {RELATION_NAME_MAX} 个字——简短一个词")
+    for (a, b), nm in net["relation_names"].items():
+        if (a, b) not in {(r["from"], r["to"]) for r in rels}:
+            remind("relations", f"写了关系「{a} → {b}」的名字「{nm}」，但这两圈之间没有指向（或名字引用的对象不存在）——检查对象名，或先补指向")
     if no_evidence:
         remind("evidence", f"有 {len(no_evidence)} 条信息没写依据：{'、'.join(no_evidence[:12])}" + ("…" if len(no_evidence) > 12 else ""))
     ok = not gaps and all(o["status"] in ("verified", "dangling") for o in ostatus)
@@ -858,6 +897,7 @@ def materialize(model: dict, facts: dict, evidence: dict = None, object_dir="") 
     out["edges"] = net["edges"]
     out["links"] = net["links"]                       # 画网用：每条指向一条连线（表 → 主表，或表 → 没主表对象的虚节点）
     out["virtual_nodes"] = net["virtual"]             # 没主表、有指向的对象：网里的虚节点
+    out["relations"] = net["relations"]               # 对象之间的关系（边上写的名字）
     out["direct_joins"] = direct_joins(net)
     out["unassigned"] = net["unassigned"]
     ev = evidence or {}
@@ -876,7 +916,8 @@ def materialize(model: dict, facts: dict, evidence: dict = None, object_dir="") 
            "unassigned": len(net["unassigned"]),
            "pointer_states": {s: sum(1 for p in net["pointers"] if p["verification"] == s)
                              for s in ("data", "data_ok", "data_warn", "refuted", "unchecked", "weak", "weak_warn", "static")},
-           "by_threshold": sum(1 for p in net["pointers"] if p["verification"] == "data_ok")}
+           "by_threshold": sum(1 for p in net["pointers"] if p["verification"] == "data_ok"),
+           "relations": len(net["relations"]), "unnamed_relations": sum(1 for r in net["relations"] if r["unnamed"])}
     out["coverage"] = cov
     out["reminders"] = {"gaps": result["gaps"], "reminders": result["reminders"]}   # notes 是模型写的说明，别占这个名字
     return out

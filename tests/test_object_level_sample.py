@@ -114,7 +114,7 @@ class TestCommittedSample:
 class TestTheModelItself:
     def test_it_stores_pointers_not_paths_or_ids_and_the_tool_derives_the_rest(self, built):
         m = built["model"]
-        assert set(m) == {"schema_version", "objects", "actions", "issues", "notes"} and m["schema_version"] == "2.1"
+        assert set(m) == {"schema_version", "objects", "actions", "issues", "relations", "notes"} and m["schema_version"] == "2.2"
         assert [o["name"] for o in m["objects"]] == ["机会点", "客户", "审批单", "产品", "客户经理", "区域"]
         assert not any("id" in o for o in m["objects"]) and not any("id" in a for a in m["actions"])
         for o in m["objects"]:

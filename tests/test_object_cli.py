@@ -275,9 +275,9 @@ class TestPutAndCheck:
 
     def test_blocks_merge_one_by_one_and_check_drafts_the_statements(self, flow):
         puts = flow["put_static"]
-        assert [r.returncode for r in puts] == [0] * 7
+        assert [r.returncode for r in puts] == [0] * 8
         assert "已合并进" in puts[0].stdout and "：对象 机会点（对象现有 1 个：机会点）" in puts[0].stdout
-        assert "：对象 客户（对象现有 2 个：机会点、客户）" in puts[1].stdout and "actions 6 条；issues 0 条；notes 6 条" in puts[-1].stdout
+        assert "：对象 客户（对象现有 2 个：机会点、客户）" in puts[1].stdout and "actions 6 条；issues 0 条；notes 6 条" in puts[-2].stdout and "relations 9 条" in puts[-1].stdout
         model = json.loads(_read(_work(flow["obj"]) / "model.json"))
         assert [o["name"] for o in model["objects"]] == ["机会点", "客户", "审批单", "产品", "客户经理", "区域"]   # 照 put 的顺序
         r = flow["check_static"]
@@ -420,7 +420,7 @@ class TestDataChecks:
 
 class TestVerifiedModel:
     def test_check_reaches_verified_and_says_to_render(self, verified):
-        assert [r.returncode for r in verified["puts"]] == [0] * 7
+        assert [r.returncode for r in verified["puts"]] == [0] * 8
         r = verified["check"]
         assert r.returncode == 0 and "没有提醒" in r.stdout and "状态: verified（没有缺口；有主表的对象都已验证）" in r.stdout
         assert "  - 机会点：已验证｜指向 3 条：通过 3（其中阈值内 1）、含告警 0、未通过 0、弱验证 0、未验证 0" in r.stdout

@@ -53,7 +53,7 @@ class TestSpecIsTheSingleSource:
         for path, *_ in om.OBJECT_SPEC:
             assert f"`objects[].{path}`" in doc, path
         assert set(sk) == {"schema_version", *(_p for _p, _k, *_r in om.TOP_SPEC[1:])} | set()
-        assert sk["schema_version"] == om.MODEL_SCHEMA_VERSION == "2.1" and sk["actions"] == sk["issues"] == sk["notes"] == []
+        assert sk["schema_version"] == om.MODEL_SCHEMA_VERSION == "2.2" and sk["actions"] == sk["issues"] == sk["notes"] == []
         for o in sk["objects"]:
             for path, kind, req, _doc in om.OBJECT_SPEC:
                 parent, key = om._locate(o, path)
@@ -94,7 +94,7 @@ class TestPutBlock:
         assert [o["name"] for o in model["objects"]] == ["甲", "乙", "丙", "丁"]
         model, placed = om.put_block(model, {"actions": [{"name": "a"}], "issues": "不是数组", "notes": ["n"]})
         assert [a["name"] for a in model["actions"]] == ["a"] and model["issues"] == [] and model["notes"] == ["n"]
-        assert model["schema_version"] == "2.1" and "actions 1 条" in placed and "notes 1 条" in placed
+        assert model["schema_version"] == "2.2" and "actions 1 条" in placed and "notes 1 条" in placed
 
     def test_bad_blocks_are_rejected(self, built):
         model = om.empty_model()
@@ -228,6 +228,19 @@ class TestDataHonesty:
         r2 = om.check_model(model, built["facts"], ev)
         assert any("没对上" in g["message"] for g in r2["gaps"])
 
+    def test_relations_need_a_short_name(self, built):
+        """对象之间的关系由工具按指向起草（骨架里就列好、名字留空），模型只起一个不超过 4 个字的名字；没起、太长、对不上指向的都只是提醒。"""
+        sk = om.model_skeleton(built["facts"])
+        assert sk["relations"] and all(r["name"] == "" and set(r) == {"from", "to", "name"} for r in sk["relations"])
+        model = copy.deepcopy(built["model"])
+        model["relations"] = [r for r in model["relations"] if r["to"] != "客户"] + [{"from": "机会点", "to": "产品", "name": "针对的产品类型"},
+                                                                               {"from": "机会点", "to": "不存在", "name": "x"}]
+        r = om.check_model(model, built["facts"], built["evidence"])
+        msgs = [x["message"] for x in r["reminders"] if x["where"] == "relations"]
+        assert any("还没起名" in m and "机会点 → 客户（角色：所属客户" in m and "审批单 → 客户" in m for m in msgs), msgs
+        assert any("超过了 4 个字" in m for m in msgs) and any("两圈之间没有指向" in m for m in msgs)
+        assert r["status"] == "verified" and not r["gaps"]                        # 只是提醒，不拦出稿
+
     def test_data_needs_a_cited_check_with_a_verdict(self, built):
         model = copy.deepcopy(built["model"])
         _obj(model, "客户")["confirmation"] = "data"
@@ -311,9 +324,13 @@ class TestMaterializeAndRender:
         assert full["coverage"] == {"assets": 5, "verified_manuals": 5, "objects": 6, "dangling": 3, "verified_objects": 3,
                                     "pointers": 12, "edges": 7, "unassigned": 0,
                                     "pointer_states": {"data": 6, "data_ok": 1, "data_warn": 0, "refuted": 0, "unchecked": 0, "weak": 4, "weak_warn": 0, "static": 1},
-                                    "by_threshold": 1}
+                                    "by_threshold": 1, "relations": 9, "unnamed_relations": 0}
         assert [c["id"] for c in full["checks"]] == [f"O{i:03d}" for i in range(1, 13)] and full["checks"][0]["kind"] == "指向检查" and full["checks"][3]["kind"] == "弱验证"
         assert len(full["links"]) == 12 and len(full["virtual_nodes"]) == 3
+        rel = {(r["from"], r["to"]): r["name"] for r in full["relations"]}                 # 对象之间的关系 + 名字（≤ 4 字）：全网图边上写它
+        assert rel == {("审批单", "机会点"): "转化", ("机会点", "审批单"): "来源", ("机会点", "客户"): "归属", ("审批单", "客户"): "申请", ("机会点", "产品"): "针对",
+                       ("审批单", "产品"): "针对", ("机会点", "客户经理"): "负责", ("客户", "客户经理"): "维护", ("客户", "区域"): "位于"}
+        assert all(len(r["name"]) <= om.RELATION_NAME_MAX and r["count"] >= 1 and r["roles"] for r in full["relations"])
         obj = next(o for o in full["objects"] if o["name"] == "机会点")
         assert obj["status"] == "verified" and obj["holders"] == [PLAN, FCST, APPL] and obj["actions"] == ["审批通过并转化", "直接创建", "阶段推进", "赢单 / 输单", "客户转派"]
         assert obj["pointers"][1]["stats"]["orphan_cnt"] == 3 and "member_of" not in obj["pointers"][0]
